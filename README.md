@@ -126,8 +126,7 @@ Arcamitte proporciona tres interfaces diseñadas para distintos propósitos oper
 
 | Interfaz | Ruta | Descripción |
 | :--- | :--- | :--- |
-| **Bespoke Cyber-Ops Dashboard** | `/dashboard/` | Panel de control moderno en tema oscuro (Tailwind CSS + Flowbite + Arcamitte Design System), estadísticas de custodia, subida de documentos, gestión de UOs, auditoría y tokens de API. |
-| **Django Admin Clásico** | `/admin/` | Panel administrativo oficial con validaciones avanzadas, importación masiva JSON, inspección de hashes e inmutabilidad garantizada. |
+| **Bespoke Cyber-Ops Dashboard** | `/dashboard/` | Panel de control moderno en tema oscuro (Tailwind CSS + Flowbite + Arcamitte Design System), estadísticas de custodia, subida de documentos, gestión de UOs, usuarios, directivas 2FA, auditoría y tokens de API. |
 | **Portal Público de Canje** | `/arcamitte/solicitar/` | Pasarela ligera y adaptada a móviles para que los destinatarios soliciten su OTP e introduzcan su código para descargar el archivo. |
 | **Machine-to-Machine REST API** | `/api/v1/` | Endpoints seguros para automatizaciones con autenticación por encabezado `X-API-Key: arca_live_...`. |
 
@@ -198,7 +197,7 @@ poetry run python manage.py runserver 0.0.0.0:8000
 Acceda a:
 - **Dashboard Operativo:** [http://127.0.0.1:8000/dashboard/](http://127.0.0.1:8000/dashboard/)
 - **Portal Público:** [http://127.0.0.1:8000/arcamitte/solicitar/](http://127.0.0.1:8000/arcamitte/solicitar/)
-- **Django Admin:** [http://127.0.0.1:8000/admin/](http://127.0.0.1:8000/admin/)
+- **Documentación OpenAPI 3 / Swagger:** [http://127.0.0.1:8000/api/docs/](http://127.0.0.1:8000/api/docs/)
 
 ---
 
