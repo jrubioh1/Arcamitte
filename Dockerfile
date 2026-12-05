@@ -19,6 +19,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /build
 
+# Debian slim elimina versiones antiguas tras parches de seguridad; no fijar versión exacta evita roturas de build y garantiza parches CVE
+# hadolint ignore=DL3008
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential libpq-dev \
     && rm -rf /var/lib/apt/lists/*
@@ -52,7 +54,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     GUNICORN_THREADS="2" \
     GUNICORN_TIMEOUT="120"
 
-# Crear grupo y usuario sin privilegios (CIS 4.1)
+# Crear grupo y usuario sin privilegios (CIS 4.1) e instalar runtime libpq5 (sin versión fija por política de actualizaciones de seguridad Debian)
+# hadolint ignore=DL3008
 RUN groupadd --gid 10001 --system arcamitte \
     && useradd --uid 10001 --gid 10001 --system --no-create-home --shell /usr/sbin/nologin arcamitte \
     && apt-get update \
