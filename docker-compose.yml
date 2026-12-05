@@ -11,7 +11,7 @@
 
 services:
   db:
-    image: postgres:16-alpine
+    image: docker.io/library/postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: "${POSTGRES_DB:-arcamitte}"
@@ -41,7 +41,7 @@ services:
       start_period: 15s
 
   redis:
-    image: redis:7-alpine
+    image: docker.io/library/redis:7-alpine
     restart: unless-stopped
     command:
       - redis-server
@@ -112,7 +112,7 @@ services:
       - arcamitte_edge
 
   minio:
-    image: minio/minio:latest
+    image: docker.io/minio/minio:latest
     profiles: ["s3"]
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -131,7 +131,7 @@ services:
     mem_limit: 512m
 
   clamav:
-    image: clamav/clamav:stable
+    image: docker.io/clamav/clamav:stable
     profiles: ["av"]
     restart: unless-stopped
     volumes:
