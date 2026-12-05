@@ -1244,7 +1244,11 @@ class DashboardApiTokenRevokeView(LoginRequiredMixin, View):
             ip=client_ip,
         )
         logger.info(
-            f"[ARCAMITTE AUDIT] API Token revocado: '{token.name}' (prefijo: {token.prefix}...) por {request.user.username} (IP: {client_ip})"
+            "[ARCAMITTE AUDIT] API Token revocado: id=%s ('%s') por %s (IP: %s)",
+            token.id,
+            token.name,
+            request.user.username,
+            client_ip,
         )
 
         messages.warning(

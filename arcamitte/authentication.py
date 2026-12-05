@@ -61,10 +61,10 @@ class APITokenAuthentication(authentication.BaseAuthentication):
         client_ip = get_client_ip(request)
         if not token.is_ip_allowed(client_ip):
             logger.warning(
-                "[ARCAMITTE SECURITY] Petición M2M rechazada: IP %s fuera de la allowlist del token '%s' (%s...).",
+                "[ARCAMITTE SECURITY] Petición M2M rechazada: IP %s fuera de la allowlist del token id=%s ('%s').",
                 client_ip,
+                token.id,
                 token.name,
-                token.prefix,
             )
             raise exceptions.PermissionDenied(
                 _("Dirección IP de origen no autorizada para este token de API."),

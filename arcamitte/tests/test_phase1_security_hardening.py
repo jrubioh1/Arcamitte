@@ -172,12 +172,17 @@ class Phase1SecurityHardeningTestCase(TestCase):
         )
         self.assertEqual(resp_allowed.status_code, status.HTTP_200_OK)
 
-        resp_denied = self.api_client.get(
-            "/api/v1/uos/",
-            HTTP_X_API_KEY=raw_token,
-            REMOTE_ADDR="172.16.0.99",
-        )
+        with self.assertLogs("arcamitte.authentication", level="WARNING") as captured:
+            resp_denied = self.api_client.get(
+                "/api/v1/uos/",
+                HTTP_X_API_KEY=raw_token,
+                REMOTE_ADDR="172.16.0.99",
+            )
         self.assertEqual(resp_denied.status_code, status.HTTP_403_FORBIDDEN)
+        log_output = "\n".join(captured.output)
+        self.assertIn(f"id={token_obj.id}", log_output)
+        self.assertNotIn(token_obj.prefix, log_output)
+        self.assertNotIn(raw_token, log_output)
 
         with self.assertRaises(ValidationError):
             APIToken.normalize_allowed_ips(["not-an-ip/99"])
