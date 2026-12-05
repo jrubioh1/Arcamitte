@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import sys
@@ -163,9 +164,14 @@ def validate_production_settings(
 
     parsed_base = urlparse(base_url or "")
     host = (parsed_base.hostname or "").lower()
-    if parsed_base.scheme != "https" or not host or host in (
-        "localhost", "127.0.0.1", "0.0.0.0"  # noqa: S104
-    ):
+    is_disallowed_host = host == "localhost"
+    if host and not is_disallowed_host:
+        try:
+            parsed_ip = ipaddress.ip_address(host)
+            is_disallowed_host = parsed_ip.is_loopback or parsed_ip.is_unspecified
+        except ValueError:
+            is_disallowed_host = False
+    if parsed_base.scheme != "https" or not host or is_disallowed_host:
         raise ImproperlyConfigured(
             "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) ARCAMITTE_BASE_URL debe "
             "configurarse con esquema 'https://' y un dominio público/corporativo real (no localhost)."

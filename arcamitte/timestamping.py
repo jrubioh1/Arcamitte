@@ -21,6 +21,7 @@ import hmac
 import logging
 import secrets
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -195,6 +196,12 @@ def request_rfc3161_timestamp(
     if not effective_tsa_url:
         raise TimestampingError("No hay una URL de TSA configurada para el sellado de tiempo.")
 
+    parsed_tsa = urllib.parse.urlparse(effective_tsa_url)
+    if parsed_tsa.scheme not in ("http", "https") or not parsed_tsa.netloc:
+        raise TimestampingError(
+            "La URL de la TSA debe usar un esquema HTTP/HTTPS válido."
+        )
+
     nonce = secrets.randbits(63)
     req_data = build_rfc3161_request(hash_bytes, nonce=nonce)
 
@@ -212,7 +219,7 @@ def request_rfc3161_timestamp(
     )
 
     try:
-        with urllib.request.urlopen(  # noqa: S310
+        with urllib.request.urlopen(  # noqa: S310  # nosec B310
             req, timeout=effective_timeout
         ) as resp:
             resp_bytes = resp.read()

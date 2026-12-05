@@ -3327,6 +3327,16 @@ def dispatch_siem_event(
     if not webhook_url:
         return
 
+    from urllib.parse import urlparse
+
+    parsed_webhook = urlparse(webhook_url)
+    if parsed_webhook.scheme not in ("http", "https") or not parsed_webhook.netloc:
+        logger.warning(
+            "[ARCAMITTE SIEM] URL de webhook SIEM rechazada por esquema no permitido: %s",
+            parsed_webhook.scheme or "<vacío>",
+        )
+        return
+
     subscribed_events = getattr(settings, "ARCAMITTE_SIEM_WEBHOOK_EVENTS", [])
     if event_type.lower() not in [e.lower() for e in subscribed_events]:
         return
@@ -3361,7 +3371,7 @@ def dispatch_siem_event(
                 headers=headers,
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310
+            with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310  # nosec B310
                 if resp.status not in (200, 201, 202, 204):
                     logger.warning(
                         f"[ARCAMITTE SIEM] Respuesta inusual del webhook SIEM ({resp.status})"
