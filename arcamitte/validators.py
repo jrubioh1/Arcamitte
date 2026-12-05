@@ -76,7 +76,9 @@ def validate_safe_email(email: str) -> str:
     return email_clean.lower()
 
 
-def normalize_and_validate_email_list(raw_input) -> list[str]:
+def normalize_and_validate_email_list(
+    raw_input: str | list[str] | tuple[str, ...] | None,
+) -> list[str]:
     """
     Normaliza y valida una colección de correos electrónicos provista en múltiples formatos:
     - Lista o tupla de correos: ['user1@corp.com', 'user2@corp.com']
@@ -93,7 +95,7 @@ def normalize_and_validate_email_list(raw_input) -> list[str]:
 
     candidates = []
 
-    def extract_candidates(item):
+    def extract_candidates(item: Any) -> None:
         if item is None:
             return
         if isinstance(item, (list, tuple, set)):
@@ -151,7 +153,7 @@ def normalize_and_validate_email_list(raw_input) -> list[str]:
     return sorted(list(normalized))
 
 
-def validate_document_file(file_obj):
+def validate_document_file(file_obj: Any) -> None:
     """
     Valida exhaustivamente un archivo subido combinando comprobación de extensión,
     inspección de cabeceras binarias (Magic Bytes) y verificación estructural profunda.

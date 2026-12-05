@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from typing import Any
 
 from django.conf import settings
@@ -16,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 def default_document_expiry() -> Any:
     """Retorna la fecha de caducidad por defecto a dos semanas desde el momento actual."""
-    return timezone.now() + timezone.timedelta(weeks=2)
+    return timezone.now() + timedelta(weeks=2)
 
 
 class OrganizationalUnit(models.Model):
@@ -282,14 +283,14 @@ class UserProfile(models.Model):
         expiration_days = getattr(settings, "ARCAMITTE_PASSWORD_EXPIRATION_DAYS", 90)
         if expiration_days <= 0 or not self.password_changed_at:
             return False
-        expiry_threshold = self.password_changed_at + timezone.timedelta(
+        expiry_threshold = self.password_changed_at + timedelta(
             days=expiration_days
         )
         return timezone.now() >= expiry_threshold
 
     def lock_account(self, minutes: int = 30) -> None:
         """Bloquea temporalmente la cuenta por una duración en minutos."""
-        self.locked_until = timezone.now() + timezone.timedelta(minutes=minutes)
+        self.locked_until = timezone.now() + timedelta(minutes=minutes)
         self.save(update_fields=["locked_until", "updated_at"])
 
     def unlock_account(self) -> None:
@@ -529,6 +530,8 @@ class EncryptedDocument(models.Model):
     class BurnPolicy(models.TextChoices):
         FIRST_ACCESS = "FIRST_ACCESS", _("Descarga única (primer acceso)")
         ALL_RECIPIENTS = "ALL_RECIPIENTS", _("Disponible para todos los destinatarios")
+
+    _is_reactivated: bool = False
 
     original_filename = models.CharField(
         max_length=255,

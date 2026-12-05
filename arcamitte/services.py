@@ -10,7 +10,8 @@ import re
 import secrets
 import sys
 import threading
-from typing import Any, BinaryIO
+from datetime import timedelta
+from typing import Any, BinaryIO, cast
 
 from cryptography.fernet import Fernet, MultiFernet
 from django.conf import settings
@@ -57,7 +58,7 @@ CHUNK_SIZE: int = (
     64 * 1024
 )  # 64 KB para lectura segura por bloques anti-DoS (OWASP A04)
 HASH_REGEX = re.compile(r"^[0-9a-fA-F]{64}$")
-GENERIC_ACCESS_MESSAGE: str = _(
+GENERIC_ACCESS_MESSAGE = _(
     "Si los datos indicados corresponden a un documento disponible y una dirección de correo "
     "autorizada, recibirá en breve un código de verificación en su buzón."
 )
@@ -142,8 +143,10 @@ def dispatch_email(
     los hilos de los web workers (gunicorn/uvicorn/asgi).
     En entorno de tests o si ARCAMITTE_ASYNC_EMAIL está desactivado, se ejecuta síncronamente.
     """
-    sender = from_email or getattr(
-        settings, "DEFAULT_FROM_EMAIL", "no-reply@arcamitte.local"
+    sender: str = str(
+        from_email
+        or getattr(settings, "DEFAULT_FROM_EMAIL", "no-reply@arcamitte.local")
+        or "no-reply@arcamitte.local"
     )
     recipients = recipient_list or []
 
@@ -485,8 +488,10 @@ def terminate_document_manually(
     3. Registra la constancia de vicisitud en DocumentAccessLog con acción FINALIZACION_MANUAL.
     """
     if document.is_consumed:
-        return False, _(
-            "El asiento ya se encuentra finalizado y el archivo ha sido retirado."
+        return False, str(
+            _(
+                "El asiento ya se encuentra finalizado y el archivo ha sido retirado."
+            )
         )
 
     user_identifier = getattr(admin_user, "username", str(admin_user))
@@ -532,8 +537,10 @@ def terminate_document_manually(
             f"[ARCAMITTE AUDIT] Asiento {document.file_hash[:12]}... finalizado manualmente por {user_identifier}."
         )
 
-    return True, _(
-        "Asiento finalizado correctamente. El archivo ha sido destruido físicamente y la vicisitud ha quedado registrada en la auditoría legal."
+    return True, str(
+        _(
+            "Asiento finalizado correctamente. El archivo ha sido destruido físicamente y la vicisitud ha quedado registrada en la auditoría legal."
+        )
     )
 
 
@@ -870,24 +877,24 @@ def request_document_access(
 
     if not HASH_REGEX.match(clean_hash):
         _simulate_timing_mitigation_hash(clean_email)
-        return True, GENERIC_ACCESS_MESSAGE
+        return True, str(GENERIC_ACCESS_MESSAGE)
 
     try:
         normalized_email = validate_safe_email(clean_email)
     except ValidationError:
         _simulate_timing_mitigation_hash(b"invalid_email")
-        return True, GENERIC_ACCESS_MESSAGE
+        return True, str(GENERIC_ACCESS_MESSAGE)
 
     document = EncryptedDocument.objects.filter(file_hash=clean_hash).first()
 
     if not document:
         _simulate_timing_mitigation_hash(normalized_email)
-        return True, GENERIC_ACCESS_MESSAGE
+        return True, str(GENERIC_ACCESS_MESSAGE)
 
     # Verificación de autorización previa (Mitigación de enumeración y fuga de metadatos)
     if not document.is_email_authorized(normalized_email):
         _simulate_timing_mitigation_hash(normalized_email)
-        return True, GENERIC_ACCESS_MESSAGE
+        return True, str(GENERIC_ACCESS_MESSAGE)
 
     # Verificación de caducidad del asiento (vencimiento de plazo)
     if not document.is_consumed and document.is_expired():
@@ -940,7 +947,7 @@ def request_document_access(
             ip_address=client_ip,
             user_agent=user_agent,
         )
-        return True, GENERIC_ACCESS_MESSAGE
+        return True, str(GENERIC_ACCESS_MESSAGE)
 
     # Caso 2: Política ALL_RECIPIENTS y el destinatario ya descargó su copia individual
     if (
@@ -981,7 +988,7 @@ def request_document_access(
             recipient_list=[normalized_email],
             fail_silently=True,
         )
-        return True, GENERIC_ACCESS_MESSAGE
+        return True, str(GENERIC_ACCESS_MESSAGE)
 
     # Caso 3: Documento activo y correo en lista blanca
     if document.is_email_authorized(normalized_email):
@@ -992,7 +999,7 @@ def request_document_access(
         ).update(is_used=True)
 
         otp_code = "".join(secrets.choice("0123456789") for _ in range(6))
-        expires_at = timezone.now() + timezone.timedelta(minutes=15)
+        expires_at = timezone.now() + timedelta(minutes=15)
 
         AccessVerificationToken.objects.create(
             document=document,
@@ -1065,11 +1072,11 @@ def request_document_access(
             ip_address=client_ip,
             user_agent=user_agent,
         )
-        return True, GENERIC_ACCESS_MESSAGE
+        return True, str(GENERIC_ACCESS_MESSAGE)
 
     # Correo no autorizado: PBKDF2 simulado y respuesta neutra
     _simulate_timing_mitigation_hash(normalized_email)
-    return True, GENERIC_ACCESS_MESSAGE
+    return True, str(GENERIC_ACCESS_MESSAGE)
 
 
 def generate_corporate_email_text(
@@ -1079,8 +1086,10 @@ def generate_corporate_email_text(
     Genera el texto formal para notificar al destinatario,
     incluyendo nombre del archivo, descripción, identificador SHA-256 e instrucciones de acceso.
     """
-    url_root = (
-        base_url or getattr(settings, "ARCAMITTE_BASE_URL", "https://127.0.0.1:8000")
+    url_root = str(
+        base_url
+        or getattr(settings, "ARCAMITTE_BASE_URL", "https://127.0.0.1:8000")
+        or "https://127.0.0.1:8000"
     ).rstrip("/")
     solicitar_url = f"{url_root}/arcamitte/solicitar/?hash={document.file_hash}"
     policy_desc = (
@@ -1160,9 +1169,11 @@ def _apply_forensic_watermark_if_needed(
             False,
             b"",
             False,
-            _(
-                "No se pudo aplicar la marca de agua forense obligatoria al PDF. "
-                "Por política de seguridad (Fail-Closed), la descarga ha sido bloqueada y el documento permanece intacto."
+            str(
+                _(
+                    "No se pudo aplicar la marca de agua forense obligatoria al PDF. "
+                    "Por política de seguridad (Fail-Closed), la descarga ha sido bloqueada y el documento permanece intacto."
+                )
             ),
         )
     except Exception as wm_exc:
@@ -1183,9 +1194,11 @@ def _apply_forensic_watermark_if_needed(
             False,
             b"",
             False,
-            _(
-                "No se pudo aplicar la marca de agua forense obligatoria al PDF. "
-                "Por política de seguridad (Fail-Closed), la descarga ha sido bloqueada y el documento permanece intacto."
+            str(
+                _(
+                    "No se pudo aplicar la marca de agua forense obligatoria al PDF. "
+                    "Por política de seguridad (Fail-Closed), la descarga ha sido bloqueada y el documento permanece intacto."
+                )
             ),
         )
 
@@ -1204,7 +1217,7 @@ def _decrypt_document_to_spooled_file(document: EncryptedDocument) -> BinaryIO:
     dek_bytes = engine.decrypt(document.encrypted_dek.encode("utf-8"))
 
     with document.encrypted_file.open("rb") as enc_stream:
-        return decrypt_stream_to_spooled_file(enc_stream, dek=dek_bytes)
+        return cast(BinaryIO, decrypt_stream_to_spooled_file(enc_stream, dek=dek_bytes))
 
 
 def _stream_needs_pdf_watermark(document: EncryptedDocument, decrypted_stream: BinaryIO) -> bool:
@@ -1270,7 +1283,10 @@ def _schedule_post_commit_shred(file_field: Any) -> None:
             or ("test" in sys.argv)
         )
         if not is_testing:
-            transaction.on_commit(lambda f=file_field: shred_and_delete_file(f))
+            def _run_shred() -> None:
+                shred_and_delete_file(file_field)
+
+            transaction.on_commit(_run_shred)
             return
 
     shred_and_delete_file(file_field)
@@ -1326,7 +1342,7 @@ def consume_document_stream_with_otp(
                     False,
                     None,
                     "",
-                    _("El código de verificación no es válido o ha expirado."),
+                    str(_("El código de verificación no es válido o ha expirado.")),
                 )
 
             document = (
@@ -1340,7 +1356,7 @@ def consume_document_stream_with_otp(
                     False,
                     None,
                     "",
-                    _("El documento ya no se encuentra disponible para su descarga."),
+                    str(_("El documento ya no se encuentra disponible para su descarga.")),
                 )
 
             if not document.is_consumed and document.is_expired():
@@ -1351,8 +1367,10 @@ def consume_document_stream_with_otp(
                     False,
                     None,
                     "",
-                    _(
-                        "El plazo de disponibilidad de este documento ha expirado y el archivo ha sido retirado de la plataforma."
+                    str(
+                        _(
+                            "El plazo de disponibilidad de este documento ha expirado y el archivo ha sido retirado de la plataforma."
+                        )
                     ),
                 )
 
@@ -1363,7 +1381,7 @@ def consume_document_stream_with_otp(
                     False,
                     None,
                     "",
-                    _("El documento ya no se encuentra disponible para su descarga."),
+                    str(_("El documento ya no se encuentra disponible para su descarga.")),
                 )
 
             if (
@@ -1376,8 +1394,10 @@ def consume_document_stream_with_otp(
                     False,
                     None,
                     "",
-                    _(
-                        "Usted ya ha descargado este documento con anterioridad. Cada destinatario dispone de un único acceso."
+                    str(
+                        _(
+                            "Usted ya ha descargado este documento con anterioridad. Cada destinatario dispone de un único acceso."
+                        )
                     ),
                 )
 
@@ -1401,8 +1421,10 @@ def consume_document_stream_with_otp(
                         False,
                         None,
                         "",
-                        _(
-                            "Ha superado el número máximo de intentos permitidos. El acceso ha sido bloqueado por seguridad."
+                        str(
+                            _(
+                                "Ha superado el número máximo de intentos permitidos. El acceso ha sido bloqueado por seguridad."
+                            )
                         ),
                     )
                 remaining = 3 - token.failed_attempts
@@ -1421,7 +1443,7 @@ def consume_document_stream_with_otp(
                     False,
                     None,
                     "",
-                    _("El archivo cifrado no está disponible en el servidor."),
+                    str(_("El archivo cifrado no está disponible en el servidor.")),
                 )
 
             token_id = token.pk
@@ -1476,7 +1498,7 @@ def consume_document_stream_with_otp(
                     False,
                     None,
                     "",
-                    _("El documento ya no se encuentra disponible para su descarga."),
+                    str(_("El documento ya no se encuentra disponible para su descarga.")),
                 )
 
             locked_token.is_used = True
@@ -1565,7 +1587,7 @@ def consume_document_stream_with_otp(
             True,
             delivery_stream,
             original_filename,
-            _("Documento descifrado con éxito."),
+            str(_("Documento descifrado con éxito.")),
         )
 
     except Exception as exc:
@@ -1578,7 +1600,7 @@ def consume_document_stream_with_otp(
             False,
             None,
             "",
-            _("Se produjo un error al procesar el descifrado del documento."),
+            str(_("Se produjo un error al procesar el descifrado del documento.")),
         )
 
 
@@ -1648,8 +1670,10 @@ def check_and_auto_close_if_file_missing(
             document=document,
             email=user_identifier or "sistema@arcamitte.local",
             action=action,
-            details=_(
-                "Cierre automático del asiento: el archivo físico cifrado ya no se encuentra en el almacenamiento seguro (retirada física consumada)."
+            details=str(
+                _(
+                    "Cierre automático del asiento: el archivo físico cifrado ya no se encuentra en el almacenamiento seguro (retirada física consumada)."
+                )
             ),
             origin_uo=document.origin_uo,
             target_uo=document.target_uo,
@@ -1677,8 +1701,11 @@ def admin_decrypt_document(
     """
     file_present = check_and_auto_close_if_file_missing(
         document=document,
-        user_identifier=getattr(admin_user, "email", None)
-        or getattr(admin_user, "username", "admin"),
+        user_identifier=str(
+            getattr(admin_user, "email", None)
+            or getattr(admin_user, "username", None)
+            or "admin"
+        ),
         client_ip=client_ip,
         user_agent=user_agent,
     )
@@ -1687,8 +1714,10 @@ def admin_decrypt_document(
             False,
             b"",
             "",
-            _(
-                "El archivo físico no se encuentra disponible en almacenamiento seguro. El asiento ha sido clausurado con constancia de vicisitud."
+            str(
+                _(
+                    "El archivo físico no se encuentra disponible en almacenamiento seguro. El asiento ha sido clausurado con constancia de vicisitud."
+                )
             ),
         )
 
@@ -1697,11 +1726,11 @@ def admin_decrypt_document(
             False,
             b"",
             "",
-            _("El documento ya ha sido consumido y destruido del servidor."),
+            str(_("El documento ya ha sido consumido y destruido del servidor.")),
         )
 
     if not document.encrypted_file:
-        return False, b"", "", _("El archivo cifrado no está disponible.")
+        return False, b"", "", str(_("El archivo cifrado no está disponible."))
 
     if (
         admin_user
@@ -1713,7 +1742,7 @@ def admin_decrypt_document(
             False,
             b"",
             "",
-            _("No tiene permisos de auditoría en la UO asociada a este documento."),
+            str(_("No tiene permisos de auditoría en la UO asociada a este documento.")),
         )
 
     try:
@@ -1772,14 +1801,14 @@ def admin_decrypt_document(
             True,
             final_bytes,
             document.original_filename,
-            _("Descarga de auditoría completada."),
+            str(_("Descarga de auditoría completada.")),
         )
 
     except Exception as exc:
         logger.error(
             f"[ARCAMITTE ERROR] Error en descarga de auditoría administrativa: {exc}"
         )
-        return False, b"", "", _("Error al descifrar el documento para auditoría.")
+        return False, b"", "", str(_("Error al descifrar el documento para auditoría."))
 
 
 decrypt_document_for_audit = admin_decrypt_document
@@ -1803,11 +1832,11 @@ def admin_download_and_burn_document(
             False,
             b"",
             "",
-            _("El documento ya ha sido consumido y destruido del servidor."),
+            str(_("El documento ya ha sido consumido y destruido del servidor.")),
         )
 
     if not document.encrypted_file:
-        return False, b"", "", _("El archivo cifrado no está disponible.")
+        return False, b"", "", str(_("El archivo cifrado no está disponible."))
 
     # Control de autorización estricto (Global Admin o Admin de la UO emisora)
     if (
@@ -1820,7 +1849,7 @@ def admin_download_and_burn_document(
             False,
             b"",
             "",
-            _("No tiene autorización para clausurar este asiento documental."),
+            str(_("No tiene autorización para clausurar este asiento documental.")),
         )
 
     try:
@@ -1843,10 +1872,10 @@ def admin_download_and_burn_document(
                     False,
                     b"",
                     "",
-                    _("El documento ya ha sido consumido y destruido del servidor."),
+                    str(_("El documento ya ha sido consumido y destruido del servidor.")),
                 )
             if not doc_snapshot.encrypted_file:
-                return False, b"", "", _("El archivo cifrado no está disponible.")
+                return False, b"", "", str(_("El archivo cifrado no está disponible."))
 
         # FASE B (FUERA de transacción BD): descifrado AES-256-GCM + marca forense PDF (Fail-Closed)
         decrypted_stream = _decrypt_document_to_spooled_file(doc_snapshot)
@@ -1879,7 +1908,7 @@ def admin_download_and_burn_document(
                     False,
                     b"",
                     "",
-                    _("El documento ya ha sido consumido y destruido del servidor."),
+                    str(_("El documento ya ha sido consumido y destruido del servidor.")),
                 )
 
             file_to_shred = locked_doc.encrypted_file
@@ -1944,7 +1973,7 @@ def admin_download_and_burn_document(
             True,
             final_bytes,
             document.original_filename,
-            _("Asiento documental clausurado y archivo descargado con éxito."),
+            str(_("Asiento documental clausurado y archivo descargado con éxito.")),
         )
 
     except Exception as exc:
@@ -1955,7 +1984,7 @@ def admin_download_and_burn_document(
             False,
             b"",
             "",
-            _("Error al procesar la clausura y descarga del documento."),
+            str(_("Error al procesar la clausura y descarga del documento.")),
         )
 
 
@@ -2782,7 +2811,7 @@ def ban_ip(
 
     clean_ip = ip_address.strip()
     banned_until = (
-        timezone.now() + timezone.timedelta(hours=duration_hours)
+        timezone.now() + timedelta(hours=duration_hours)
         if duration_hours and duration_hours > 0
         else None
     )
@@ -3227,7 +3256,7 @@ def send_security_alert_user_locked(
     if not user or not user.email:
         return
     unlock_time = (
-        timezone.now() + timezone.timedelta(minutes=lockout_minutes)
+        timezone.now() + timedelta(minutes=lockout_minutes)
     ).strftime("%H:%M:%S UTC")
     subject = "[Arcamitte Seguridad] Aviso de bloqueo temporal de cuenta por intentos fallidos"
     message = (
