@@ -43,6 +43,8 @@ services:
   redis:
     image: docker.io/library/redis:7-alpine
     restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?Defina REDIS_PASSWORD en .env}"
     command:
       - redis-server
       - --requirepass
@@ -62,6 +64,12 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
     pids_limit: 100
     mem_limit: 256m
     healthcheck:
@@ -77,9 +85,9 @@ services:
     restart: unless-stopped
     depends_on:
       db:
-        condition: service_healthy
+        condition: service_started
       redis:
-        condition: service_healthy
+        condition: service_started
     env_file:
       - path: .env
         required: false

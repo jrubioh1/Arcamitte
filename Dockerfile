@@ -18,15 +18,16 @@ WORKDIR /build
 COPY pyproject.toml poetry.lock ./
 
 # Exportar dependencias bloqueadas de poetry.lock con hashes SHA-256 e instalar solo wheels binarios
-RUN python -m venv /build/.venv \
+RUN python -m venv /opt/venv \
     && python -c "import pathlib, tomllib; lock = tomllib.loads(pathlib.Path('poetry.lock').read_text()); lines = [p['name'] + '==' + p['version'] + (' ; ' + p['markers'] if p.get('markers') else '') + ' ' + ' '.join('--hash=' + f['hash'] for f in p.get('files', []) if f.get('hash')) for p in lock['package'] if 'main' in p.get('groups', ['main'])]; pathlib.Path('/tmp/requirements.lock.txt').write_text('\n'.join(lines) + '\n')" \
-    && /build/.venv/bin/pip install --no-cache-dir --only-binary :all: --require-hashes --no-deps -r /tmp/requirements.lock.txt \
+    && /opt/venv/bin/pip install --no-cache-dir --only-binary :all: --require-hashes --no-deps -r /tmp/requirements.lock.txt \
     && rm -f /tmp/requirements.lock.txt \
-    && /build/.venv/bin/pip install --no-cache-dir --only-binary :all: \
+    && /opt/venv/bin/pip install --no-cache-dir --only-binary :all: \
         "gunicorn==23.0.0" \
         "psycopg[binary]==3.3.9" \
         "redis==5.3.1" \
-        "django-storages[s3]==1.14.6"
+        "django-storages[s3]==1.14.6" \
+        "whitenoise==6.11.0"
 
 # ------------------------------------------------------------------------------
 # Stage 2: Minimal Hardened Runtime (Non-Root, Read-Only RootFS Compatible)
@@ -56,7 +57,7 @@ RUN groupadd --gid 10001 --system arcamitte \
 WORKDIR /app
 
 # Copiar virtualenv ya compilado desde builder (solo lectura para runtime)
-COPY --from=builder --chown=root:root /build/.venv /opt/venv
+COPY --from=builder --chown=root:root /opt/venv /opt/venv
 
 # Copiar código fuente de la aplicación y entrypoint
 COPY --chown=root:root --chmod=0444 manage.py ./

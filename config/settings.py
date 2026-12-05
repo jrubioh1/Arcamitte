@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import ipaddress
 import logging
 import os
@@ -396,8 +397,11 @@ INSTALLED_APPS = [
     "arcamitte.apps.ArcamitteConfig",
 ]
 
+_HAS_WHITENOISE = importlib.util.find_spec("whitenoise") is not None
+
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    *(["whitenoise.middleware.WhiteNoiseMiddleware"] if _HAS_WHITENOISE else []),
     "arcamitte.middleware.SecurityHeadersMiddleware",
     "arcamitte.middleware.IPBanMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -500,7 +504,7 @@ LOCALE_PATHS = [
     BASE_DIR / "arcamitte" / "locale",
 ]
 
-STATIC_URL = "static/"
+STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = []
 if (BASE_DIR / "arcamitte" / "static").exists():
@@ -509,6 +513,12 @@ if (BASE_DIR / "arcamitte" / "static").exists():
 # Almacenamiento multimedia para documentos cifrados (Local / S3-MinIO)
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+
+_STATICFILES_BACKEND = (
+    "whitenoise.storage.CompressedStaticFilesStorage"
+    if _HAS_WHITENOISE
+    else "django.contrib.staticfiles.storage.StaticFilesStorage"
+)
 
 ARCAMITTE_STORAGE_BACKEND = _get_setting(
     "ARCAMITTE_STORAGE_BACKEND", fallback="local"
@@ -536,7 +546,7 @@ if ARCAMITTE_STORAGE_BACKEND == "s3":
             "OPTIONS": _s3_options,
         },
         "staticfiles": {
-            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+            "BACKEND": _STATICFILES_BACKEND,
         },
     }
 else:
@@ -545,7 +555,7 @@ else:
             "BACKEND": "django.core.files.storage.FileSystemStorage",
         },
         "staticfiles": {
-            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+            "BACKEND": _STATICFILES_BACKEND,
         },
     }
 
