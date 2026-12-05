@@ -36,27 +36,27 @@
 
 					<div class="row g-3 mb-3">
 						<div class="col-md-4">
-							<label class="form-label fw-semibold small">{{ form.numeric_code.label }}</label>
+							<label for="{{ form.numeric_code.id_for_label }}" class="form-label fw-semibold small">{{ form.numeric_code.label }}</label>
 							{{ form.numeric_code }}
 							{% if form.numeric_code.help_text %}
 								<div class="form-text small">{{ form.numeric_code.help_text }}</div>
 							{% endif %}
 						</div>
 						<div class="col-md-4">
-							<label class="form-label fw-semibold small">{{ form.alias.label }}</label>
+							<label for="{{ form.alias.id_for_label }}" class="form-label fw-semibold small">{{ form.alias.label }}</label>
 							{{ form.alias }}
 							{% if form.alias.help_text %}
 								<div class="form-text small">{{ form.alias.help_text }}</div>
 							{% endif %}
 						</div>
 						<div class="col-md-4">
-							<label class="form-label fw-semibold small">{{ form.email.label }}</label>
+							<label for="{{ form.email.id_for_label }}" class="form-label fw-semibold small">{{ form.email.label }}</label>
 							{{ form.email }}
 						</div>
 					</div>
 
 					<div class="mb-3">
-						<label class="form-label fw-semibold small">{{ form.name.label }}</label>
+						<label for="{{ form.name.id_for_label }}" class="form-label fw-semibold small">{{ form.name.label }}</label>
 						{{ form.name }}
 						{% if form.name.help_text %}
 							<div class="form-text small">{{ form.name.help_text }}</div>
@@ -64,7 +64,7 @@
 					</div>
 
 					<div class="mb-3">
-						<label class="form-label fw-semibold small">{{ form.description.label }}</label>
+						<label for="{{ form.description.id_for_label }}" class="form-label fw-semibold small">{{ form.description.label }}</label>
 						{{ form.description }}
 					</div>
 

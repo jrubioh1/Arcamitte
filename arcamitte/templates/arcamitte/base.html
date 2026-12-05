@@ -321,7 +321,7 @@
 			{% csrf_token %}
 			<input type="hidden" name="next" id="arcaConfirmNext" value="">
 			<div class="modal-header bg-danger text-white" id="arcaConfirmHeader">
-				<h1 class="modal-title fs-6 fw-bold d-flex align-items-center gap-2" id="arcaConfirmTitle"></h1>
+				<h1 class="modal-title fs-6 fw-bold d-flex align-items-center gap-2" id="arcaConfirmTitle">{% trans "Confirmar" %}</h1>
 				<button type="button" class="btn-close btn-close-white" data-dialog-close aria-label="{% trans 'Cerrar diálogo' %}"></button>
 			</div>
 			<div class="modal-body">
@@ -335,7 +335,7 @@
 				</div>
 			</div>
 			<div class="modal-footer">
-				<button type="button" class="btn btn-outline-secondary btn-sm" data-dialog-close autofocus>{% trans "Cancelar" %}</button>
+				<button type="button" class="btn btn-outline-secondary btn-sm" data-dialog-close>{% trans "Cancelar" %}</button>
 				<button type="submit" class="btn btn-danger btn-sm" id="arcaConfirmSubmit">{% trans "Confirmar" %}</button>
 			</div>
 		</form>

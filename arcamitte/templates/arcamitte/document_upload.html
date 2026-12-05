@@ -123,12 +123,10 @@
 
 					<!-- Destinatarios autorizados: Campos individuales dinámicos -->
 					<fieldset class="arca-fieldset mb-3">
-						<div class="d-flex justify-content-between align-items-center mb-1">
-							<legend class="mb-0">
-								{% trans "Correos Autorizados para Canje (OTP)" %} <span class="text-danger" aria-hidden="true">*</span>
-							</legend>
+						<legend class="d-flex justify-content-between align-items-center w-100 mb-1">
+							<span>{% trans "Correos Autorizados para Canje (OTP)" %} <span class="text-danger" aria-hidden="true">*</span></span>
 							<span class="badge bg-secondary-subtle text-secondary small" id="emails_counter_badge" role="status" aria-live="polite">1 {% trans "destinatario" %}</span>
-						</div>
+						</legend>
 						<div class="form-text small text-muted mb-2" id="emailsHelpText">
 							{% trans "Solo estas direcciones de correo podrán solicitar y recibir el código OTP para canjear el documento." %}
 						</div>
@@ -230,7 +228,7 @@
 		</div>
 	</div>
 	<div class="modal-footer bg-light border-top d-flex justify-content-between">
-		<button type="button" class="btn btn-outline-secondary btn-sm" data-dialog-close autofocus>
+		<button type="button" class="btn btn-outline-secondary btn-sm" data-dialog-close>
 			{% trans "Revisar y seleccionar UO" %}
 		</button>
 		<button type="button" class="btn btn-primary btn-sm px-3" id="btn_confirm_personal_seat">
