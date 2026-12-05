@@ -9,7 +9,7 @@
 ## Índice
 1. [El Gran Misterio: ¿Cómo Cifra Arcamitte? (Cifrado de Sobre)](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#1-el-gran-misterio-c%C3%B3mo-cifra-arcamitte-cifrado-de-sobre)
 2. [La Rotación de Claves al Detalle: ¿Cómo Funciona y Cómo se Tratan las Viejas?](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#2-la-rotaci%C3%B3n-de-claves-al-detalle-c%C3%B3mo-funciona-y-c%C3%B3mo-se-tratan-las-viejas)
-3. [Diccionario Completo de Configuraciones de Seguridad (`arcamitte.ini`)](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#3-diccionario-completo-de-configuraciones-de-seguridad-arcamitteini)
+3. [Diccionario Completo de Configuraciones de Seguridad (`.env`)](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#3-diccionario-completo-de-configuraciones-de-seguridad-arcamitteini)
 4. [Control de Sesiones: Anti-Secuestro e Inicio Único](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#4-control-de-sesiones-anti-secuestro-e-inicio-%C3%BAnico)
 5. [Autenticación de Doble Factor (2FA / TOTP) y Códigos de Rescate](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#5-autenticaci%C3%B3n-de-doble-factor-2fa--totp-y-c%C3%B3digos-de-rescate)
 6. [No Repudio e Integridad de Logs: La Cadena Criptográfica (*Hash Chaining*)](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#6-no-repudio-e-integridad-de-logs-la-cadena-criptogr%C3%A1fica-hash-chaining)
@@ -45,7 +45,7 @@ flowchart TD
     end
 
     subgraph KEK_Proc["3. Cifrado de la Llave (El Sobre)"]
-        MasterKey["Clave Maestra del Servidor (arcamitte.ini)"]
+        MasterKey["Clave Maestra del Servidor (.env / ARCAMITTE_FERNET_KEY)"]
         EncDEK["Sobre Cifrado: DEK cifrada en Base de Datos"]
         DEK -->|Cifrada con Clave Maestra| EncDEK
     end
@@ -54,7 +54,7 @@ flowchart TD
 1. **La Llave del Archivo (DEK - *Data Encryption Key*):**  
    Cada vez que subes un archivo, Arcamitte genera una clave matemática única de 256 bits al azar en la memoria RAM. El archivo se cifra con esa clave. **Esa clave nunca se reutiliza para ningún otro archivo**.
 2. **La Clave Maestra del Servidor (KEK - *Key Encryption Key*):**  
-   Esta es la clave que tú configuras en `arcamitte.ini` (`fernet_key`). Su único trabajo es **cifrar la pequeña llave DEK** (que solo mide unos pocos bytes) y meterla en un "sobre cerrado".
+   Esta es la clave que tú configuras en `.env` (`ARCAMITTE_FERNET_KEY`). Su único trabajo es **cifrar la pequeña llave DEK** (que solo mide unos pocos bytes) y meterla en un "sobre cerrado".
 3. **El resultado:**  
    En el disco duro solo hay un archivo cifrado ininteligible (`.enc`). En la base de datos se guarda el "sobre" cerrado con la DEK dentro. **Nadie puede leer el archivo sin abrir el sobre con la Clave Maestra**.
 
@@ -70,10 +70,9 @@ Esta es una de las dudas más habituales: **¿Qué pasa cuando roto la clave mae
 ### ¿Cómo funciona el "Llavero" (*MultiFernet Keyring*)?
 A partir de la versión 2.0, Arcamitte no maneja solo una clave en memoria, sino un **Llavero Criptográfico**:
 
-```ini
-[security]
-# Llavero de claves maestras separadas por coma
-fernet_keys = Clave_NUEVA_Primaria, Clave_VIEJA_Secundaria, Clave_ANTIGUA_Backup
+```bash
+# Llavero de claves maestras separadas por coma (.env)
+ARCAMITTE_FERNET_KEYS=Clave_NUEVA_Primaria,Clave_VIEJA_Secundaria,Clave_ANTIGUA_Backup
 ```
 
 El motor de Arcamitte sigue dos reglas inquebrantables:
@@ -113,7 +112,7 @@ sequenceDiagram
     end
     CLI->>DB: Registra asiento de auditoría ROTACION_CLAVE_MAESTRA
     CLI->>DB: Confirma transacción (COMMIT)
-    CLI-->>Admin: Muestra huella SHA-256 e instrucciones de arcamitte.ini
+    CLI-->>Admin: Muestra huella SHA-256 e instrucciones de .env
 ```
 
 **Ventaja colosal:**  
@@ -138,24 +137,22 @@ El comando te devolverá una salida como esta:
   • Huella de clave nueva : 8f9b4c2a1e0d3f...
 
 ACCIONES REQUERIDAS:
-1. Actualice 'arcamitte.ini' en la sección [security] con la directiva:
+1. Actualice `.env` con la directiva:
 
-   [security]
-   fernet_keys = NUEVA_CLAVE_GENERADA=,VIEJA_CLAVE_ANTERIOR=
+   ARCAMITTE_FERNET_KEYS=NUEVA_CLAVE_GENERADA=,VIEJA_CLAVE_ANTERIOR=
 ```
 
-#### Paso 2: Configurar la coexistencia en `arcamitte.ini`
-Abre `arcamitte.ini` y edita la sección `[security]`:
+#### Paso 2: Configurar la coexistencia en `.env`
+Abre `.env` y edita la variable `ARCAMITTE_FERNET_KEYS`:
 ```ini
-[security]
 # La nueva clave va PRIMERA (es la que cifra lo nuevo).
-# La vieja clave va SEGUNDA (para asegurar que si quedó algo pendiente, se pueda leer).
-fernet_keys = NUEVA_CLAVE_GENERADA=,VIEJA_CLAVE_ANTERIOR=
+# La vieja clave va SEGUNDA (para asegurar que si quedó algo pendiente, se puede leer).
+ARCAMITTE_FERNET_KEYS=NUEVA_CLAVE_GENERADA=,VIEJA_CLAVE_ANTERIOR=
 ```
 Reinicia el servicio de Arcamitte (o Gunicorn / Systemd). En este punto, el 100% de los datos activos ya usan la nueva clave.
 
 #### Paso 3: Retiro seguro y custodia de la clave vieja
-- **¿Puedo borrar ya la clave vieja de `arcamitte.ini`?**  
+- **¿Puedo borrar ya la clave vieja de `.env`?**  
   Sí, porque el comando ya ha recifrado todos los registros de la base de datos actual.
 - **¿Qué debo hacer con la clave vieja antes de quitarla?**  
   **Nunca la tires a la basura.** Cópiala y guárdala en el gestor de contraseñas seguro de tu entidad (KeePass, Bitwarden corporativo o HashiCorp Vault), etiquetándola con la fecha (ej. `Clave Maestra Arcamitte 2025-2026`).  
@@ -163,14 +160,13 @@ Reinicia el servicio de Arcamitte (o Gunicorn / Systemd). En este punto, el 100%
 
 ---
 
-### ¿Cuántas claves viejas conviene mantener en `arcamitte.ini`? (La Regla de las 3 Claves: Modelo N-2)
+### ¿Cuántas claves viejas conviene mantener en `.env`? (La Regla de las 3 Claves: Modelo N-2)
 
-**Sí, mantener exactamente las 3 últimas claves en `arcamitte.ini` es la recomendación de oro de la industria (el modelo N-2 adoptado por AWS KMS, Google Cloud KMS y NIST SP 800-57):**
+**Sí, mantener exactamente las 3 últimas claves en `.env` es la recomendación de oro de la industria (el modelo N-2 adoptado por AWS KMS, Google Cloud KMS y NIST SP 800-57):**
 
-```ini
-[security]
+```bash
 # Llavero recomendado: Clave Activa Actual + Las 2 Anteriores
-fernet_keys = Clave_Actual_2026, Clave_Anterior_2025, Clave_Previa_2024
+ARCAMITTE_FERNET_KEYS=Clave_Actual_2026,Clave_Anterior_2025,Clave_Previa_2024
 ```
 
 #### ¿Por qué 3 es el número perfecto?
@@ -180,17 +176,17 @@ fernet_keys = Clave_Actual_2026, Clave_Anterior_2025, Clave_Previa_2024
 2. **Cero impacto en rendimiento:**  
    Probar 3 claves en memoria RAM mediante el motor Fernet tarda microsegundos imperceptibles (0.0001 segundos). No hay sobrecarga alguna para el servidor.
 3. **Regla de purga según la Política de Retención de Backups:**  
-   La regla para sacar una clave de `arcamitte.ini` es muy sencilla:  
-   > *«Solo retira una clave vieja de `arcamitte.ini` cuando todos los backups que fueron cifrados con ella hayan sido legalmente destruidos o purgados por caducidad (ej. pasados 2 años).»*  
-   Incluso al quitarla de `arcamitte.ini`, mantén siempre una copia en tu KeePass/Vault corporativo de contingencia.
+   La regla para sacar una clave de `.env` es muy sencilla:  
+   > *«Solo retira una clave vieja de `.env` cuando todos los backups que fueron cifrados con ella hayan sido legalmente destruidos o purgados por caducidad (ej. pasados 2 años).»*  
+   Incluso al quitarla de `.env`, mantén siempre una copia en tu KeePass/Vault corporativo de contingencia.
 
 ---
 
 ---
 
-## 3. Diccionario Completo de Configuraciones de Seguridad (`arcamitte.ini`)
+## 3. Diccionario Completo de Configuraciones de Seguridad (`.env`)
 
-A continuación se detalla cada parámetro de seguridad del archivo `arcamitte.ini`, su propósito, valor por defecto y qué ocurre ante un intento de ataque:
+A continuación se detalla cada parámetro de seguridad del archivo `.env`, su propósito, valor por defecto y qué ocurre ante un intento de ataque:
 
 ```ini
 [security]

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
+import time
 from typing import Any, Optional, Tuple
 
+from django import forms
 from django.conf import settings
 from django.contrib import messages
 from django.core.cache import cache
@@ -21,7 +24,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import AnonRateThrottle
+from rest_framework.throttling import AnonRateThrottle, BaseThrottle
 from rest_framework.views import APIView
 
 from arcamitte.authentication import APITokenAuthentication
@@ -44,6 +47,7 @@ from arcamitte.serializers import (
     PublicConsumeSerializer,
 )
 from arcamitte.services import (
+    consume_document_stream_with_otp,
     consume_document_with_otp,
     generate_corporate_email_text,
     get_scoped_documents_for_request,
@@ -142,6 +146,82 @@ class ArcamitteI18nViewMixin:
 
 
 
+def _otp_email_rate_cache_key(email: str) -> str:
+    """Construye una clave de caché sin PII (hash SHA-256) para limitar solicitudes OTP por buzón."""
+    normalized = (email or "").strip().lower()
+    digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    return f"arcamitte_otp_email_rate_{digest}"
+
+
+def _allow_sliding_window_request(cache_key: str, limit: int, window_seconds: int = 60) -> Tuple[bool, float]:
+    """
+    Evalúa y registra una petición dentro de una ventana deslizante en django.core.cache.
+    Retorna (permitido, segundos_espera).
+    """
+    if limit <= 0:
+        return True, 0.0
+    now = time.time()
+    history: list[float] = cache.get(cache_key, [])
+    cutoff = now - window_seconds
+    history = [ts for ts in history if ts > cutoff]
+    if len(history) >= limit:
+        wait_seconds = max(1.0, window_seconds - (now - history[0]))
+        cache.set(cache_key, history, timeout=window_seconds)
+        return False, wait_seconds
+    history.append(now)
+    cache.set(cache_key, history, timeout=window_seconds)
+    return True, 0.0
+
+
+class AccessRequestEmailRateThrottle(BaseThrottle):
+    """Limita solicitudes de OTP por dirección de correo destinataria (anti-bombardeo de buzón)."""
+
+    _wait_seconds: Optional[float] = None
+
+    def allow_request(self, request: HttpRequest, view: Any) -> bool:
+        raw_email = ""
+        if hasattr(request, "data") and isinstance(request.data, dict):
+            raw_email = str(request.data.get("email", "") or "")
+        else:
+            raw_email = str(request.POST.get("email", "") or "")
+        clean_email = raw_email.strip().lower()
+        if not clean_email:
+            return True
+        limit = int(getattr(settings, "ARCAMITTE_OTP_EMAIL_LIMIT_PER_MINUTE", 5))
+        allowed, wait_sec = _allow_sliding_window_request(
+            _otp_email_rate_cache_key(clean_email), limit=limit, window_seconds=60
+        )
+        self._wait_seconds = None if allowed else wait_sec
+        return allowed
+
+    def wait(self) -> Optional[float]:
+        return self._wait_seconds
+
+
+class APITokenRateThrottle(BaseThrottle):
+    """
+    Aplica dinámicamente el límite por minuto configurado en APIToken.rate_limit
+    para cada token M2M autenticado en /api/v1/.
+    """
+
+    _wait_seconds: Optional[float] = None
+
+    def allow_request(self, request: HttpRequest, view: Any) -> bool:
+        token = getattr(request, "auth", None)
+        if not isinstance(token, APIToken):
+            return True
+        limit = int(getattr(token, "rate_limit", 60) or 60)
+        cache_key = f"arcamitte_api_token_rate_{token.pk}"
+        allowed, wait_sec = _allow_sliding_window_request(
+            cache_key, limit=limit, window_seconds=60
+        )
+        self._wait_seconds = None if allowed else wait_sec
+        return allowed
+
+    def wait(self) -> Optional[float]:
+        return self._wait_seconds
+
+
 class AccessRequestRateThrottle(AnonRateThrottle):
     scope = "access_request"
     rate: Optional[str] = None
@@ -237,6 +317,17 @@ class RequestAccessView(ArcamitteI18nViewMixin, View):
         file_hash = form.cleaned_data["file_hash"]
         email = form.cleaned_data["email"]
 
+        email_limit = int(getattr(settings, "ARCAMITTE_OTP_EMAIL_LIMIT_PER_MINUTE", 5))
+        email_allowed, _wait_seconds = _allow_sliding_window_request(
+            _otp_email_rate_cache_key(email), limit=email_limit, window_seconds=60
+        )
+        if not email_allowed:
+            messages.error(
+                request,
+                _("Ha superado el límite de solicitudes permitidas para esta dirección de correo. Por favor, espere un minuto antes de reintentar."),
+            )
+            return render(request, self.template_name, {"form": form}, status=429)
+
         client_ip = get_client_ip(request)
         user_agent = request.META.get("HTTP_USER_AGENT")
         base_url = request.build_absolute_uri("/").rstrip("/")
@@ -290,7 +381,7 @@ class RedeemOtpView(ArcamitteI18nViewMixin, View):
 
     def get(self, request: HttpRequest) -> HttpResponse:
         file_hash, email = self._resolve_credentials(request)
-        if not file_hash or not email:
+        if not file_hash:
             messages.warning(
                 request,
                 _("Debe solicitar el acceso con el identificador del documento antes de introducir el código de verificación."),
@@ -302,6 +393,15 @@ class RedeemOtpView(ArcamitteI18nViewMixin, View):
             return HttpResponseRedirect(request_url)
 
         form = RedeemOtpForm(initial={"file_hash": file_hash, "email": email})
+        if not email:
+            form.fields["email"].widget = forms.EmailInput(
+                attrs={
+                    "class": "form-control",
+                    "placeholder": _("su-correo@empresa.com"),
+                    "id": "redeem_email",
+                    "autocomplete": "off",
+                }
+            )
         return render(
             request,
             self.template_name,
@@ -364,7 +464,7 @@ class RedeemOtpView(ArcamitteI18nViewMixin, View):
         client_ip = get_client_ip(request)
         user_agent = request.META.get("HTTP_USER_AGENT")
 
-        success, decrypted_bytes, original_filename, message = consume_document_with_otp(
+        success, decrypted_stream, original_filename, message = consume_document_stream_with_otp(
             file_hash=valid_hash,
             email=valid_email,
             entered_otp=otp_code,
@@ -372,7 +472,7 @@ class RedeemOtpView(ArcamitteI18nViewMixin, View):
             user_agent=user_agent,
         )
 
-        if not success:
+        if not success or decrypted_stream is None:
             return render(
                 request,
                 self.template_name,
@@ -393,7 +493,7 @@ class RedeemOtpView(ArcamitteI18nViewMixin, View):
 
         safe_name = sanitize_content_disposition_filename(original_filename)
         response = FileResponse(
-            io.BytesIO(decrypted_bytes),
+            decrypted_stream,
             as_attachment=True,
             filename=safe_name,
         )
@@ -407,7 +507,7 @@ class PublicAccessRequestView(APIView):
     """Endpoint REST para solicitar código OTP con hash SHA-256."""
 
     permission_classes = [AllowAny]
-    throttle_classes = [AccessRequestRateThrottle]
+    throttle_classes = [AccessRequestRateThrottle, AccessRequestEmailRateThrottle]
 
     @extend_schema(
         summary="Solicitud de código OTP para descarga",
@@ -465,7 +565,7 @@ class PublicConsumeView(APIView):
         client_ip = get_client_ip(request)
         user_agent = request.META.get("HTTP_USER_AGENT")
 
-        success, decrypted_bytes, original_filename, message = consume_document_with_otp(
+        success, decrypted_stream, original_filename, message = consume_document_stream_with_otp(
             file_hash=file_hash,
             email=email,
             entered_otp=otp_code,
@@ -473,11 +573,16 @@ class PublicConsumeView(APIView):
             user_agent=user_agent,
         )
 
-        if not success:
+        if not success or decrypted_stream is None:
             return Response({"error": message}, status=status.HTTP_400_BAD_REQUEST)
 
         safe_name = sanitize_content_disposition_filename(original_filename)
-        response = HttpResponse(decrypted_bytes, content_type="application/octet-stream")
+        response = FileResponse(
+            decrypted_stream,
+            as_attachment=True,
+            filename=safe_name,
+            content_type="application/octet-stream",
+        )
         response["Content-Disposition"] = f'attachment; filename="{safe_name}"'
         return apply_no_store_headers(response)
 
@@ -490,6 +595,7 @@ class APIDocumentRootView(APIView):
     """
 
     authentication_classes = [APITokenAuthentication]
+    throttle_classes = [APITokenRateThrottle]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_permissions(self) -> list[Any]:
@@ -602,6 +708,7 @@ class APIDocumentStatusView(APIView):
 
     authentication_classes = [APITokenAuthentication]
     permission_classes = [IsAuthenticatedOrToken, HasDocumentsReadScope]
+    throttle_classes = [APITokenRateThrottle]
 
     @extend_schema(
         summary="Consulta de estado de trámite por hash SHA-256",
@@ -648,6 +755,7 @@ class APIDocumentCheckHashView(APIView):
 
     authentication_classes = [APITokenAuthentication]
     permission_classes = [IsAuthenticatedOrToken, HasDocumentsCreateScope]
+    throttle_classes = [APITokenRateThrottle]
 
     @extend_schema(
         summary="Pre-flight check de hash SHA-256",
@@ -710,6 +818,7 @@ class APIDocumentDetailView(APIView):
 
     authentication_classes = [APITokenAuthentication]
     permission_classes = [IsAuthenticatedOrToken, HasDocumentsReadScope]
+    throttle_classes = [APITokenRateThrottle]
 
     @extend_schema(
         summary="Metadatos detallados del documento",
@@ -744,6 +853,7 @@ class APIDocumentEmailTemplateView(APIView):
 
     authentication_classes = [APITokenAuthentication]
     permission_classes = [IsAuthenticatedOrToken, HasDocumentsReadScope]
+    throttle_classes = [APITokenRateThrottle]
 
     @extend_schema(
         summary="Plantilla de correo de notificación formal",
@@ -786,6 +896,7 @@ class APIOUListView(APIView):
 
     authentication_classes = [APITokenAuthentication]
     permission_classes = [IsAuthenticatedOrToken, HasUOsReadScope]
+    throttle_classes = [APITokenRateThrottle]
 
     @extend_schema(
         summary="Directorio de Unidades Organizativas activas",
@@ -805,6 +916,7 @@ class APIOURecipientsView(APIView):
 
     authentication_classes = [APITokenAuthentication]
     permission_classes = [IsAuthenticatedOrToken, HasUOsReadScope]
+    throttle_classes = [APITokenRateThrottle]
 
     @extend_schema(
         summary="Miembros y buzones autorizados de una UO",
@@ -892,11 +1004,17 @@ class APIHealthCheckView(APIView):
             logger.error("Fallo de salud en motor de cifrado: %s", exc, exc_info=True)
             details["cryptography_fernet"] = "error"
 
-        # 3. Almacenamiento multimedia
+        # 3. Almacenamiento multimedia (local o S3/remoto)
         try:
             import os
-            media_path = settings.MEDIA_ROOT
-            details["media_storage_writable"] = os.access(media_path, os.W_OK)
+            storage_backend = getattr(settings, "ARCAMITTE_STORAGE_BACKEND", "local")
+            details["storage_backend"] = storage_backend
+            if storage_backend == "local":
+                media_path = settings.MEDIA_ROOT
+                details["media_storage_writable"] = os.access(media_path, os.W_OK)
+            else:
+                from django.core.files.storage import default_storage
+                details["media_storage_writable"] = default_storage is not None
         except Exception as exc:
             logger.error("Fallo comprobando almacenamiento multimedia: %s", exc, exc_info=True)
             details["media_storage_writable"] = False

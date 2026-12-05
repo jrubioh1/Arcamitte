@@ -63,17 +63,17 @@ def _create_minimal_pdf_bytes(title: str = "Documento Confidencial", pages: int 
     return out.getvalue()
 
 
-def _create_mock_tsr_bytes(hash_bytes: bytes, status: int = 0) -> bytes:
-    """Genera una respuesta ASN.1 DER TimeStampResp simulada con el hash incrustado."""
-    # SEQUENCE { PKIStatusInfo { INTEGER status }, ContentInfo { ... hash_bytes ... } }
-    # PKIStatusInfo: 30 03 02 01 status
-    status_info = b"\x30\x03\x02\x01" + bytes([status])
-    # ContentInfo simulado con OID CMS (1.2.840.113549.1.7.2) y el hash de 32 bytes
-    content_body = b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02" + b"\x04\x20" + hash_bytes
-    content_info = b"\x30" + bytes([len(content_body)]) + content_body
-    body = status_info + content_info
-    tsr = b"\x30" + bytes([len(body)]) + body
-    return tsr
+from arcamitte.tests.rfc3161_helpers import (
+    build_signed_tsr_bytes,
+    extract_hash_and_nonce_from_tsq,
+)
+
+
+def _create_mock_tsr_bytes(
+    hash_bytes: bytes, status: int = 0, nonce: int | None = None
+) -> bytes:
+    """Genera una respuesta ASN.1 DER TimeStampResp con firma CMS/PKCS#7 criptográficamente válida."""
+    return build_signed_tsr_bytes(hash_bytes=hash_bytes, status=status, nonce=nonce)
 
 
 class AdvancedSecurityPhaseBTests(TestCase):
@@ -406,14 +406,13 @@ class AdvancedSecurityPhaseBTests(TestCase):
     @override_settings(ARCAMITTE_RFC3161_ENABLED=True)
     def test_audit_export_receipt_with_rfc3161_timestamp(self, mock_urlopen: MagicMock) -> None:
         """Verifica que al generar una exportación de auditoría se ancla el sello RFC 3161 en el recibo."""
-        # Simulamos respuesta TSA
+        # Simulamos respuesta TSA con firma CMS real y el nonce de la petición
         def mock_response(req, timeout=10):
-            # Extraer el hash del request DER para simular un TSR válido
-            data = req.data
-            # En build_rfc3161_request, el hash de 32 bytes está en los offsets [24:56]
-            hash_bytes = data[24:56]
+            hash_bytes, req_nonce = extract_hash_and_nonce_from_tsq(req.data)
             resp = MagicMock()
-            resp.read.return_value = _create_mock_tsr_bytes(hash_bytes, status=0)
+            resp.read.return_value = _create_mock_tsr_bytes(
+                hash_bytes, status=0, nonce=req_nonce
+            )
             resp.__enter__.return_value = resp
             return resp
 

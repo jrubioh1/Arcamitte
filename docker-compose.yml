@@ -1,0 +1,160 @@
+# ==============================================================================
+# Arcamitte — Production Docker Compose (CIS Docker Benchmark Hardened)
+# ==============================================================================
+# Uso base (PostgreSQL + Redis + Arcamitte):
+#   cp .env.example .env  # Configurar secretos reales
+#   docker compose up -d --build
+#
+# Con almacenamiento S3 local (MinIO) y/o Antivirus ClamAV en memoria:
+#   docker compose --profile s3 --profile av up -d --build
+# ==============================================================================
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-arcamitte}"
+      POSTGRES_USER: "${POSTGRES_USER:-arcamitte}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en .env}"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - arcamitte_internal
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    pids_limit: 200
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --requirepass
+      - "${REDIS_PASSWORD:?Defina REDIS_PASSWORD en .env}"
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - "128mb"
+      - --maxmemory-policy
+      - "allkeys-lru"
+    volumes:
+      - redis_data:/data
+    networks:
+      - arcamitte_internal
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 100
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$${REDIS_PASSWORD} redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      ARCAMITTE_DEBUG: "false"
+      ARCAMITTE_DB_ENGINE: "postgresql"
+      ARCAMITTE_DB_NAME: "${POSTGRES_DB:-arcamitte}"
+      ARCAMITTE_DB_USER: "${POSTGRES_USER:-arcamitte}"
+      ARCAMITTE_DB_PASSWORD: "${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en .env}"
+      ARCAMITTE_DB_HOST: "db"
+      ARCAMITTE_DB_PORT: "5432"
+      ARCAMITTE_CACHE_BACKEND: "redis"
+      ARCAMITTE_REDIS_URL: "redis://:${REDIS_PASSWORD:?Defina REDIS_PASSWORD en .env}@redis:6379/1"
+    ports:
+      # Expuesto solo en loopback: desplegar detrás de reverse proxy TLS (Nginx/Traefik/Caddy)
+      - "127.0.0.1:${ARCAMITTE_BIND_PORT:-8000}:8000"
+    volumes:
+      - arcamitte_media:/app/media
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=256m
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 200
+    mem_limit: 1g
+    cpus: 2.0
+    networks:
+      - arcamitte_internal
+      - arcamitte_edge
+
+  minio:
+    image: minio/minio:latest
+    profiles: ["s3"]
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: "${ARCAMITTE_S3_ACCESS_KEY_ID:-arcamitte_minio}"
+      MINIO_ROOT_PASSWORD: "${ARCAMITTE_S3_SECRET_ACCESS_KEY:-change-me-strong-minio-secret}"
+    volumes:
+      - minio_data:/data
+    networks:
+      - arcamitte_internal
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 200
+    mem_limit: 512m
+
+  clamav:
+    image: clamav/clamav:stable
+    profiles: ["av"]
+    restart: unless-stopped
+    volumes:
+      - clamav_data:/var/lib/clamav
+    networks:
+      - arcamitte_internal
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 200
+    mem_limit: 1536m
+
+volumes:
+  postgres_data:
+  redis_data:
+  arcamitte_media:
+  minio_data:
+  clamav_data:
+
+networks:
+  arcamitte_internal:
+    driver: bridge
+    internal: true
+  arcamitte_edge:
+    driver: bridge

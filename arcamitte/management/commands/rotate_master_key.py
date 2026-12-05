@@ -103,9 +103,8 @@ class Command(BaseCommand):
                 f"  • Perfiles 2FA recifrados: {result['rotated_profiles']}\n"
                 f"  • Huella de clave nueva : {result['new_key_fingerprint']}...\n\n"
                 f"ACCIONES REQUERIDAS:\n"
-                f"1. Actualice 'arcamitte.ini' en la sección [security] con la directiva:\n\n"
-                f"   [security]\n"
-                f"   fernet_keys = {ring_str}\n\n"
+                f"1. Actualice la variable de entorno 'ARCAMITTE_FERNET_KEYS' (en '.env' o su gestor de secretos):\n\n"
+                f"   ARCAMITTE_FERNET_KEYS={ring_str}\n\n"
                 f"2. Reinicie el servidor o servicio de Arcamitte para aplicar el nuevo llavero en memoria."
             )
         )

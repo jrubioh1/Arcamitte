@@ -1139,6 +1139,13 @@ class DashboardApiTokenView(LoginRequiredMixin, View):
         except ValueError:
             validity_days = 365
 
+        raw_allowed_ips = request.POST.get("allowed_ips", "").strip()
+        try:
+            allowed_ips = APIToken.normalize_allowed_ips(raw_allowed_ips)
+        except ValidationError as exc:
+            messages.error(request, "; ".join(exc.messages))
+            return redirect("dashboard:api_tokens")
+
         expires_at = timezone.now() + datetime.timedelta(days=validity_days)
 
         token_obj, raw_secret = APIToken.generate_token(
@@ -1147,6 +1154,7 @@ class DashboardApiTokenView(LoginRequiredMixin, View):
             rate_limit=rate_limit,
             expires_at=expires_at,
             created_by=request.user,
+            allowed_ips=allowed_ips,
         )
 
         # Registrar en logs de auditoría criptográfica del sistema
@@ -1162,6 +1170,7 @@ class DashboardApiTokenView(LoginRequiredMixin, View):
                 "prefix": token_obj.prefix,
                 "scopes": scopes,
                 "rate_limit": rate_limit,
+                "allowed_ips": allowed_ips,
                 "expires_at": expires_at.isoformat(),
                 "created_by": request.user.username,
             },

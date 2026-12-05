@@ -1,0 +1,125 @@
+rules:
+  - id: arcamitte-no-print-in-production
+    languages: [python]
+    severity: ERROR
+    message: >
+      Prohibido usar print() en código de producción (SonarQube / SIEM logging).
+      Utilice logging.getLogger(__name__) con nivel semántico adecuado.
+    pattern: print(...)
+    paths:
+      include:
+        - "arcamitte/"
+        - "config/"
+      exclude:
+        - "arcamitte/tests/"
+        - "arcamitte/management/commands/"
+    metadata:
+      category: best-practice
+      cwe: ["CWE-532"]
+
+  - id: arcamitte-no-mark-safe
+    languages: [python]
+    severity: ERROR
+    message: >
+      Prohibido usar django.utils.safestring.mark_safe(). Utilice format_html()
+      para prevenir XSS almacenado o reflejado.
+    pattern: mark_safe(...)
+    paths:
+      include:
+        - "arcamitte/"
+        - "config/"
+      exclude:
+        - "arcamitte/tests/"
+    metadata:
+      category: security
+      cwe: ["CWE-79"]
+      owasp: ["A03:2021"]
+
+  - id: arcamitte-no-weak-random
+    languages: [python]
+    severity: ERROR
+    message: >
+      Generador pseudoaleatorio no criptográfico detectado. Utilice el módulo
+      estándar 'secrets' o 'os.urandom' para cualquier valor sensible.
+    pattern-either:
+      - pattern: random.random()
+      - pattern: random.randint(...)
+      - pattern: random.randrange(...)
+      - pattern: random.choice(...)
+      - pattern: random.choices(...)
+    paths:
+      include:
+        - "arcamitte/"
+        - "config/"
+      exclude:
+        - "arcamitte/tests/"
+    metadata:
+      category: security
+      cwe: ["CWE-330"]
+      owasp: ["A02:2021"]
+
+  - id: arcamitte-no-weak-hash
+    languages: [python]
+    severity: ERROR
+    message: >
+      Algoritmo de hashing obsoleto (MD5/SHA-1) prohibido en Arcamitte.
+      Utilice exclusivamente SHA-256 o superior (hashlib.sha256 / sha384 / sha512).
+    pattern-either:
+      - pattern: hashlib.md5(...)
+      - pattern: hashlib.sha1(...)
+    paths:
+      include:
+        - "arcamitte/"
+        - "config/"
+      exclude:
+        - "arcamitte/tests/"
+    metadata:
+      category: security
+      cwe: ["CWE-328"]
+      owasp: ["A02:2021"]
+
+  - id: arcamitte-no-bare-except-pass
+    languages: [python]
+    severity: WARNING
+    message: >
+      Prohibido silenciar excepciones genéricas con 'except Exception: pass' o 'except: pass'.
+      Capture excepciones específicas y regístrelas con logger.
+    pattern-either:
+      - pattern: |
+          try:
+              ...
+          except:
+              pass
+      - pattern: |
+          try:
+              ...
+          except Exception:
+              pass
+    paths:
+      include:
+        - "arcamitte/"
+        - "config/"
+      exclude:
+        - "arcamitte/tests/"
+    metadata:
+      category: best-practice
+      cwe: ["CWE-390"]
+
+  - id: arcamitte-no-legacy-fernet-file-encryption
+    languages: [python]
+    severity: ERROR
+    message: >
+      Los archivos confidenciales deben cifrarse en streaming con AES-256-GCM
+      (arcamitte.crypto.encrypt_stream_to_spooled_file), no con Fernet sobre archivos completos en RAM.
+    pattern: |
+      $F = Fernet($DEK)
+      ...
+      $F.encrypt($OBJ.read())
+    paths:
+      include:
+        - "arcamitte/"
+      exclude:
+        - "arcamitte/tests/"
+    metadata:
+      category: security
+      cwe: ["CWE-400", "CWE-327"]

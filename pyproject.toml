@@ -44,8 +44,6 @@ pypdf = "^7.0.0"
 [tool.poetry.group.dev.dependencies]
 pytest = ">=9.2.0"
 pytest-django = ">=4.14.0"
-black = ">=26.10.1"
-flake8 = "^7.5.0"
 
 [build-system]
 requires = ["poetry-core"]
@@ -54,3 +52,27 @@ build-backend = "poetry.core.masonry.api"
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings"
 python_files = ["tests.py", "test_*.py", "*_tests.py"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+exclude = ["arcamitte/migrations", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "S"]
+ignore = ["E501", "S101", "S105", "S106"]
+
+[tool.ruff.lint.per-file-ignores]
+"arcamitte/tests/*" = ["S"]
+
+[tool.mypy]
+python_version = "3.12"
+plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_untyped_defs = true
+ignore_missing_imports = true
+exclude = ["arcamitte/migrations/", "arcamitte/tests/"]
+
+[tool.django-stubs]
+django_settings_module = "config.settings"

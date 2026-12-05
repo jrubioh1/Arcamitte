@@ -29,7 +29,7 @@ La primera versión operativa (Minimum Viable Product) de Arcamitte incluye las 
 
 | Subsistema / Módulo | Funcionalidades Incluidas en el MVP |
 | :--- | :--- |
-| **Cifrado de Sobre (*Envelope Encryption*)** | Cifrado simétrico de binarios con clave de datos efímera (DEK) generada en RAM por archivo (Fernet / AES-128-CBC + HMAC-SHA256). Cifrado de la DEK con la clave maestra de servidor (KEK). |
+| **Cifrado de Sobre (*Envelope Encryption*)** | Cifrado simétrico AEAD en streaming por bloques **AES-256-GCM** (formato `ARCA1` con AAD por bloque) con clave de datos efímera (DEK) de 256 bits generada en RAM por archivo. Envoltura de la DEK con el llavero maestro `MultiFernet` (KEK). |
 | **Políticas de Consumo y Borrado Seguro** | Tres modalidades de entrega: *Burn-After-Read* (destrucción inmediata tras el primer canje), *Preserve-Until-Expiry* (múltiples descargas autorizadas hasta fecha límite) y *Nominal Multi-Recipient* (control nominal por destinatario). Sanitización de disco con `os.urandom` previa a `unlink`. |
 | **Portal Público de Canje Desatendido** | Interfaz pública accesible por hash SHA-256. Proceso de dos pasos: solicitud de acceso mediante correo previamente autorizado y verificación mediante código OTP de 6 dígitos con ventana de caducidad (15 min) y límite de fallos (máx. 3 intentos). |
 | **Gobernanza de Identidades y 2FA/TOTP** | Autenticación administrativa nativa de dos factores basada en tiempo (RFC 6238 / RFC 4226) con algoritmo HMAC-SHA256, códigos de rescate hash SHA-256, renderizado SVG nativo de códigos QR y reseteo administrativo auditado. |
@@ -370,7 +370,7 @@ sequenceDiagram
 
 ### 3.1 Criptografía y Gestión de Secretos
 Arcamitte adopta un enfoque defensivo alineado con el **NIST SP 800-53** y el **Esquema Nacional de Seguridad (ENS)** en su nivel Alto:
-- **Cifrado en Reposo (Cifrado de Sobre):** Ningún archivo en claro se almacena jamás en el sistema de almacenamiento. Cada archivo recibe una clave de cifrado de datos (DEK) independiente de 256 bits, generada en memoria con `Fernet.generate_key()`. La DEK es a su vez cifrada con la clave de sobre del servidor (`ARCAMITTE_FERNET_KEY`) y almacenada en base de datos.
+- **Cifrado en Reposo (Cifrado de Sobre AEAD):** Ningún archivo en claro se almacena jamás en el sistema de almacenamiento. Cada archivo recibe una clave de cifrado de datos (DEK) independiente de 256 bits (`secrets.token_bytes(32)`) y se cifra en streaming por bloques mediante **AES-256-GCM (`ARCA1`)**. La DEK es a su vez envuelta con el llavero maestro del servidor (`MultiFernet` / `ARCAMITTE_FERNET_KEYS`), almacenada en base de datos y destruida mediante *Crypto-Shredding* al finalizar el asiento.
 - **Generación Segura de Entropía:** Prohibición estricta de generadores pseudoaleatorios deterministas (`random.random()`). Todas las sales criptográficas, tokens y nonces se generan utilizando `secrets.token_bytes(16)` o `os.urandom()`.
 - **Funciones de Hashing:** El cálculo de huellas digitales de documentos, recibos de auditoría y tokens API utiliza exclusivamente **SHA-256** (NIST FIPS 180-4). Se han purgado y reemplazado todos los usos de funciones obsoletas o vulnerables (MD5, SHA-1) en el repositorio.
 - **Mitigación de Ataques de Temporización (CWE-208):** Durante la solicitud de acceso a documentos inexistentes o con correos no autorizados, el servicio ejecuta cómputos sintéticos de PBKDF2 (`_simulate_timing_mitigation_hash`) con sal aleatoria para garantizar que el tiempo de respuesta sea constante, impidiendo a un atacante inferir si un archivo o correo existe en la base de datos.
@@ -493,12 +493,12 @@ poetry install
 
 ### 5.3 Configuración de Variables de Entorno y Claves Criptográficas
 
-Arcamitte se configura a través de variables de entorno o mediante un archivo de configuración local `arcamitte.ini` (basado en `arcamitte.ini.template`).
+Arcamitte se configura exclusivamente a través de variables de entorno definidas en un archivo `.env` (basado en `.env.example`), siguiendo el patrón Twelve-Factor App.
 
 Copia la plantilla y configura los parámetros:
 
 ```bash
-cp arcamitte.ini.template arcamitte.ini
+cp .env.example .env
 ```
 
 #### Variables Críticas y Parámetros de Seguridad:

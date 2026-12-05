@@ -79,21 +79,21 @@ Arcamitte está concebido como un microservicio autónomo y desacoplado estructu
 Arcamitte aplica el patrón criptográfico de **Cifrado de Sobre** recomendado por NIST y CIS:
 
 ### 2.1 Clave de Datos por Documento (DEK - Data Encryption Key)
-1. Para cada documento subido al sistema, se genera en memoria RAM una clave simétrica única mediante un generador criptográficamente seguro (CSPRNG):
+1. Para cada documento subido al sistema, se genera en memoria RAM una clave simétrica única de **256 bits (32 bytes)** mediante CSPRNG (`arcamitte.crypto.generate_dek()`):
    ```python
-   dek = Fernet.generate_key()
+   dek = generate_dek()  # secrets.token_bytes(32)
    ```
-2. El archivo original en claro es cifrado en memoria usando esta DEK efímera (utilizando AES-128-CBC autenticado con HMAC-SHA256 bajo el estándar Fernet).
-3. El binario cifrado se almacena en el sistema de archivos con extensión `.bin` y permisos restringidos. En ningún momento se guarda el archivo en claro en disco.
+2. El archivo original en claro se cifra **en streaming por bloques de 64 KB** utilizando **AES-256-GCM (NIST SP 800-38D)** en el formato binario autenticado **`ARCA1`** (cabecera de 17 bytes + `nonce_prefix` de 8 bytes + contador de bloque de 32 bits + AAD vinculando índice de bloque y bandera `is_final` contra reordenamiento y truncamiento).
+3. El binario cifrado se almacena en el backend de `Storage` configurado (disco local o S3/MinIO) con extensión `.enc`. En ningún momento se persiste el archivo en claro en disco ni se requiere cargarlo íntegramente en memoria RAM.
 
 ### 2.2 Clave Maestra del Servidor (KEK - Key Encryption Key)
-1. La DEK generada en RAM nunca se almacena en texto plano en la base de datos.
-2. La DEK es cifrada en memoria utilizando la clave maestra del servidor `ARCAMITTE_FERNET_KEY`:
+1. La DEK de 32 bytes generada en RAM nunca se almacena en texto plano en la base de datos.
+2. La DEK se envuelve utilizando el llavero maestro `MultiFernet` del servidor (`ARCAMITTE_FERNET_KEYS`):
    ```python
-   server_fernet = Fernet(ARCAMITTE_FERNET_KEY)
-   encrypted_dek = server_fernet.encrypt(dek).decode("utf-8")
+   engine = get_fernet_engine()
+   encrypted_dek = engine.encrypt(dek).decode("utf-8")
    ```
-3. El valor resultante (`encrypted_dek`) se guarda en la base de datos junto a los metadatos del documento.
+3. El valor resultante (`encrypted_dek`) se guarda en la base de datos junto a los metadatos del documento y **se destruye irreversiblemente (`encrypted_dek = ""`, Crypto-Shredding)** cuando el asiento se consume, caduca o finaliza manualmente.
 4. Para descifrar el documento, el servidor requiere de ambas piezas:
    - La `encrypted_dek` almacenada en base de datos.
    - La clave `ARCAMITTE_FERNET_KEY` custodiada en variables de entorno o archivo de configuración local.

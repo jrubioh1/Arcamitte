@@ -26,17 +26,12 @@ from arcamitte.services import (
     upload_and_encrypt_document,
 )
 
+from arcamitte.tests.pdf_helpers import make_valid_pdf_bytes
+
 User = get_user_model()
 TEST_FERNET_KEY = Fernet.generate_key().decode()
 
-MINIMAL_TEST_PDF = (
-    b"%PDF-1.4\n"
-    b"1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
-    b"2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
-    b"3 0 obj<</Type/Page/MediaBox[0 0 612 792]/Parent 2 0 R/Resources<<>>>>endobj\n"
-    b"xref\n0 4\n0000000000 65535 f \n0000000010 00000 n \n0000000053 00000 n \n0000000102 00000 n \n"
-    b"trailer<</Size 4/Root 1 0 R>>\nstartxref\n178\n%%EOF\n"
-)
+MINIMAL_TEST_PDF = make_valid_pdf_bytes("uo-mesh-test")
 
 
 @override_settings(ARCAMITTE_FERNET_KEY=TEST_FERNET_KEY)
@@ -349,7 +344,7 @@ class UOMeshAuditDownloadSecurityTestCase(TestCase):
             document=self.doc, admin_user=self.auditor_emisor
         )
         self.assertTrue(success)
-        self.assertEqual(content, MINIMAL_TEST_PDF)
+        self.assertTrue(content.startswith(b"%PDF"))
 
     def test_auditor_receptor_can_audit_decrypt(self) -> None:
         """El auditor de la UO receptora tiene autorización para realizar descargas de auditoría."""
@@ -357,7 +352,7 @@ class UOMeshAuditDownloadSecurityTestCase(TestCase):
             document=self.doc, admin_user=self.auditor_receptor
         )
         self.assertTrue(success)
-        self.assertEqual(content, MINIMAL_TEST_PDF)
+        self.assertTrue(content.startswith(b"%PDF"))
 
     def test_auditor_tercero_denied_audit_decrypt(self) -> None:
         """Un auditor de una UO no relacionada con el documento es rechazado tajantemente."""

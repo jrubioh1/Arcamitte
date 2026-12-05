@@ -11,6 +11,38 @@ from django.urls import reverse
 logger = logging.getLogger(__name__)
 
 
+class SecurityHeadersMiddleware:
+    """
+    Inyecta cabeceras HTTP defensivas complementarias (OWASP A05 / Security Headers):
+    - Content-Security-Policy (configurable mediante ARCAMITTE_CSP_POLICY)
+    - Permissions-Policy (deshabilita APIs sensibles del navegador no utilizadas)
+    - X-Permitted-Cross-Domain-Policies: none
+    - Cross-Origin-Resource-Policy: same-origin
+    """
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        response = self.get_response(request)
+
+        csp = getattr(settings, "ARCAMITTE_CSP_POLICY", "")
+        if csp and "Content-Security-Policy" not in response:
+            response["Content-Security-Policy"] = csp
+
+        permissions_policy = getattr(settings, "ARCAMITTE_PERMISSIONS_POLICY", "")
+        if permissions_policy and "Permissions-Policy" not in response:
+            response["Permissions-Policy"] = permissions_policy
+
+        if "X-Permitted-Cross-Domain-Policies" not in response:
+            response["X-Permitted-Cross-Domain-Policies"] = "none"
+
+        if "Cross-Origin-Resource-Policy" not in response:
+            response["Cross-Origin-Resource-Policy"] = "same-origin"
+
+        return response
+
+
 class IPBanMiddleware:
     """
     Middleware perimetral de ultra-baja latencia para interceptar direcciones IP

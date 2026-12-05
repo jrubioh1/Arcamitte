@@ -6640,3 +6640,47 @@ msgstr "La lista de correos electrónicos autorizados no es válida o contiene f
 
 msgid "La lista de correos electrónicos no es válida o contiene formatos erróneos."
 msgstr "La lista de correos electrónicos no es válida o contiene formatos erróneos."
+
+
+msgid "Cabeza de Cadena de Auditoría"
+msgstr "Cabeza de Cadena de Auditoría"
+
+msgid "Cabezas de Cadena de Auditoría"
+msgstr "Cabezas de Cadena de Auditoría"
+
+msgid "Correo Electrónico Autorizado"
+msgstr "Correo Electrónico Autorizado"
+
+msgid "Dirección IP de origen no autorizada para este token de API."
+msgstr "Dirección IP de origen no autorizada para este token de API."
+
+#, python-format
+msgid "Dirección IP o subred CIDR inválida: '%(entry)s'."
+msgstr "Dirección IP o subred CIDR inválida: '%(entry)s'."
+
+msgid "Formato inválido para la lista de IPs/CIDRs autorizadas."
+msgstr "Formato inválido para la lista de IPs/CIDRs autorizadas."
+
+msgid "Ha superado el límite de solicitudes permitidas para esta dirección de correo. Por favor, espere un minuto antes de reintentar."
+msgstr "Ha superado el límite de solicitudes permitidas para esta dirección de correo. Por favor, espere un minuto antes de reintentar."
+
+msgid "ID del último registro encadenado"
+msgstr "ID del último registro encadenado"
+
+msgid "IPs / Subredes CIDR autorizadas"
+msgstr "IPs / Subredes CIDR autorizadas"
+
+msgid "IPs / Subredes CIDR autorizadas (opcional)"
+msgstr "IPs / Subredes CIDR autorizadas (opcional)"
+
+msgid "Lista opcional de IPs o rangos CIDR permitidos (ej. ['10.0.0.0/8', '192.168.1.50']). Si está vacía, el token acepta peticiones desde cualquier IP."
+msgstr "Lista opcional de IPs o rangos CIDR permitidos (ej. ['10.0.0.0/8', '192.168.1.50']). Si está vacía, el token acepta peticiones desde cualquier IP."
+
+msgid "No se pudo aplicar la marca de agua forense obligatoria al PDF. Por política de seguridad (Fail-Closed), la descarga ha sido bloqueada y el documento permanece intacto."
+msgstr "No se pudo aplicar la marca de agua forense obligatoria al PDF. Por política de seguridad (Fail-Closed), la descarga ha sido bloqueada y el documento permanece intacto."
+
+msgid "Separadas por coma. Si se deja vacío, se permite cualquier IP."
+msgstr "Separadas por coma. Si se deja vacío, se permite cualquier IP."
+
+msgid "Último hash de la cadena"
+msgstr "Último hash de la cadena"

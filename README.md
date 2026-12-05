@@ -49,10 +49,10 @@ Describe con exactitud técnica la arquitectura: el cliente cifra el contenido d
 
 ### Principios Fundamentales de Seguridad:
 1. **Entrega Referenciada por Hash SHA-256:** El cliente o sistema integrador nunca envía el documento original por canales inseguros para solicitarlo; únicamente referencia su identificador criptográfico unívoco SHA-256.
-2. **Cero Contraseñas Humanas (Zero-Knowledge):** No existen contraseñas memorizables. Cada documento se cifra con una clave simétrica efímera única (DEK) generada en memoria RAM y protegida bajo cifrado de sobre (Envelope Encryption) con la clave maestra de servidor `ARCAMITTE_FERNET_KEY`.
+2. **Cero Contraseñas Humanas (Zero-Knowledge):** No existen contraseñas memorizables. Cada documento se cifra en streaming por bloques mediante **AES-256-GCM (formato `ARCA1` con AAD anti-reordenamiento/truncamiento)** usando una clave simétrica efímera única de 256 bits (DEK) generada en RAM y protegida bajo cifrado de sobre (Envelope Encryption) con el llavero maestro `MultiFernet` (`ARCAMITTE_FERNET_KEYS`).
 3. **Malla Departamental Aislada (UO Mesh):** Soporte multi-entidad mediante Unidades Organizativas (UO). Los documentos viajan cifrados de una UO emisora a una UO receptora con segregación estricta de privilegios (Operador vs. Auditor).
 4. **Verificación Desatendida con OTP Efímero:** El destinatario legítimo solicita el archivo mediante su correo corporativo previamente autorizado y recibe un código OTP de 6 dígitos con caducidad estricta (15 min) y límite de intentos (máx. 3).
-5. **Destrucción Segura Física (*Burn-After-Read* & Sanitización):** Al completarse el consumo (o alcanzarse la fecha de caducidad), el binario cifrado en disco es sobrescrito con bytes aleatorios criptográficos (`os.urandom`) antes de ser eliminado del sistema de archivos, garantizando cumplimiento **NIST SP 800-88**.
+5. **Destrucción Segura Física y Crypto-Shredding (*Burn-After-Read* & Sanitización):** Al completarse el consumo (o alcanzarse la fecha de caducidad), la DEK se destruye irreversiblemente en base de datos (*Crypto-Shredding*, compatible con almacenamiento local y S3/MinIO) y, en almacenamiento local, el binario cifrado en disco es sobrescrito con bytes aleatorios criptográficos (`os.urandom`) + `fsync` antes de eliminarlo, garantizando cumplimiento **NIST SP 800-88**.
 6. **Tokens M2M de Conocimiento Cero:** La API de integración utiliza credenciales de máquina con prefijo `arca_live_...`. Solo se persiste el hash SHA-256 en base de datos.
 7. **Protección Contra Canales Laterales (Anti-Timing Attacks):** Los intentos de enumeración contra hashes inexistentes ejecutan retardos criptográficos sintéticos (PBKDF2) idénticos al cálculo de verificación real para mitigar ataques de temporización (CWE-208).
 
@@ -72,10 +72,10 @@ sequenceDiagram
 
     Note over Emisor,Arca: 1. Fase de Ingesta y Cifrado
     Emisor->>Arca: Envío de archivo + UO Origen/Destino + Correos autorizados
-    Arca->>Arca: Generar DEK única (Fernet simétrica en RAM)
-    Arca->>Arca: Cifrar archivo con DEK
-    Arca->>Arca: Cifrar DEK con ARCAMITTE_FERNET_KEY (Envelope)
-    Arca->>Storage: Guardar binario cifrado (.bin)
+    Arca->>Arca: Generar DEK única de 256 bits (CSPRNG en RAM)
+    Arca->>Arca: Cifrar archivo en streaming AES-256-GCM por bloques (ARCA1)
+    Arca->>Arca: Cifrar DEK con MultiFernet KEK (Envelope Encryption)
+    Arca->>Storage: Guardar binario cifrado (.enc en Local o S3/MinIO)
     Arca->>DB: Registrar metadatos, SHA-256, DEK cifrada y UO Mesh
 
     Note over Receptor,Mail: 2. Fase de Solicitud y Verificación
@@ -136,13 +136,13 @@ Arcamitte proporciona tres interfaces diseñadas para distintos propósitos oper
 
 - **Python:** 3.12, 3.13 o 3.14
 - **Gestor de Paquetes:** [Poetry](https://python-poetry.org/) (o `pip`)
-- **Librerías Criptográficas y Web:**
-  - `django >= 5.2.19`
+- **Librerías Criptográficas y Web (producción):**
+  - `django >= 5.2.19, < 7.0`
   - `djangorestframework >= 3.18.3`
   - `cryptography >= 50.0.2`
-  - `pypdf >= 7.0.0`
-  - `python-magic >= 0.4.27`
-  - `pillow >= 10.4.0`
+  - `drf-spectacular ^0.30.0`
+  - `segno ^1.6.6` (generación QR SVG para 2FA/TOTP)
+  - `pypdf ^7.0.0` (estampado forense de metadatos PDF)
 
 ---
 
@@ -159,22 +159,25 @@ cd arcamitte
 poetry install
 ```
 
-### Paso 3: Configurar `arcamitte.ini`
-Copie la plantilla de configuración e inicialice las variables requeridas:
+### Paso 3: Configurar variables de entorno (`.env`)
+Arcamitte sigue el patrón **Twelve-Factor App**: toda la configuración reside exclusivamente en variables de entorno (del SO o de un fichero `.env` local en la raíz).
+
+Copie la plantilla de variables de entorno:
 ```bash
-cp arcamitte.ini.template arcamitte.ini
+cp .env.example .env
 ```
 
 Genere una clave simétrica Fernet de 32 bytes en formato url-safe base64:
 ```bash
 poetry run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
-Pegue la clave generada en la sección `[security]` de `arcamitte.ini`:
-```ini
-[security]
-fernet_key = TU_CLAVE_GENERADA_AQUI=
-timing_pbkdf2_iterations = 20000
-max_file_size = 52428800
+Para desarrollo local, edite `.env` con los ajustes mínimos:
+```dotenv
+ARCAMITTE_DEBUG=true
+ARCAMITTE_ALLOWED_HOSTS=127.0.0.1,localhost
+ARCAMITTE_BASE_URL=http://127.0.0.1:8000
+ARCAMITTE_EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend
+ARCAMITTE_FERNET_KEY=TU_CLAVE_GENERADA_AQUI=
 ```
 
 ### Paso 4: Inicializar la Base de Datos y el Entorno Staging
@@ -198,37 +201,32 @@ Acceda a:
 - **Dashboard Operativo:** [http://127.0.0.1:8000/dashboard/](http://127.0.0.1:8000/dashboard/)
 - **Portal Público:** [http://127.0.0.1:8000/arcamitte/solicitar/](http://127.0.0.1:8000/arcamitte/solicitar/)
 - **Documentación OpenAPI 3 / Swagger:** [http://127.0.0.1:8000/api/docs/](http://127.0.0.1:8000/api/docs/)
+- **Sonda de Salud (Healthcheck):** [http://127.0.0.1:8000/health/](http://127.0.0.1:8000/health/) y [http://127.0.0.1:8000/api/v1/health/](http://127.0.0.1:8000/api/v1/health/)
 
 ---
 
-## 8. Configuración `arcamitte.ini`
+## 8. Despliegue en Producción (Docker CIS Hardened + Compose)
 
-El microservicio utiliza un archivo INI como única fuente de verdad técnica:
+Arcamitte incluye un [`Dockerfile`](Dockerfile) multi-stage endurecido (usuario no-root UID `10001`, sistema de archivos de solo lectura, `HEALTHCHECK` nativo) y un [`docker-compose.yml`](docker-compose.yml) listo para producción con **PostgreSQL 16**, **Redis 7** (caché/throttling/IPBan multi-worker) y perfiles opcionales para **MinIO/S3** (`--profile s3`) y **ClamAV** (`--profile av`):
 
-```ini
-[django]
-secret_key = clave-secreta-para-sesiones-y-csrf
-debug = true
-allowed_hosts = 127.0.0.1,localhost
-
-[security]
-fernet_key = ClaveFernetGeneradaDe32BytesUrlSafe=
-max_file_size = 52428800
-timing_pbkdf2_iterations = 20000
-
-[email]
-backend = django.core.mail.backends.console.EmailBackend
-host = localhost
-port = 25
-default_from_email = no-reply@arcamitte.local
-async_email = true
-email_max_workers = 8
-
-[throttling]
-web_request_limit_per_minute = 15
-api_access_request_rate = 15/minute
-api_access_consume_rate = 30/minute
+```bash
+cp .env.example .env
+# Rellene ARCAMITTE_SECRET_KEY, ARCAMITTE_FERNET_KEY, POSTGRES_PASSWORD, REDIS_PASSWORD y ARCAMITTE_BASE_URL
+docker compose up -d --build
 ```
+
+Con almacenamiento S3 (MinIO) y antivirus en memoria (ClamAV):
+```bash
+docker compose --profile s3 --profile av up -d --build
+```
+
+### Controles de Seguridad Aplicados en Producción
+- **Cifrado de Sobre AEAD en Streaming (`ARCA1`):** AES-256-GCM por bloques de 64 KB con AAD anti-reordenamiento/truncamiento + envoltura de DEKs de 256 bits con `MultiFernet`.
+- **Sanitización Física + Crypto-Shredding:** Sobrescritura NIST SP 800-88 en local y destrucción irreversible de `encrypted_dek` en BD para cualquier storage (local o S3/MinIO).
+- **Concurrencia y Auditoría Inmutable:** Bloqueos `select_for_update()` en canje OTP y en cabeza de cadena (`AuditChainHead`) para prevenir bifurcaciones de hash chaining; verificación streaming desde génesis.
+- **API M2M Zero-Trust:** Validación estricta de `scopes`, IP allowlist CIDR opcional y `APITokenRateThrottle` compartido vía Redis.
+- **Hardening Perimetral y Fail-Secure:** `DEBUG=False` por defecto, validación obligatoria de `SECRET_KEY`, `ALLOWED_HOSTS`, `ARCAMITTE_FERNET_KEYS` y `ARCAMITTE_BASE_URL` HTTPS; cabeceras `CSP`, `Permissions-Policy`, `HSTS`, `CORP`; marca de agua PDF en modo fail-closed antes del burn; verificación criptográfica CMS/PKCS#7 en RFC 3161.
+- **Endurecimiento de Contenedores (CIS Docker Benchmark):** `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs` noexec/nosuid, límites de RAM/CPU/PIDs y red interna aislada (`arcamitte_internal`).
 
 ---
 
@@ -298,13 +296,16 @@ La batería de tests incluye pruebas específicas contra vectores de ataque y es
 - **Falsificación Documental de Auditoría:** Detección de alteraciones en volcados CSV mediante contraste del hash SHA-256 contra el recibo oficial inmutable `AuditExportReceipt`.
 - **Bypass de Privilegios:** Intentos de desbloqueo no autorizados o revocación de baneo por usuarios sin rol adecuado rechazados con `403 Forbidden`.
 
-### Controles de Seguridad Verificados (SAST & SCA)
-El código y las dependencias han sido sometidos a auditoría de seguridad exhaustiva:
-- **SCA (pip-audit):** 0 vulnerabilidades conocidas en librerías en tiempo de ejecución (`cryptography >= 50.0.2`, `djangorestframework >= 3.18.3`, `pypdf >= 7.0.0` [CVE-2026-119204 y GHSA mitigados], `segno >= 1.6.6`).
-- **SAST Python (Bandit):** 0 vulnerabilidades de severidad Alta o Media en más de 13.000 líneas de código. Eliminación del 100% de llamadas a `mark_safe` en favor de `format_html` sanitizado.
-- **SAST OWASP (Semgrep OSS):** 0 hallazgos bloqueantes sobre 456 reglas activas (OWASP Top 10, CWE, inyecciones y CSRF).
-- **Subresource Integrity (SRI):** Atributos `integrity="sha384-..."` y `crossorigin="anonymous"` obligatorios en todos los recursos externos CDN.
-- **Hardening de Cabeceras y Cookies:** `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE`, `LANGUAGE_COOKIE_SECURE`, `SECURE_CONTENT_TYPE_NOSNIFF`, `X_FRAME_OPTIONS = "DENY"` y HSTS activo en producción (`DEBUG=False`).
+### Controles de Seguridad Automatizados en CI/CD (SAST, SCA, Secretos y Contenedores)
+El pipeline de GitHub Actions ([`.github/workflows/tests.yml`](.github/workflows/tests.yml) y [`.github/workflows/security.yml`](.github/workflows/security.yml)) ejecuta automáticamente en cada push, pull request y auditoría semanal:
+- **Tests y System Check:** `manage.py check` y suite completa `pytest` en Python 3.13 y 3.14.
+- **Lint y Shell:** `ruff check` sobre `arcamitte/` y `config/`, y `shellcheck` sobre `scripts/docker-entrypoint.sh`.
+- **SCA (`pip-audit`):** auditoría estricta de CVEs sobre las dependencias bloqueadas en `poetry.lock`.
+- **SAST Python (`bandit`):** análisis estático bloqueante para severidades Media y Alta.
+- **SAST OWASP + Reglas Custom (`semgrep`):** reglas `p/python`, `p/django`, `p/owasp-top-ten` y reglas propias en [`.semgrep/arcamitte-rules.yml`](.semgrep/arcamitte-rules.yml) (prohibición de `print()`, `mark_safe()`, RNG/hash débil y cifrado en RAM heredado).
+- **Detección de Secretos (`gitleaks`):** escaneo del historial Git con reglas específicas para tokens `arca_live_` y claves Fernet en [`.gitleaks.toml`](.gitleaks.toml).
+- **Seguridad de Contenedores (`hadolint` + `trivy`):** validación CIS del `Dockerfile`, sintaxis `docker compose config` y escaneo de imagen bloqueando vulnerabilidades `HIGH`/`CRITICAL`.
+- **Subresource Integrity (SRI) y Cabeceras HTTP:** atributos `integrity="sha384-..."` en recursos CDN, `CSP`, `Permissions-Policy`, `CORP`, `X-Frame-Options: DENY`, `HSTS` y cookies endurecidas.
 
 ---
 

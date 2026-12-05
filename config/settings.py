@@ -1,62 +1,261 @@
 from __future__ import annotations
 
-import configparser
+import logging
 import os
+import sys
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
 from cryptography.fernet import Fernet
+from django.core.exceptions import ImproperlyConfigured
+
+logger = logging.getLogger("arcamitte.config")
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# ==============================================================================
-# CARGA DE CONFIGURACIÓN DIRECTA (arcamitte.ini / arcamitte.ini.template)
-# ==============================================================================
-ini_env = os.environ.get("ARCAMITTE_INI_PATH")
-if ini_env and Path(ini_env).is_file():
-    config_file = Path(ini_env)
-elif (BASE_DIR / "arcamitte.ini").is_file():
-    config_file = BASE_DIR / "arcamitte.ini"
-elif (BASE_DIR / "arcamitte.ini.template").is_file():
-    config_file = BASE_DIR / "arcamitte.ini.template"
-else:
-    config_file = None
 
-config = configparser.ConfigParser()
-if config_file and config_file.exists():
-    config.read(config_file, encoding="utf-8")
+# ==============================================================================
+# CARGA DE CONFIGURACIÓN TWELVE-FACTOR (Variables de Entorno OS > .env > fallback)
+# ==============================================================================
+def _parse_dotenv_line(raw_line: str) -> tuple[str, str] | None:
+    """Parsea una línea KEY=VALUE de un archivo .env ignorando comentarios y vacíos."""
+    line = raw_line.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        return None
+    if line.startswith("export "):
+        line = line[7:].strip()
+    key, value = line.split("=", 1)
+    key = key.strip()
+    value = value.strip()
+    if not key:
+        return None
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        value = value[1:-1]
+    return key, value
 
-# Clave secreta estándar para Django
-SECRET_KEY = config.get(
-    "django",
-    "secret_key",
-    fallback="django-insecure-staging-key-arcamitte-cybersec-demo-2026!#@$",
+
+def _load_dotenv(env_path: Path) -> None:
+    """Carga variables de un archivo .env local sin sobrescribir el entorno del SO."""
+    if not env_path.is_file():
+        return
+    try:
+        with env_path.open("r", encoding="utf-8") as fh:
+            for raw_line in fh:
+                parsed = _parse_dotenv_line(raw_line)
+                if parsed is not None:
+                    key, value = parsed
+                    os.environ.setdefault(key, value)
+    except OSError as exc:
+        logger.warning("No se pudo leer el archivo de entorno local '%s': %s", env_path, exc)
+
+
+_load_dotenv(BASE_DIR / ".env")
+
+
+def _get_setting(env_var: str, fallback: str = "") -> str:
+    env_val = os.environ.get(env_var)
+    if env_val is not None:
+        return env_val.strip()
+    return fallback.strip()
+
+
+def _get_bool_setting(env_var: str, fallback: bool = False) -> bool:
+    env_val = os.environ.get(env_var)
+    if env_val is not None and env_val.strip():
+        return env_val.strip().lower() in ("1", "true", "yes", "on")
+    return fallback
+
+
+def _get_int_setting(env_var: str, fallback: int) -> int:
+    env_val = os.environ.get(env_var)
+    if env_val is not None and env_val.strip():
+        return int(env_val.strip())
+    return fallback
+
+
+def _is_test_runtime() -> bool:
+    return (
+        ("pytest" in sys.modules)
+        or ("test" in sys.argv)
+        or ("setup_staging" in sys.argv)
+    )
+
+
+def resolve_fernet_keys(
+    raw_single_key: str,
+    raw_keyring: str,
+    debug: bool,
+    allow_ephemeral: bool = False,
+) -> list[str]:
+    """
+    Valida y resuelve el llavero MultiFernet maestro del servidor.
+    - En DEBUG=False: prohíbe claves vacías, placeholders o inválidas (ImproperlyConfigured).
+    - En DEBUG=True: exige clave válida salvo ejecución de tests o allow_ephemeral explícito.
+    """
+    placeholder = "cambiame-cambiame-cambiame-cambiame-cambiame="
+    if raw_keyring:
+        candidates = [k.strip() for k in raw_keyring.split(",") if k.strip()]
+    elif raw_single_key and raw_single_key != placeholder:
+        candidates = [raw_single_key]
+    else:
+        candidates = []
+
+    validated: list[str] = []
+    for idx, candidate in enumerate(candidates):
+        try:
+            Fernet(candidate.encode("utf-8"))
+            validated.append(candidate)
+        except (TypeError, ValueError) as exc:
+            raise ImproperlyConfigured(
+                f"[ARCAMITTE SECURITY CRITICAL] Clave Fernet #{idx + 1} inválida: {exc}. "
+                "Configure claves simétricas reales de 32 bytes base64 url-safe."
+            ) from exc
+
+    if validated:
+        return validated
+
+    if debug and allow_ephemeral:
+        logger.warning(
+            "[ARCAMITTE SECURITY WARNING] Usando clave Fernet efímera solo para tests/desarrollo."
+        )
+        return [Fernet.generate_key().decode("utf-8")]
+
+    raise ImproperlyConfigured(
+        "[ARCAMITTE SECURITY CRITICAL] Falta una clave Fernet maestra válida en "
+        "ARCAMITTE_FERNET_KEY / ARCAMITTE_FERNET_KEYS (no se permite fallback aleatorio)."
+    )
+
+
+def validate_production_settings(
+    debug: bool,
+    secret_key: str,
+    allowed_hosts: list[str],
+    fernet_keys: list[str],
+    base_url: str,
+) -> None:
+    """Valida invariantes fail-secure obligatorios cuando DEBUG=False."""
+    if debug:
+        return
+
+    if (
+        not secret_key
+        or len(secret_key) < 32
+        or secret_key.startswith("django-insecure-")
+        or "cambiame" in secret_key.lower()
+        or "reemplazar" in secret_key.lower()
+    ):
+        raise ImproperlyConfigured(
+            "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) ARCAMITTE_SECRET_KEY debe tener "
+            "al menos 32 caracteres y no puede usar un valor de plantilla inseguro."
+        )
+
+    if not allowed_hosts or "*" in allowed_hosts:
+        raise ImproperlyConfigured(
+            "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) ARCAMITTE_ALLOWED_HOSTS debe listar "
+            "dominios explícitos y no puede contener '*'."
+        )
+
+    if not fernet_keys:
+        raise ImproperlyConfigured(
+            "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) ARCAMITTE_FERNET_KEYS no puede estar vacío."
+        )
+
+    parsed_base = urlparse(base_url or "")
+    host = (parsed_base.hostname or "").lower()
+    if parsed_base.scheme != "https" or not host or host in ("localhost", "127.0.0.1", "0.0.0.0"):
+        raise ImproperlyConfigured(
+            "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) ARCAMITTE_BASE_URL debe "
+            "configurarse con esquema 'https://' y un dominio público/corporativo real (no localhost)."
+        )
+
+
+def build_cache_config(
+    backend: str,
+    redis_url: str,
+    key_prefix: str = "arcamitte",
+    debug: bool = False,
+) -> dict[str, dict[str, Any]]:
+    """Construye el diccionario CACHES de Django soportando Redis multi-worker y LocMemCache."""
+    normalized = (backend or "locmem").strip().lower()
+    if normalized == "redis":
+        if not redis_url:
+            raise ImproperlyConfigured(
+                "[ARCAMITTE SECURITY CRITICAL] 'ARCAMITTE_REDIS_URL' es obligatorio cuando ARCAMITTE_CACHE_BACKEND=redis."
+            )
+        return {
+            "default": {
+                "BACKEND": "django.core.cache.backends.redis.RedisCache",
+                "LOCATION": redis_url,
+                "KEY_PREFIX": key_prefix or "arcamitte",
+            }
+        }
+    if normalized == "locmem":
+        if not debug:
+            logger.warning(
+                "[ARCAMITTE SECURITY WARNING] Usando LocMemCache con DEBUG=False. "
+                "Para despliegues multi-worker configure ARCAMITTE_CACHE_BACKEND=redis."
+            )
+        return {
+            "default": {
+                "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                "LOCATION": "arcamitte-cache",
+            }
+        }
+    raise ImproperlyConfigured(
+        f"[ARCAMITTE SECURITY CRITICAL] Backend de caché no soportado: '{normalized}'. Use 'redis' o 'locmem'."
+    )
+
+
+# Fail-closed por defecto: DEBUG=False si no se declara ARCAMITTE_DEBUG=true (salvo runtime de tests)
+DEBUG = _get_bool_setting("ARCAMITTE_DEBUG", fallback=_is_test_runtime())
+
+SECRET_KEY = _get_setting(
+    "ARCAMITTE_SECRET_KEY",
+    fallback="django-insecure-dev-only-key-do-not-use-in-production" if DEBUG else "",
 )
 
-DEBUG = config.getboolean("django", "debug", fallback=True)
-
-allowed_hosts_str = config.get("django", "allowed_hosts", fallback="*")
+allowed_hosts_str = _get_setting(
+    "ARCAMITTE_ALLOWED_HOSTS",
+    fallback="127.0.0.1,localhost" if DEBUG else "",
+)
 ALLOWED_HOSTS = [h.strip() for h in allowed_hosts_str.split(",") if h.strip()]
 
+ARCAMITTE_BASE_URL = _get_setting(
+    "ARCAMITTE_BASE_URL",
+    fallback="http://127.0.0.1:8000" if DEBUG else "",
+).rstrip("/")
+
 # Orígenes confiables para protección CSRF (OWASP A05 & Django 4+)
-csrf_trusted_origins_str = config.get("django", "csrf_trusted_origins", fallback="")
+csrf_trusted_origins_str = _get_setting("ARCAMITTE_CSRF_TRUSTED_ORIGINS", fallback="")
 if csrf_trusted_origins_str:
     CSRF_TRUSTED_ORIGINS = [
         o.strip() for o in csrf_trusted_origins_str.split(",") if o.strip()
     ]
+elif ARCAMITTE_BASE_URL.startswith(("http://", "https://")):
+    CSRF_TRUSTED_ORIGINS = [ARCAMITTE_BASE_URL]
 else:
     CSRF_TRUSTED_ORIGINS = [
         "https://localhost:8000",
         "https://127.0.0.1:8000",
-        "https://0.0.0.0:8000",
     ]
 
-# Soporte para túneles y balanceadores / proxies inversos (Nginx, Traefik, Docker)
-SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+# Control explícito de cabeceras de proxy inverso (Anti-IP/Proto Spoofing CWE-348)
+ARCAMITTE_TRUST_X_FORWARDED_FOR = _get_bool_setting(
+    "ARCAMITTE_TRUST_X_FORWARDED_FOR", fallback=False
+)
+ARCAMITTE_TRUST_PROXY_HEADERS = _get_bool_setting(
+    "ARCAMITTE_TRUST_PROXY_HEADERS",
+    fallback=ARCAMITTE_TRUST_X_FORWARDED_FOR,
+)
+if ARCAMITTE_TRUST_PROXY_HEADERS:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Hardening de cookies de sesión, CSRF e idioma (NIST SP 800-63B / ENS op.acc.6 / OWASP A05)
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_SECURE = not DEBUG
-SESSION_COOKIE_AGE = config.getint("security", "session_cookie_age", fallback=28800)
+SESSION_COOKIE_AGE = _get_int_setting("ARCAMITTE_SESSION_COOKIE_AGE", fallback=28800)
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 
 CSRF_COOKIE_HTTPONLY = False
@@ -73,106 +272,104 @@ X_FRAME_OPTIONS = "DENY"
 SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 
-# Control explícito de confianza en cabecera X-Forwarded-For (Anti-IP Spoofing CWE-348)
-ARCAMITTE_TRUST_X_FORWARDED_FOR = config.getboolean(
-    "security", "trust_x_forwarded_for", fallback=False
+DEFAULT_CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.tailwindcss.com; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; "
+    "font-src 'self' https://fonts.gstatic.com; "
+    "img-src 'self' data:; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+ARCAMITTE_CSP_POLICY = _get_setting("ARCAMITTE_CSP_POLICY", fallback=DEFAULT_CSP_POLICY)
+ARCAMITTE_PERMISSIONS_POLICY = _get_setting(
+    "ARCAMITTE_PERMISSIONS_POLICY",
+    fallback="camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope()",
 )
 
 # Control de Bloqueos, Baneo de IPs y Ciclo de Vida de Credenciales (ENS / NIST SP 800-63B / AC-7)
-ARCAMITTE_USER_MAX_FAILED_LOGINS = config.getint(
-    "security", "user_max_failed_logins", fallback=5
+ARCAMITTE_USER_MAX_FAILED_LOGINS = _get_int_setting(
+    "ARCAMITTE_USER_MAX_FAILED_LOGINS", fallback=5
 )
-ARCAMITTE_USER_LOCKOUT_DURATION_MINUTES = config.getint(
-    "security", "user_lockout_duration_minutes", fallback=30
+ARCAMITTE_USER_LOCKOUT_DURATION_MINUTES = _get_int_setting(
+    "ARCAMITTE_USER_LOCKOUT_DURATION_MINUTES", fallback=30
 )
-ARCAMITTE_IP_BAN_FAILED_ATTEMPTS_THRESHOLD = config.getint(
-    "security", "ip_ban_failed_attempts_threshold", fallback=10
+ARCAMITTE_IP_BAN_FAILED_ATTEMPTS_THRESHOLD = _get_int_setting(
+    "ARCAMITTE_IP_BAN_FAILED_ATTEMPTS_THRESHOLD", fallback=10
 )
-ARCAMITTE_IP_BAN_WINDOW_MINUTES = config.getint(
-    "security", "ip_ban_window_minutes", fallback=10
+ARCAMITTE_IP_BAN_WINDOW_MINUTES = _get_int_setting(
+    "ARCAMITTE_IP_BAN_WINDOW_MINUTES", fallback=10
 )
-ARCAMITTE_IP_BAN_DEFAULT_DURATION_HOURS = config.getint(
-    "security", "ip_ban_default_duration_hours", fallback=24
+ARCAMITTE_IP_BAN_DEFAULT_DURATION_HOURS = _get_int_setting(
+    "ARCAMITTE_IP_BAN_DEFAULT_DURATION_HOURS", fallback=24
 )
-ARCAMITTE_PASSWORD_MIN_LENGTH = config.getint(
-    "security", "password_min_length", fallback=12
+ARCAMITTE_PASSWORD_MIN_LENGTH = _get_int_setting(
+    "ARCAMITTE_PASSWORD_MIN_LENGTH", fallback=12
 )
-ARCAMITTE_PASSWORD_HISTORY_LIMIT = config.getint(
-    "security", "password_history_limit", fallback=5
+ARCAMITTE_PASSWORD_HISTORY_LIMIT = _get_int_setting(
+    "ARCAMITTE_PASSWORD_HISTORY_LIMIT", fallback=5
 )
-ARCAMITTE_PASSWORD_EXPIRATION_DAYS = config.getint(
-    "security", "password_expiration_days", fallback=90
+ARCAMITTE_PASSWORD_EXPIRATION_DAYS = _get_int_setting(
+    "ARCAMITTE_PASSWORD_EXPIRATION_DAYS", fallback=90
 )
-ARCAMITTE_SECURITY_ALERTS_EMAIL = config.get(
-    "security", "security_alerts_email", fallback=""
-).strip()
-ARCAMITTE_MFA_REQUIRED_FOR_STAFF = config.getboolean(
-    "security", "mfa_required_for_staff", fallback=True
+ARCAMITTE_SECURITY_ALERTS_EMAIL = _get_setting(
+    "ARCAMITTE_SECURITY_ALERTS_EMAIL", fallback=""
 )
-ARCAMITTE_SINGLE_SESSION_PER_USER = config.getboolean(
-    "security", "single_session_per_user", fallback=True
+ARCAMITTE_MFA_REQUIRED_FOR_STAFF = _get_bool_setting(
+    "ARCAMITTE_MFA_REQUIRED_FOR_STAFF", fallback=True
 )
-ARCAMITTE_SESSION_IP_BINDING = config.getboolean(
-    "security", "session_ip_binding", fallback=True
+ARCAMITTE_SINGLE_SESSION_PER_USER = _get_bool_setting(
+    "ARCAMITTE_SINGLE_SESSION_PER_USER", fallback=True
 )
-ARCAMITTE_SIEM_WEBHOOK_URL = config.get(
-    "security", "siem_webhook_url", fallback=""
-).strip()
-ARCAMITTE_SIEM_WEBHOOK_TOKEN = config.get(
-    "security", "siem_webhook_token", fallback=""
-).strip()
-_raw_siem_events = config.get(
-    "security",
-    "siem_webhook_events",
-    fallback="ip_ban,user_lockout,log_tamper,audit_export,master_key_rotated",
+ARCAMITTE_SESSION_IP_BINDING = _get_bool_setting(
+    "ARCAMITTE_SESSION_IP_BINDING", fallback=True
+)
+ARCAMITTE_SIEM_WEBHOOK_URL = _get_setting("ARCAMITTE_SIEM_WEBHOOK_URL", fallback="")
+ARCAMITTE_SIEM_WEBHOOK_TOKEN = _get_setting("ARCAMITTE_SIEM_WEBHOOK_TOKEN", fallback="")
+_raw_siem_events = _get_setting(
+    "ARCAMITTE_SIEM_WEBHOOK_EVENTS",
+    fallback="ip_ban,user_lockout,log_tamper,audit_export,master_key_rotated,malware_detected,session_hijack_detected,token_created",
 )
 ARCAMITTE_SIEM_WEBHOOK_EVENTS = [
     e.strip().lower() for e in _raw_siem_events.split(",") if e.strip()
 ]
 
 # Marca de Agua Forense en Metadatos de Descargas PDF (ENS ALTO / NIST SP 800-53 AU-10)
-ARCAMITTE_WATERMARK_ENABLED = config.getboolean(
-    "security", "watermark_enabled", fallback=True
+ARCAMITTE_WATERMARK_ENABLED = _get_bool_setting(
+    "ARCAMITTE_WATERMARK_ENABLED", fallback=True
+)
+ARCAMITTE_WATERMARK_FAIL_OPEN = _get_bool_setting(
+    "ARCAMITTE_WATERMARK_FAIL_OPEN", fallback=False
 )
 
 # Motor Antivirus ClamAV en Memoria (Protocolo zINSTREAM - Zero Disk Footprint)
-ARCAMITTE_CLAMAV_ENABLED = config.getboolean(
-    "antivirus", "clamav_enabled", fallback=False
-)
-ARCAMITTE_CLAMAV_HOST = config.get(
-    "antivirus", "clamav_host", fallback="127.0.0.1"
-).strip()
-ARCAMITTE_CLAMAV_PORT = config.getint("antivirus", "clamav_port", fallback=3310)
-ARCAMITTE_CLAMAV_SOCKET_PATH = config.get(
-    "antivirus", "clamav_socket_path", fallback=""
-).strip()
-ARCAMITTE_CLAMAV_TIMEOUT = config.getint(
-    "antivirus", "clamav_timeout", fallback=10
-)
-ARCAMITTE_CLAMAV_FAIL_OPEN = config.getboolean(
-    "antivirus", "clamav_fail_open", fallback=False
+ARCAMITTE_CLAMAV_ENABLED = _get_bool_setting("ARCAMITTE_CLAMAV_ENABLED", fallback=False)
+ARCAMITTE_CLAMAV_HOST = _get_setting("ARCAMITTE_CLAMAV_HOST", fallback="127.0.0.1")
+ARCAMITTE_CLAMAV_PORT = _get_int_setting("ARCAMITTE_CLAMAV_PORT", fallback=3310)
+ARCAMITTE_CLAMAV_SOCKET_PATH = _get_setting("ARCAMITTE_CLAMAV_SOCKET_PATH", fallback="")
+ARCAMITTE_CLAMAV_TIMEOUT = _get_int_setting("ARCAMITTE_CLAMAV_TIMEOUT", fallback=10)
+ARCAMITTE_CLAMAV_FAIL_OPEN = _get_bool_setting(
+    "ARCAMITTE_CLAMAV_FAIL_OPEN", fallback=False
 )
 
 # Sellado Criptográfico Cualificado de Tiempo (RFC 3161 / eIDAS)
-ARCAMITTE_RFC3161_ENABLED = config.getboolean(
-    "timestamping", "rfc3161_enabled", fallback=False
+ARCAMITTE_RFC3161_ENABLED = _get_bool_setting(
+    "ARCAMITTE_RFC3161_ENABLED", fallback=False
 )
-ARCAMITTE_RFC3161_TSA_URL = config.get(
-    "timestamping",
-    "rfc3161_tsa_url",
+ARCAMITTE_RFC3161_TSA_URL = _get_setting(
+    "ARCAMITTE_RFC3161_TSA_URL",
     fallback="https://timestamp.digicert.com",
-).strip()
-ARCAMITTE_RFC3161_TIMEOUT = config.getint(
-    "timestamping", "rfc3161_timeout", fallback=10
 )
+ARCAMITTE_RFC3161_TIMEOUT = _get_int_setting("ARCAMITTE_RFC3161_TIMEOUT", fallback=10)
+ARCAMITTE_RFC3161_CA_BUNDLE = _get_setting("ARCAMITTE_RFC3161_CA_BUNDLE", fallback="")
 
 if not DEBUG:
-    SECURE_SSL_REDIRECT = config.getboolean(
-        "django", "secure_ssl_redirect", fallback=True
-    )
-    SECURE_HSTS_SECONDS = config.getint(
-        "django", "secure_hsts_seconds", fallback=31536000
-    )
+    SECURE_SSL_REDIRECT = _get_bool_setting("ARCAMITTE_SECURE_SSL_REDIRECT", fallback=True)
+    SECURE_REDIRECT_EXEMPT = [r"^api/v1/health/$", r"^health/?$"]
+    SECURE_HSTS_SECONDS = _get_int_setting("ARCAMITTE_SECURE_HSTS_SECONDS", fallback=31536000)
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
 
@@ -193,6 +390,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "arcamitte.middleware.SecurityHeadersMiddleware",
     "arcamitte.middleware.IPBanMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.locale.LocaleMiddleware",
@@ -230,18 +428,19 @@ WSGI_APPLICATION = "config.wsgi.application"
 # ==============================================================================
 # CONFIGURACIÓN MULTIBASE DE DATOS (SQLite / PostgreSQL)
 # ==============================================================================
-db_engine = config.get("database", "engine", fallback="sqlite3").strip().lower()
-db_name = config.get("database", "name", fallback="db.sqlite3").strip()
+db_engine = _get_setting("ARCAMITTE_DB_ENGINE", fallback="sqlite3").lower()
+db_name = _get_setting("ARCAMITTE_DB_NAME", fallback="db.sqlite3")
 
 if db_engine in ("postgresql", "postgres"):
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
             "NAME": db_name,
-            "USER": config.get("database", "user", fallback=""),
-            "PASSWORD": config.get("database", "password", fallback=""),
-            "HOST": config.get("database", "host", fallback="localhost"),
-            "PORT": config.get("database", "port", fallback="5432"),
+            "USER": _get_setting("ARCAMITTE_DB_USER", fallback=""),
+            "PASSWORD": _get_setting("ARCAMITTE_DB_PASSWORD", fallback=""),
+            "HOST": _get_setting("ARCAMITTE_DB_HOST", fallback="localhost"),
+            "PORT": _get_setting("ARCAMITTE_DB_PORT", fallback="5432"),
+            "CONN_MAX_AGE": _get_int_setting("ARCAMITTE_DB_CONN_MAX_AGE", fallback=60),
         }
     }
 else:
@@ -299,9 +498,48 @@ STATICFILES_DIRS = []
 if (BASE_DIR / "arcamitte" / "static").exists():
     STATICFILES_DIRS.append(BASE_DIR / "arcamitte" / "static")
 
-# Almacenamiento multimedia para documentos cifrados
+# Almacenamiento multimedia para documentos cifrados (Local / S3-MinIO)
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+
+ARCAMITTE_STORAGE_BACKEND = _get_setting(
+    "ARCAMITTE_STORAGE_BACKEND", fallback="local"
+).lower()
+if ARCAMITTE_STORAGE_BACKEND == "s3":
+    _s3_bucket = _get_setting("ARCAMITTE_S3_BUCKET_NAME", fallback="")
+    if not _s3_bucket:
+        raise ImproperlyConfigured(
+            "[ARCAMITTE SECURITY CRITICAL] 'ARCAMITTE_S3_BUCKET_NAME' es obligatorio cuando ARCAMITTE_STORAGE_BACKEND=s3."
+        )
+    _s3_options: dict[str, object] = {
+        "bucket_name": _s3_bucket,
+        "region_name": _get_setting("ARCAMITTE_S3_REGION_NAME", fallback="eu-west-1"),
+        "endpoint_url": _get_setting("ARCAMITTE_S3_ENDPOINT_URL", fallback="") or None,
+        "access_key": _get_setting("ARCAMITTE_S3_ACCESS_KEY_ID", fallback="") or None,
+        "secret_key": _get_setting("ARCAMITTE_S3_SECRET_ACCESS_KEY", fallback="") or None,
+        "addressing_style": _get_setting("ARCAMITTE_S3_ADDRESSING_STYLE", fallback="path"),
+        "file_overwrite": False,
+        "default_acl": None,
+        "querystring_auth": True,
+    }
+    STORAGES = {
+        "default": {
+            "BACKEND": "storages.backends.s3.S3Storage",
+            "OPTIONS": _s3_options,
+        },
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        },
+    }
+else:
+    STORAGES = {
+        "default": {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+        },
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        },
+    }
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -310,83 +548,85 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # ==============================================================================
 
 # Claves maestras Fernet (Llavero MultiFernet para rotación sin downtime)
-raw_fernet = config.get(
-    "security",
-    "fernet_key",
-    fallback="cambiame-cambiame-cambiame-cambiame-cambiame=",
-).strip()
-raw_fernet_keys = config.get("security", "fernet_keys", fallback="").strip()
+raw_fernet = _get_setting("ARCAMITTE_FERNET_KEY", fallback="")
+raw_fernet_keys = _get_setting("ARCAMITTE_FERNET_KEYS", fallback="")
+allow_ephemeral_dev_key = _is_test_runtime() or _get_bool_setting(
+    "ARCAMITTE_ALLOW_EPHEMERAL_DEV_KEY",
+    fallback=False,
+)
 
-if raw_fernet_keys:
-    configured_keys = [k.strip() for k in raw_fernet_keys.split(",") if k.strip()]
-elif raw_fernet and raw_fernet != "cambiame-cambiame-cambiame-cambiame-cambiame=":
-    configured_keys = [raw_fernet]
-elif raw_fernet:
-    configured_keys = [raw_fernet]
-else:
-    configured_keys = []
-
-validated_keys: list[str] = []
-for idx, key_candidate in enumerate(configured_keys):
-    try:
-        Fernet(key_candidate.encode("utf-8"))
-        validated_keys.append(key_candidate)
-    except Exception as exc:
-        if DEBUG:
-            validated_keys.append(Fernet.generate_key().decode())
-        else:
-            from django.core.exceptions import ImproperlyConfigured
-
-            raise ImproperlyConfigured(
-                f"[ARCAMITTE SECURITY CRITICAL] Clave Fernet #{idx + 1} no es válida o mantiene el valor de plantilla: {exc}. "
-                "En entornos de producción (DEBUG=False) es obligatorio configurar claves simétricas reales de 32 bytes base64 url-safe."
-            ) from exc
-
-if not validated_keys:
-    validated_keys = [Fernet.generate_key().decode()]
+validated_keys = resolve_fernet_keys(
+    raw_single_key=raw_fernet,
+    raw_keyring=raw_fernet_keys,
+    debug=DEBUG,
+    allow_ephemeral=allow_ephemeral_dev_key,
+)
 
 ARCAMITTE_FERNET_KEYS = validated_keys
 ARCAMITTE_FERNET_KEY = validated_keys[0]
 
-# Tamaño máximo de archivo permitido (50 MB)
-ARCAMITTE_MAX_FILE_SIZE = config.getint(
-    "security", "max_file_size", fallback=50 * 1024 * 1024
+# Validación fail-secure de todos los invariantes obligatorios en producción (DEBUG=False)
+validate_production_settings(
+    debug=DEBUG,
+    secret_key=SECRET_KEY,
+    allowed_hosts=ALLOWED_HOSTS,
+    fernet_keys=ARCAMITTE_FERNET_KEYS,
+    base_url=ARCAMITTE_BASE_URL,
 )
-ARCAMITTE_TIMING_PBKDF2_ITERATIONS = config.getint(
-    "security", "timing_pbkdf2_iterations", fallback=20000
+
+# Tamaño máximo de archivo permitido (50 MB) y retardo anti-timing
+ARCAMITTE_MAX_FILE_SIZE = _get_int_setting(
+    "ARCAMITTE_MAX_FILE_SIZE", fallback=50 * 1024 * 1024
+)
+ARCAMITTE_TIMING_PBKDF2_ITERATIONS = _get_int_setting(
+    "ARCAMITTE_TIMING_PBKDF2_ITERATIONS", fallback=20000
 )
 
 # ==============================================================================
 # CONFIGURACIÓN DE CORREO ELECTRÓNICO (SMTP CORPORATIVO POR DEFECTO)
 # ==============================================================================
-EMAIL_BACKEND = config.get(
-    "email",
-    "backend",
+EMAIL_BACKEND = _get_setting(
+    "ARCAMITTE_EMAIL_BACKEND",
     fallback="django.core.mail.backends.smtp.EmailBackend",
 )
-EMAIL_HOST = config.get("email", "host", fallback="localhost")
-EMAIL_PORT = config.getint("email", "port", fallback=25)
-EMAIL_USE_TLS = config.getboolean("email", "use_tls", fallback=False)
-EMAIL_USE_SSL = config.getboolean("email", "use_ssl", fallback=False)
-EMAIL_HOST_USER = config.get("email", "host_user", fallback="")
-EMAIL_HOST_PASSWORD = config.get("email", "host_password", fallback="")
-DEFAULT_FROM_EMAIL = config.get(
-    "email", "default_from_email", fallback="no-reply@arcamitte.local"
+EMAIL_HOST = _get_setting("ARCAMITTE_EMAIL_HOST", fallback="localhost")
+EMAIL_PORT = _get_int_setting("ARCAMITTE_EMAIL_PORT", fallback=25)
+EMAIL_USE_TLS = _get_bool_setting("ARCAMITTE_EMAIL_USE_TLS", fallback=False)
+EMAIL_USE_SSL = _get_bool_setting("ARCAMITTE_EMAIL_USE_SSL", fallback=False)
+EMAIL_HOST_USER = _get_setting("ARCAMITTE_EMAIL_HOST_USER", fallback="")
+EMAIL_HOST_PASSWORD = _get_setting("ARCAMITTE_EMAIL_HOST_PASSWORD", fallback="")
+DEFAULT_FROM_EMAIL = _get_setting(
+    "ARCAMITTE_DEFAULT_FROM_EMAIL",
+    fallback="no-reply@arcamitte.local",
 )
-EMAIL_TIMEOUT = config.getint("email", "timeout", fallback=5)
-ARCAMITTE_ASYNC_EMAIL = config.getboolean("email", "async_email", fallback=True)
-ARCAMITTE_EMAIL_MAX_WORKERS = config.getint("email", "email_max_workers", fallback=8)
-ARCAMITTE_WEB_REQUEST_LIMIT_PER_MINUTE = config.getint(
-    "throttling", "web_request_limit_per_minute", fallback=15
+EMAIL_TIMEOUT = _get_int_setting("ARCAMITTE_EMAIL_TIMEOUT", fallback=5)
+ARCAMITTE_ASYNC_EMAIL = _get_bool_setting("ARCAMITTE_ASYNC_EMAIL", fallback=True)
+ARCAMITTE_EMAIL_MAX_WORKERS = _get_int_setting(
+    "ARCAMITTE_EMAIL_MAX_WORKERS", fallback=8
+)
+ARCAMITTE_WEB_REQUEST_LIMIT_PER_MINUTE = _get_int_setting(
+    "ARCAMITTE_WEB_REQUEST_LIMIT_PER_MINUTE",
+    fallback=15,
+)
+ARCAMITTE_OTP_EMAIL_LIMIT_PER_MINUTE = _get_int_setting(
+    "ARCAMITTE_OTP_EMAIL_LIMIT_PER_MINUTE",
+    fallback=5,
 )
 
-# Caché en memoria para limitación de peticiones y control anti-flood
-CACHES = {
-    "default": {
-        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-        "LOCATION": "arcamitte-cache",
-    }
-}
+# Caché compartida multi-worker (Redis recomendado en producción; LocMemCache para dev/tests)
+ARCAMITTE_CACHE_BACKEND = _get_setting(
+    "ARCAMITTE_CACHE_BACKEND", fallback="locmem"
+).lower()
+ARCAMITTE_REDIS_URL = _get_setting("ARCAMITTE_REDIS_URL", fallback="")
+ARCAMITTE_CACHE_KEY_PREFIX = _get_setting(
+    "ARCAMITTE_CACHE_KEY_PREFIX", fallback="arcamitte"
+)
+CACHES = build_cache_config(
+    backend=ARCAMITTE_CACHE_BACKEND,
+    redis_url=ARCAMITTE_REDIS_URL,
+    key_prefix=ARCAMITTE_CACHE_KEY_PREFIX,
+    debug=DEBUG,
+)
 
 # Configuración DRF genérica con soporte para tokens de alta seguridad y OpenAPI 3
 REST_FRAMEWORK = {
@@ -401,15 +641,16 @@ REST_FRAMEWORK = {
         "rest_framework.throttling.AnonRateThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
-        "anon": "100/minute",
-        "access_request": config.get(
-            "throttling", "api_access_request_rate", fallback="15/minute"
+        "anon": _get_setting("ARCAMITTE_API_ANON_RATE", fallback="100/minute"),
+        "access_request": _get_setting(
+            "ARCAMITTE_API_ACCESS_REQUEST_RATE", fallback="15/minute"
         ),
-        "access_consume": config.get(
-            "throttling", "api_access_consume_rate", fallback="30/minute"
+        "access_consume": _get_setting(
+            "ARCAMITTE_API_ACCESS_CONSUME_RATE", fallback="30/minute"
         ),
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "EXCEPTION_HANDLER": "arcamitte.exceptions.custom_exception_handler",
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 25,
 }

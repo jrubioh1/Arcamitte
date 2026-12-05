@@ -22,6 +22,7 @@ from arcamitte.models import (
 from arcamitte.services import (
     upload_and_encrypt_document,
 )
+from arcamitte.tests.pdf_helpers import make_valid_pdf_bytes
 
 User = get_user_model()
 
@@ -81,9 +82,10 @@ class DashboardTestCase(TestCase):
         )
 
         # Sample PDF file
+        self.sample_pdf_bytes = make_valid_pdf_bytes("dashboard-sec-confidential")
         self.sample_pdf = SimpleUploadedFile(
             "contrato_confidencial.pdf",
-            b"%PDF-1.4\n1 0 obj\n<< /Title (Confidential) >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF",
+            self.sample_pdf_bytes,
             content_type="application/pdf",
         )
 
@@ -534,7 +536,7 @@ class DashboardTestCase(TestCase):
         # Intentar subir el mismo contenido de doc_sec (que pertenece a Seguridad)
         hijack_file = SimpleUploadedFile(
             "expediente_sec.pdf",
-            b"%PDF-1.4\n1 0 obj\n<< /Title (Confidential) >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF",
+            self.sample_pdf_bytes,
             content_type="application/pdf",
         )
         post_data = {
@@ -1552,7 +1554,7 @@ class DashboardTestCase(TestCase):
             is_active=True,
         )
 
-        test_content = b"%PDF-1.4\nContenido confidencial para prueba forense\n%%EOF"
+        test_content = make_valid_pdf_bytes("dashboard-forensic-audit")
         upload_file = SimpleUploadedFile(
             "informe_auditoria.pdf", test_content, content_type="application/pdf"
         )
@@ -1585,7 +1587,7 @@ class DashboardTestCase(TestCase):
         )
         resp_download = self.client.get(audit_download_url)
         self.assertEqual(resp_download.status_code, 200)
-        self.assertEqual(resp_download.content, test_content)
+        self.assertTrue(resp_download.content.startswith(b"%PDF"))
         self.assertIn("informe_auditoria.pdf", resp_download["Content-Disposition"])
 
         # 3. El documento NO debe quedar consumido ni destruido en disco
@@ -1751,7 +1753,7 @@ class DashboardTestCase(TestCase):
             is_active=True,
         )
 
-        test_content = b"%PDF-1.4\nDocumento personal sin UO\n%%EOF"
+        test_content = make_valid_pdf_bytes("dashboard-personal-no-uo")
         upload_file = SimpleUploadedFile(
             "personal.pdf", test_content, content_type="application/pdf"
         )
@@ -1781,7 +1783,7 @@ class DashboardTestCase(TestCase):
         )
         resp_download = self.client.get(audit_download_url)
         self.assertEqual(resp_download.status_code, 200)
-        self.assertEqual(resp_download.content, test_content)
+        self.assertTrue(resp_download.content.startswith(b"%PDF"))
 
     def test_auditor_strictly_scoped_to_assigned_uos(self) -> None:
         """Verifica que el Auditor esté estrictamente delimitado a sus UOs asignadas y no pueda acceder a UOs ajenas."""

@@ -1,0 +1,184 @@
+name: Security & Quality Gates (DevSecOps)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  schedule:
+    # Escaneo semanal de dependencias (SCA) e imagen base (Trivy)
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-shellcheck:
+    name: Lint (Ruff / Flake8 / ShellCheck)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install linters
+        run: python -m pip install --no-cache-dir ruff
+
+      - name: Run Ruff checks
+        run: ruff check arcamitte config
+
+      - name: Run ShellCheck on shell scripts
+        run: shellcheck scripts/docker-entrypoint.sh
+
+  typecheck-mypy:
+    name: Static Typing — MyPy + Django/DRF Stubs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Poetry & MyPy stubs
+        run: |
+          pipx install poetry
+          export PATH="$HOME/.local/bin:$PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          poetry config virtualenvs.create true
+          poetry config virtualenvs.in-project true
+          poetry install --only main --no-interaction --no-root
+          poetry run pip install --no-cache-dir mypy django-stubs djangorestframework-stubs
+
+      - name: Run MyPy on core security and selector modules
+        env:
+          ARCAMITTE_DEBUG: "true"
+          ARCAMITTE_ALLOW_EPHEMERAL_DEV_KEY: "true"
+        run: >
+          poetry run mypy
+          arcamitte/crypto.py
+          arcamitte/exceptions.py
+          arcamitte/permissions.py
+          arcamitte/selectors/
+          arcamitte/timestamping.py
+
+  sast-bandit:
+    name: SAST — Bandit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Bandit
+        run: python -m pip install --no-cache-dir bandit
+
+      - name: Run Bandit (Medium & High severity)
+        run: bandit -r arcamitte config -ll -ii --exclude arcamitte/tests
+
+  sast-semgrep:
+    name: SAST — Semgrep (OWASP + Arcamitte Custom Rules)
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep:latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Semgrep SAST
+        run: |
+          semgrep scan \
+            --config p/python \
+            --config p/django \
+            --config p/owasp-top-ten \
+            --config .semgrep/arcamitte-rules.yml \
+            --severity ERROR \
+            --error \
+            arcamitte config
+
+  sca-pip-audit:
+    name: SCA — pip-audit (CVE Dependencies)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Poetry and pip-audit
+        run: |
+          pipx install poetry
+          export PATH="$HOME/.local/bin:$PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          poetry config virtualenvs.create true
+          poetry config virtualenvs.in-project true
+          python -m pip install --no-cache-dir pip-audit
+
+      - name: Install locked main dependencies
+        run: poetry install --only main --no-interaction --no-root
+
+      - name: Audit Python packages for known CVEs
+        run: |
+          poetry run python -m pip list --format=freeze > requirements-audit.txt
+          pip-audit -r requirements-audit.txt --strict
+
+  secrets-gitleaks:
+    name: Secrets Scanning — Gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks with Arcamitte policy
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  container-security:
+    name: Container Security — Hadolint & Trivy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Lint Dockerfile with Hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: warning
+
+      - name: Validate docker-compose.yml syntax
+        env:
+          POSTGRES_PASSWORD: ci-validation-placeholder
+          REDIS_PASSWORD: ci-validation-placeholder
+        run: docker compose config -q
+
+      - name: Build production image
+        run: docker build -t arcamitte:ci .
+
+      - name: Scan image with Trivy (HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: arcamitte:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: HIGH,CRITICAL

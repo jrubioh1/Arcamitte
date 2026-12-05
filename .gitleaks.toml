@@ -1,0 +1,32 @@
+title = "Arcamitte Gitleaks Secret Scanning Policy"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "arcamitte-api-token"
+description = "Arcamitte M2M API Token (arca_live_...)"
+regex = '''arca_live_[A-Za-z0-9_\-]{24,}'''
+keywords = ["arca_live_"]
+
+[[rules]]
+id = "arcamitte-fernet-key-assignment"
+description = "Arcamitte Master Fernet Key configured in source"
+regex = '''(?i)(fernet_key|ARCAMITTE_FERNET_KEY)\s*[:=]\s*["']?[A-Za-z0-9_\-]{43}=["']?'''
+keywords = ["fernet_key", "ARCAMITTE_FERNET_KEY"]
+
+[allowlist]
+description = "Allow documented template placeholders and test fixtures"
+paths = [
+  '''^\.env\.example$''',
+  '''^arcamitte/tests/''',
+  '''^docs/''',
+  '''^README\.md$''',
+  '''^EVALUACION_ARCAMITTE\.md$''',
+]
+regexes = [
+  '''cambiame-cambiame-cambiame-cambiame-cambiame=''',
+  '''REEMPLAZAR_CON_''',
+  '''arca_live_SU_TOKEN_AQUI''',
+  '''arca_live_X+''',
+]

@@ -180,6 +180,12 @@
 						</div>
 					</div>
 
+					<div class="mb-3">
+						<label for="id_token_allowed_ips" class="form-label fw-semibold">{% trans "IPs / Subredes CIDR autorizadas (opcional)" %}</label>
+						<input type="text" id="id_token_allowed_ips" name="allowed_ips" class="form-control font-mono small" placeholder="10.0.0.0/8, 192.168.1.50">
+						<div class="form-text small text-muted">{% trans "Separadas por coma. Si se deja vacío, se permite cualquier IP." %}</div>
+					</div>
+
 					<button type="submit" class="btn btn-primary w-100 mt-2">
 						<i data-feather="key" style="width:16px;height:16px;" class="me-1"></i> {% trans "Crear y Emitir API Token" %}
 					</button>

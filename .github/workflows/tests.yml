@@ -56,7 +56,13 @@ jobs:
         run: poetry install --no-interaction # NOSONAR(githubactions:S8541)
 
       - name: Django System Check
+        env:
+          ARCAMITTE_DEBUG: "true"
+          ARCAMITTE_ALLOW_EPHEMERAL_DEV_KEY: "true"
         run: poetry run python manage.py check
 
       - name: Run Test Suite (pytest)
+        env:
+          ARCAMITTE_DEBUG: "true"
+          ARCAMITTE_ALLOW_EPHEMERAL_DEV_KEY: "true"
         run: poetry run pytest -v

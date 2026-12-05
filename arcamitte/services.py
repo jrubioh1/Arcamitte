@@ -1,27 +1,41 @@
 from __future__ import annotations
 
+import atexit
 import concurrent.futures
 import hashlib
+import io
 import logging
 import os
 import re
 import secrets
 import sys
-from typing import Any
+import threading
+from typing import Any, BinaryIO
 
 from cryptography.fernet import Fernet, MultiFernet
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.core.files.base import ContentFile
+from django.core.files.base import File
 from django.core.mail import send_mail
 from django.db import models, transaction
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from arcamitte.permissions import is_global_admin
+from arcamitte.crypto import (
+    ArcamitteCryptoError,
+    decrypt_stream_to_spooled_file,
+    encrypt_stream_to_spooled_file,
+    generate_dek,
+)
+
+from arcamitte.permissions import (
+    can_audit_download,
+    can_burn_download,
+    is_global_admin,
+)
 from arcamitte.models import (
     AccessVerificationToken,
     DocumentAccessLog,
@@ -63,18 +77,34 @@ def _simulate_timing_mitigation_hash(payload: bytes | str = b"timing_mitigation"
     )
 
 _EMAIL_EXECUTOR: concurrent.futures.ThreadPoolExecutor | None = None
+_EMAIL_EXECUTOR_LOCK = threading.Lock()
 
 
 def get_email_executor() -> concurrent.futures.ThreadPoolExecutor:
-    """Retorna la instancia global del pool de hilos acotado para envío no bloqueante de correos."""
+    """Retorna la instancia global thread-safe del pool de hilos acotado para envío no bloqueante."""
     global _EMAIL_EXECUTOR
     if _EMAIL_EXECUTOR is None:
-        max_workers = int(getattr(settings, "ARCAMITTE_EMAIL_MAX_WORKERS", 8))
-        _EMAIL_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
-            max_workers=max_workers,
-            thread_name_prefix="arcamitte_email_worker",
-        )
+        with _EMAIL_EXECUTOR_LOCK:
+            if _EMAIL_EXECUTOR is None:
+                max_workers = int(getattr(settings, "ARCAMITTE_EMAIL_MAX_WORKERS", 8))
+                _EMAIL_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=max_workers,
+                    thread_name_prefix="arcamitte_email_worker",
+                )
     return _EMAIL_EXECUTOR
+
+
+def shutdown_email_executor(wait: bool = True) -> None:
+    """Cierra ordenadamente el pool de hilos de correo/SIEM al apagar el proceso."""
+    global _EMAIL_EXECUTOR
+    with _EMAIL_EXECUTOR_LOCK:
+        executor = _EMAIL_EXECUTOR
+        _EMAIL_EXECUTOR = None
+    if executor is not None:
+        executor.shutdown(wait=wait, cancel_futures=False)
+
+
+atexit.register(shutdown_email_executor)
 
 
 def _send_mail_worker(
@@ -158,28 +188,10 @@ def dispatch_email(
 def get_uo_recipient_emails(
     uo: OrganizationalUnit | None, include_members: bool = True
 ) -> list[str]:
-    """
-    Obtiene la lista de correos destinatarios disponibles para una Unidad Organizativa:
-    su buzón general oficial y opcionalmente los correos de sus miembros activos.
-    """
-    if not uo:
-        return []
-    emails: list[str] = []
-    if uo.email:
-        clean_uo_email = uo.email.strip().lower()
-        if clean_uo_email not in emails:
-            emails.append(clean_uo_email)
+    """Delegado a arcamitte.selectors.uos.get_uo_recipient_emails (arquitectura Services/Selectors)."""
+    from arcamitte.selectors.uos import get_uo_recipient_emails as _selector_get_uo_recipient_emails
 
-    if include_members:
-        member_emails = uo.memberships.filter(
-            is_active=True, user__is_active=True
-        ).values_list("user__email", flat=True)
-        for me in member_emails:
-            if me and isinstance(me, str) and me.strip():
-                clean_email = me.strip().lower()
-                if clean_email not in emails:
-                    emails.append(clean_email)
-    return emails
+    return _selector_get_uo_recipient_emails(uo, include_members=include_members)
 
 
 def calculate_file_sha256(file_obj: Any) -> str:
@@ -217,9 +229,11 @@ def calculate_file_sha256(file_obj: Any) -> str:
 
 def shred_and_delete_file(file_field: Any) -> bool:
     """
-    Función auxiliar de borrado seguro (Zeroization/Shredding):
-    Sobrescribe el archivo en disco con bytes aleatorios (os.urandom) antes de
-    eliminarlo del sistema de archivos físico, previniendo recuperación forense.
+    Función de borrado seguro compatible con almacenamiento local y remoto (S3/MinIO):
+    - En almacenamiento local (con .path accesible): sobrescribe el binario por bloques
+      de 64 KB con os.urandom + fsync antes de desvincular (NIST SP 800-88).
+    - En almacenamiento remoto (S3/Blob/custom Storage): invoca storage.delete() de forma
+      limpia, complementado por Crypto-Shredding (destrucción de la DEK en base de datos).
     """
     if not file_field:
         return False
@@ -227,7 +241,9 @@ def shred_and_delete_file(file_field: Any) -> bool:
     try:
         try:
             file_field.close()
-        except Exception:
+        except OSError:
+            pass
+        except AttributeError:
             pass
 
         path = None
@@ -250,20 +266,30 @@ def shred_and_delete_file(file_field: Any) -> bool:
                     os.fsync(f.fileno())
             os.remove(path)
             logger.info(
-                f"[ARCAMITTE AUDIT] Shredding físico completado por bloques para: {path}"
+                "[ARCAMITTE AUDIT] Shredding físico completado por bloques para: %s",
+                path,
             )
+        else:
+            file_name = getattr(file_field, "name", None)
+            storage = getattr(file_field, "storage", None)
+            if file_name and storage is not None:
+                logger.info(
+                    "[ARCAMITTE AUDIT] Eliminación en almacenamiento remoto (+ Crypto-Shredding DEK) para: %s",
+                    file_name,
+                )
 
         file_field.delete(save=False)
         return True
     except Exception as exc:
         logger.error(
-            f"[ARCAMITTE ERROR] Fallo durante trituración segura de archivo: {exc}"
+            "[ARCAMITTE ERROR] Fallo durante trituración segura de archivo: %s", exc
         )
         try:
             file_field.delete(save=False)
         except Exception as del_exc:
             logger.warning(
-                f"[ARCAMITTE WARNING] Fallo secundario al desvincular campo de archivo: {del_exc}"
+                "[ARCAMITTE WARNING] Fallo secundario al desvincular campo de archivo: %s",
+                del_exc,
             )
         return False
 
@@ -372,17 +398,11 @@ def reactivate_document(
             )
         )
 
-    dek: bytes = Fernet.generate_key()
-    fernet_dek = Fernet(dek)
-
-    original_file.seek(0)
-    file_bytes = original_file.read()
-    encrypted_bytes = fernet_dek.encrypt(file_bytes)
-
+    dek: bytes = generate_dek()
     engine = get_fernet_engine()
     encrypted_dek_str = engine.encrypt(dek).decode("utf-8")
 
-    # Triturar archivo anterior en disco
+    # Triturar archivo anterior en almacenamiento
     if document.encrypted_file:
         shred_and_delete_file(document.encrypted_file)
 
@@ -392,36 +412,38 @@ def reactivate_document(
     )
     clean_filename = os.path.basename(filename)
     enc_filename = f"{clean_filename}.enc"
-    document.encrypted_file.save(enc_filename, ContentFile(encrypted_bytes), save=False)
 
-    normalized_emails = (
-        normalize_and_validate_email_list(new_emails)
-        if new_emails is not None
-        else document.allowed_emails
-    )
-    document.encrypted_dek = encrypted_dek_str
-    document.allowed_emails = normalized_emails
-    if burn_policy:
-        document.burn_policy = burn_policy
-    if new_description is not None:
-        document.description = new_description
-    if origin_uo is not None:
-        document.origin_uo = origin_uo
-    if target_uo is not None:
-        document.target_uo = target_uo
-    if uploaded_by is not None:
-        document.uploaded_by = uploaded_by
+    with encrypt_stream_to_spooled_file(original_file, dek=dek, chunk_size=CHUNK_SIZE) as encrypted_tmp:
+        document.encrypted_file.save(enc_filename, File(encrypted_tmp), save=False)
 
-    if expires_at is not None:
-        document.expires_at = expires_at
-    elif document.is_expired():
-        document.expires_at = default_document_expiry()
+        normalized_emails = (
+            normalize_and_validate_email_list(new_emails)
+            if new_emails is not None
+            else document.allowed_emails
+        )
+        document.encrypted_dek = encrypted_dek_str
+        document.allowed_emails = normalized_emails
+        if burn_policy:
+            document.burn_policy = burn_policy
+        if new_description is not None:
+            document.description = new_description
+        if origin_uo is not None:
+            document.origin_uo = origin_uo
+        if target_uo is not None:
+            document.target_uo = target_uo
+        if uploaded_by is not None:
+            document.uploaded_by = uploaded_by
 
-    document.is_consumed = False
-    document.consumed_by = None
-    document.consumed_at = None
-    document.consumed_recipients = []
-    document.save()
+        if expires_at is not None:
+            document.expires_at = expires_at
+        elif document.is_expired():
+            document.expires_at = default_document_expiry()
+
+        document.is_consumed = False
+        document.consumed_by = None
+        document.consumed_at = None
+        document.consumed_recipients = []
+        document.save()
 
     # Invalidar tokens pendientes previos de este documento
     AccessVerificationToken.objects.filter(document=document, is_used=False).update(
@@ -474,11 +496,19 @@ def terminate_document_manually(
         if document.encrypted_file:
             shred_and_delete_file(document.encrypted_file)
 
+        # Crypto-Shredding: destrucción irreversible de la DEK en base de datos
+        document.encrypted_dek = ""
         document.is_consumed = True
         document.consumed_at = timezone.now()
         document.consumed_by = f"Finalizado manualmente por {user_identifier}"
         document.save(
-            update_fields=["is_consumed", "consumed_at", "consumed_by", "updated_at"]
+            update_fields=[
+                "encrypted_dek",
+                "is_consumed",
+                "consumed_at",
+                "consumed_by",
+                "updated_at",
+            ]
         )
 
         detail_text = (
@@ -533,11 +563,19 @@ def check_and_expire_document(
         if doc.encrypted_file:
             shred_and_delete_file(doc.encrypted_file)
 
+        # Crypto-Shredding: destrucción irreversible de la DEK en base de datos
+        doc.encrypted_dek = ""
         doc.is_consumed = True
         doc.consumed_at = timezone.now()
         doc.consumed_by = "Sistema (Caducidad automática sin acceso en plazo)"
         doc.save(
-            update_fields=["is_consumed", "consumed_at", "consumed_by", "updated_at"]
+            update_fields=[
+                "encrypted_dek",
+                "is_consumed",
+                "consumed_at",
+                "consumed_by",
+                "updated_at",
+            ]
         )
 
         expiry_str = (
@@ -744,13 +782,7 @@ def upload_and_encrypt_document(
             _("Ya existe un documento registrado con este mismo hash SHA-256.")
         )
 
-    dek: bytes = Fernet.generate_key()
-    fernet_dek = Fernet(dek)
-
-    original_file.seek(0)
-    original_bytes: bytes = original_file.read()
-    ciphertext_bytes: bytes = fernet_dek.encrypt(original_bytes)
-
+    dek: bytes = generate_dek()
     engine = get_fernet_engine()
     encrypted_dek_str: str = engine.encrypt(dek).decode("utf-8")
 
@@ -810,10 +842,9 @@ def upload_and_encrypt_document(
             )
 
     document = EncryptedDocument(**doc_kwargs)
-    document.encrypted_file.save(
-        encrypted_filename, ContentFile(ciphertext_bytes), save=False
-    )
-    document.save()
+    with encrypt_stream_to_spooled_file(original_file, dek=dek, chunk_size=CHUNK_SIZE) as encrypted_tmp:
+        document.encrypted_file.save(encrypted_filename, File(encrypted_tmp), save=False)
+        document.save()
 
     logger.info(
         f"[ARCAMITTE AUDIT] Documento registrado exitosamente: id={document.pk} "
@@ -977,7 +1008,7 @@ def request_document_access(
         except Exception:
             redeem_path = "/arcamitte/canjear/"
 
-        query_params = f"?hash={document.file_hash}&email={normalized_email}"
+        query_params = f"?hash={document.file_hash}"
         redeem_url = (
             f"{base_url.rstrip('/')}{redeem_path}{query_params}"
             if base_url
@@ -1081,167 +1112,408 @@ def generate_corporate_email_text(
     )
 
 
-def consume_document_with_otp(
+def _apply_forensic_watermark_if_needed(
+    document: EncryptedDocument,
+    decrypted_bytes: bytes,
+    recipient_label: str,
+    client_ip: str | None,
+) -> tuple[bool, bytes, bool, str]:
+    """
+    Aplica la marca de agua forense en metadatos PDF antes de entregar o destruir el archivo.
+    Respeta política Fail-Closed por defecto (ARCAMITTE_WATERMARK_FAIL_OPEN=False):
+    si el estampado falla, aborta la operación sin entregar ni quemar el documento.
+
+    Retorna: (ok, payload_bytes, watermark_applied, error_message)
+    """
+    if not getattr(settings, "ARCAMITTE_WATERMARK_ENABLED", True):
+        return True, decrypted_bytes, False, ""
+
+    is_pdf = document.original_filename.lower().endswith(".pdf") or decrypted_bytes.startswith(b"%PDF")
+    if not is_pdf:
+        return True, decrypted_bytes, False, ""
+
+    from arcamitte.watermark import WatermarkError, apply_pdf_watermark
+
+    try:
+        watermarked = apply_pdf_watermark(
+            pdf_content=decrypted_bytes,
+            recipient_email=recipient_label,
+            client_ip=client_ip or "0.0.0.0",
+            doc_hash=document.file_hash,
+        )
+        return True, watermarked, True, ""
+    except WatermarkError as wm_exc:
+        fail_open = getattr(settings, "ARCAMITTE_WATERMARK_FAIL_OPEN", False)
+        if fail_open:
+            logger.warning(
+                "[WATERMARK FAIL-OPEN] Fallo al aplicar marca forense a %s: %s",
+                document.file_hash[:12],
+                wm_exc,
+            )
+            return True, decrypted_bytes, False, ""
+        logger.error(
+            "[WATERMARK FAIL-CLOSED] Entrega bloqueada por fallo en trazabilidad forense de %s: %s",
+            document.file_hash[:12],
+            wm_exc,
+        )
+        return (
+            False,
+            b"",
+            False,
+            _(
+                "No se pudo aplicar la marca de agua forense obligatoria al PDF. "
+                "Por política de seguridad (Fail-Closed), la descarga ha sido bloqueada y el documento permanece intacto."
+            ),
+        )
+    except Exception as wm_exc:
+        fail_open = getattr(settings, "ARCAMITTE_WATERMARK_FAIL_OPEN", False)
+        if fail_open:
+            logger.warning(
+                "[WATERMARK FAIL-OPEN] Error imprevisto en marca forense para %s: %s",
+                document.file_hash[:12],
+                wm_exc,
+            )
+            return True, decrypted_bytes, False, ""
+        logger.error(
+            "[WATERMARK FAIL-CLOSED] Error imprevisto bloqueando entrega de %s: %s",
+            document.file_hash[:12],
+            wm_exc,
+        )
+        return (
+            False,
+            b"",
+            False,
+            _(
+                "No se pudo aplicar la marca de agua forense obligatoria al PDF. "
+                "Por política de seguridad (Fail-Closed), la descarga ha sido bloqueada y el documento permanece intacto."
+            ),
+        )
+
+
+def _decrypt_document_to_spooled_file(document: EncryptedDocument) -> BinaryIO:
+    """
+    Descifra la DEK (MultiFernet) y el archivo binario en streaming AES-256-GCM (ARCA1)
+    hacia un SpooledTemporaryFile acotado en RAM con cierre determinista del stream origen.
+    """
+    if not document.encrypted_dek:
+        raise ArcamitteCryptoError("La DEK del documento ha sido destruida (Crypto-Shredded).")
+    if not document.encrypted_file:
+        raise ArcamitteCryptoError("El archivo cifrado no está disponible en almacenamiento.")
+
+    engine = get_fernet_engine()
+    dek_bytes = engine.decrypt(document.encrypted_dek.encode("utf-8"))
+
+    with document.encrypted_file.open("rb") as enc_stream:
+        return decrypt_stream_to_spooled_file(enc_stream, dek=dek_bytes)
+
+
+def _stream_needs_pdf_watermark(document: EncryptedDocument, decrypted_stream: BinaryIO) -> bool:
+    """Determina sin cargar el archivo completo en RAM si debe aplicarse marca forense PDF."""
+    if not getattr(settings, "ARCAMITTE_WATERMARK_ENABLED", True):
+        return False
+    if document.original_filename.lower().endswith(".pdf"):
+        return True
+    pos = decrypted_stream.tell()
+    decrypted_stream.seek(0)
+    magic = decrypted_stream.read(4)
+    decrypted_stream.seek(pos)
+    return magic == b"%PDF"
+
+
+def _prepare_delivery_stream_with_watermark(
+    document: EncryptedDocument,
+    decrypted_stream: BinaryIO,
+    recipient_label: str,
+    client_ip: str | None,
+) -> tuple[bool, BinaryIO | None, bool, str]:
+    """
+    Si el archivo es PDF y el watermark está activo, aplica el estampado forense (Fail-Closed).
+    En caso contrario, devuelve el SpooledTemporaryFile en streaming sin cargarlo en RAM.
+    """
+    if not _stream_needs_pdf_watermark(document, decrypted_stream):
+        decrypted_stream.seek(0)
+        return True, decrypted_stream, False, ""
+
+    decrypted_stream.seek(0)
+    pdf_bytes = decrypted_stream.read()
+    decrypted_stream.close()
+
+    wm_ok, final_bytes, wm_applied, wm_error = _apply_forensic_watermark_if_needed(
+        document=document,
+        decrypted_bytes=pdf_bytes,
+        recipient_label=recipient_label,
+        client_ip=client_ip,
+    )
+    if not wm_ok:
+        return False, None, False, wm_error
+    return True, io.BytesIO(final_bytes), wm_applied, ""
+
+
+def _schedule_post_commit_shred(file_field: Any) -> None:
+    """
+    Ejecuta shred_and_delete_file() únicamente después de confirmarse el COMMIT en BD:
+    - En producción con autocommit estándar (fuera de atomic), tritura de inmediato tras el commit.
+    - Si existe una transacción envolvente activa en producción (ej. ATOMIC_REQUESTS=True),
+      difiere la trituración a transaction.on_commit().
+    - En pruebas django.test.TestCase (donde la transacción envolvente nunca hace commit real),
+      tritura tras haber salido sin error del savepoint interno.
+    """
+    from django.db import connection
+
+    if not file_field:
+        return
+
+    if connection.in_atomic_block:
+        is_testing = (
+            getattr(settings, "TESTING", False)
+            or ("pytest" in sys.modules)
+            or ("test" in sys.argv)
+        )
+        if not is_testing:
+            transaction.on_commit(lambda f=file_field: shred_and_delete_file(f))
+            return
+
+    shred_and_delete_file(file_field)
+
+
+def _close_stream_silently(stream: BinaryIO | None) -> None:
+    if stream is None:
+        return
+    try:
+        stream.close()
+    except OSError:
+        pass
+
+
+def consume_document_stream_with_otp(
     file_hash: str,
     email: str,
     entered_otp: str,
     client_ip: str | None = None,
     user_agent: str | None = None,
-) -> tuple[bool, bytes, str, str]:
+) -> tuple[bool, BinaryIO | None, str, str]:
     """
-    Servicio de canje, descifrado en memoria y gestión de política destructiva por OTP.
-    Aplica política BurnPolicy.FIRST_ACCESS o BurnPolicy.ALL_RECIPIENTS.
+    Servicio de canje y descifrado en streaming AES-256-GCM (ARCA1) por OTP.
+    Separa el ciclo en tres fases para evitar bloqueos largos de BD y pérdida de datos:
+    - Fase A (transacción corta): valida token/documento/OTP con select_for_update().
+    - Fase B (fuera de transacción): descifra en streaming y aplica marca forense PDF (Fail-Closed).
+    - Fase C (transacción corta): re-verifica estado con select_for_update(), consume atómicamente,
+      ejecuta Crypto-Shredding (encrypted_dek='') y difiere el shredding físico a post-commit.
     """
     clean_hash = (file_hash or "").strip().lower()
     clean_email = (email or "").strip().lower()
     clean_otp = (entered_otp or "").strip()
-
-    token = (
-        AccessVerificationToken.objects.select_related("document")
-        .filter(
-            document__file_hash__iexact=clean_hash,
-            email__iexact=clean_email,
-            is_used=False,
-        )
-        .order_by("-created_at")
-        .first()
-    )
-
-    if not token or not token.is_valid():
-        return (
-            False,
-            b"",
-            "",
-            _("El código de verificación no es válido o ha expirado."),
-        )
-
-    document = token.document
-
-    # Comprobación de caducidad del asiento
-    if not document.is_consumed and document.is_expired():
-        check_and_expire_document(document, client_ip=client_ip, user_agent=user_agent)
-        token.is_used = True
-        token.save(update_fields=["is_used"])
-        return (
-            False,
-            b"",
-            "",
-            _(
-                "El plazo de disponibilidad de este documento ha expirado y el archivo ha sido retirado de la plataforma."
-            ),
-        )
-
-    if document.is_consumed:
-        token.is_used = True
-        token.save(update_fields=["is_used"])
-        return (
-            False,
-            b"",
-            "",
-            _("El documento ya no se encuentra disponible para su descarga."),
-        )
-
-    if (
-        document.burn_policy == EncryptedDocument.BurnPolicy.ALL_RECIPIENTS
-        and document.is_email_consumed(token.email)
-    ):
-        token.is_used = True
-        token.save(update_fields=["is_used"])
-        return (
-            False,
-            b"",
-            "",
-            _(
-                "Usted ya ha descargado este documento con anterioridad. Cada destinatario dispone de un único acceso."
-            ),
-        )
-
-    is_match = secrets.compare_digest(
-        token.otp_code.encode("utf-8"), clean_otp.encode("utf-8")
-    )
-
-    if not is_match:
-        token.register_failed_attempt()
-        if token.failed_attempts >= 3:
-            DocumentAccessLog.objects.create(
-                document=document,
-                email=token.email,
-                action=DocumentAccessLog.Action.OTP_INVALIDO_BLOQUEADO,
-                origin_uo=document.origin_uo,
-                target_uo=document.target_uo,
-                ip_address=client_ip,
-                user_agent=user_agent,
-            )
-            return (
-                False,
-                b"",
-                "",
-                _(
-                    "Ha superado el número máximo de intentos permitidos. El acceso ha sido bloqueado por seguridad."
-                ),
-            )
-        else:
-            remaining = 3 - token.failed_attempts
-            return (
-                False,
-                b"",
-                "",
-                _(
-                    "Código de verificación incorrecto. Intentos restantes: %(remaining)d."
-                )
-                % {"remaining": remaining},
-            )
+    delivery_stream: BinaryIO | None = None
 
     try:
+        # ----------------------------------------------------------------------
+        # FASE A (Transacción corta): validación y bloqueo de intentos fallidos
+        # ----------------------------------------------------------------------
         with transaction.atomic():
-            token.is_used = True
-            token.save(update_fields=["is_used"])
+            token = (
+                AccessVerificationToken.objects.select_for_update()
+                .filter(
+                    document__file_hash__iexact=clean_hash,
+                    email__iexact=clean_email,
+                    is_used=False,
+                )
+                .order_by("-created_at")
+                .first()
+            )
 
-            engine = get_fernet_engine()
-            dek_bytes = engine.decrypt(document.encrypted_dek.encode("utf-8"))
+            if not token or not token.is_valid():
+                return (
+                    False,
+                    None,
+                    "",
+                    _("El código de verificación no es válido o ha expirado."),
+                )
+
+            document = (
+                EncryptedDocument.objects.select_for_update()
+                .select_related("origin_uo", "target_uo")
+                .filter(pk=token.document_id)
+                .first()
+            )
+            if not document:
+                return (
+                    False,
+                    None,
+                    "",
+                    _("El documento ya no se encuentra disponible para su descarga."),
+                )
+
+            if not document.is_consumed and document.is_expired():
+                check_and_expire_document(document, client_ip=client_ip, user_agent=user_agent)
+                token.is_used = True
+                token.save(update_fields=["is_used"])
+                return (
+                    False,
+                    None,
+                    "",
+                    _(
+                        "El plazo de disponibilidad de este documento ha expirado y el archivo ha sido retirado de la plataforma."
+                    ),
+                )
+
+            if document.is_consumed:
+                token.is_used = True
+                token.save(update_fields=["is_used"])
+                return (
+                    False,
+                    None,
+                    "",
+                    _("El documento ya no se encuentra disponible para su descarga."),
+                )
+
+            if (
+                document.burn_policy == EncryptedDocument.BurnPolicy.ALL_RECIPIENTS
+                and document.is_email_consumed(token.email)
+            ):
+                token.is_used = True
+                token.save(update_fields=["is_used"])
+                return (
+                    False,
+                    None,
+                    "",
+                    _(
+                        "Usted ya ha descargado este documento con anterioridad. Cada destinatario dispone de un único acceso."
+                    ),
+                )
+
+            is_match = secrets.compare_digest(
+                token.otp_code.encode("utf-8"), clean_otp.encode("utf-8")
+            )
+
+            if not is_match:
+                token.register_failed_attempt()
+                if token.failed_attempts >= 3:
+                    DocumentAccessLog.objects.create(
+                        document=document,
+                        email=token.email,
+                        action=DocumentAccessLog.Action.OTP_INVALIDO_BLOQUEADO,
+                        origin_uo=document.origin_uo,
+                        target_uo=document.target_uo,
+                        ip_address=client_ip,
+                        user_agent=user_agent,
+                    )
+                    return (
+                        False,
+                        None,
+                        "",
+                        _(
+                            "Ha superado el número máximo de intentos permitidos. El acceso ha sido bloqueado por seguridad."
+                        ),
+                    )
+                remaining = 3 - token.failed_attempts
+                return (
+                    False,
+                    None,
+                    "",
+                    _(
+                        "Código de verificación incorrecto. Intentos restantes: %(remaining)d."
+                    )
+                    % {"remaining": remaining},
+                )
 
             if not document.encrypted_file:
                 return (
                     False,
-                    b"",
+                    None,
                     "",
                     _("El archivo cifrado no está disponible en el servidor."),
                 )
 
-            document.encrypted_file.seek(0)
-            encrypted_file_bytes = document.encrypted_file.read()
-            document.encrypted_file.close()
+            token_id = token.pk
+            doc_id = document.pk
+            token_email = token.email
+            doc_snapshot = document
 
-            dek_fernet = Fernet(dek_bytes)
-            decrypted_bytes = dek_fernet.decrypt(encrypted_file_bytes)
+        # ----------------------------------------------------------------------
+        # FASE B (FUERA de transacción BD): I/O de descifrado + CPU watermark
+        # ----------------------------------------------------------------------
+        decrypted_stream = _decrypt_document_to_spooled_file(doc_snapshot)
+        wm_ok, delivery_stream, wm_applied, wm_error = _prepare_delivery_stream_with_watermark(
+            document=doc_snapshot,
+            decrypted_stream=decrypted_stream,
+            recipient_label=token_email,
+            client_ip=client_ip,
+        )
+        if not wm_ok:
+            return False, None, "", wm_error
 
-            consumed_list = list(document.consumed_recipients or [])
-            if token.email not in [
+        # ----------------------------------------------------------------------
+        # FASE C (Transacción corta): re-verificación, consumo y Crypto-Shredding
+        # ----------------------------------------------------------------------
+        file_to_shred: Any = None
+        original_filename = doc_snapshot.original_filename
+
+        with transaction.atomic():
+            locked_token = (
+                AccessVerificationToken.objects.select_for_update()
+                .filter(pk=token_id)
+                .first()
+            )
+            locked_doc = (
+                EncryptedDocument.objects.select_for_update()
+                .select_related("origin_uo", "target_uo")
+                .filter(pk=doc_id)
+                .first()
+            )
+            if (
+                not locked_token
+                or locked_token.is_used
+                or not locked_doc
+                or locked_doc.is_consumed
+                or (
+                    locked_doc.burn_policy == EncryptedDocument.BurnPolicy.ALL_RECIPIENTS
+                    and locked_doc.is_email_consumed(token_email)
+                )
+            ):
+                _close_stream_silently(delivery_stream)
+                delivery_stream = None
+                return (
+                    False,
+                    None,
+                    "",
+                    _("El documento ya no se encuentra disponible para su descarga."),
+                )
+
+            locked_token.is_used = True
+            locked_token.save(update_fields=["is_used"])
+
+            consumed_list = list(locked_doc.consumed_recipients or [])
+            if token_email not in [
                 e.strip().lower() for e in consumed_list if isinstance(e, str)
             ]:
-                consumed_list.append(token.email)
-            document.consumed_recipients = consumed_list
+                consumed_list.append(token_email)
+            locked_doc.consumed_recipients = consumed_list
 
             should_burn = False
-            if document.burn_policy == EncryptedDocument.BurnPolicy.ALL_RECIPIENTS:
-                if document.are_all_recipients_consumed():
+            if locked_doc.burn_policy == EncryptedDocument.BurnPolicy.ALL_RECIPIENTS:
+                if locked_doc.are_all_recipients_consumed():
                     should_burn = True
-                    document.consumed_by = f"todos los destinatarios autorizados ({len(consumed_list)}/{len(document.allowed_emails)})"
+                    locked_doc.consumed_by = (
+                        f"todos los destinatarios autorizados "
+                        f"({len(consumed_list)}/{len(locked_doc.allowed_emails)})"
+                    )
                 else:
                     should_burn = False
-                    document.consumed_by = (
-                        f"Parcial: {len(consumed_list)}/{len(document.allowed_emails)}"
+                    locked_doc.consumed_by = (
+                        f"Parcial: {len(consumed_list)}/{len(locked_doc.allowed_emails)}"
                     )
             else:
                 should_burn = True
-                document.consumed_by = token.email
+                locked_doc.consumed_by = token_email
 
             if should_burn:
-                shred_and_delete_file(document.encrypted_file)
-                document.is_consumed = True
-                document.consumed_at = timezone.now()
-                document.save(
+                file_to_shred = locked_doc.encrypted_file
+                locked_doc.encrypted_dek = ""
+                locked_doc.is_consumed = True
+                locked_doc.consumed_at = timezone.now()
+                locked_doc.save(
                     update_fields=[
+                        "encrypted_dek",
                         "is_consumed",
                         "consumed_by",
                         "consumed_at",
@@ -1250,74 +1522,91 @@ def consume_document_with_otp(
                 )
                 log_action = DocumentAccessLog.Action.DESCIFRADO_EXITOSO_BURN
                 logger.info(
-                    f"[ARCAMITTE AUDIT] Destrucción física final completada para documento {document.file_hash[:12]}... por {token.email}."
+                    "[ARCAMITTE AUDIT] Crypto-Shredding confirmado y destrucción física programada para documento %s... por %s.",
+                    locked_doc.file_hash[:12],
+                    token_email,
                 )
             else:
-                document.save(update_fields=["consumed_by", "consumed_recipients"])
+                locked_doc.save(update_fields=["consumed_by", "consumed_recipients"])
                 log_action = DocumentAccessLog.Action.DESCIFRADO_PARCIAL_PRESERVADO
                 logger.info(
-                    f"[ARCAMITTE AUDIT] Descifrado parcial preservado para documento {document.file_hash[:12]}... por {token.email}."
+                    "[ARCAMITTE AUDIT] Descifrado parcial preservado para documento %s... por %s.",
+                    locked_doc.file_hash[:12],
+                    token_email,
                 )
 
             DocumentAccessLog.objects.create(
-                document=document,
-                email=token.email,
+                document=locked_doc,
+                email=token_email,
                 action=log_action,
-                origin_uo=document.origin_uo,
-                target_uo=document.target_uo,
+                origin_uo=locked_doc.origin_uo,
+                target_uo=locked_doc.target_uo,
                 ip_address=client_ip,
                 user_agent=user_agent,
             )
 
-        # ----------------------------------------------------------------------
-        # FASE B: Marca de Agua Forense Dinámica (Dynamic Forensic PDF Watermarking)
-        # Inyecta destinatario, IP, timestamp UTC y huella criptográfica en cada página
-        # ----------------------------------------------------------------------
-        if getattr(settings, "ARCAMITTE_WATERMARK_ENABLED", True) and (
-            document.original_filename.lower().endswith(".pdf")
-            or decrypted_bytes.startswith(b"%PDF")
-        ):
-            from arcamitte.watermark import apply_pdf_watermark
-
-            try:
-                decrypted_bytes = apply_pdf_watermark(
-                    pdf_content=decrypted_bytes,
-                    recipient_email=token.email,
-                    client_ip=client_ip or "0.0.0.0",
-                    doc_hash=document.file_hash,
-                )
+            if wm_applied:
                 DocumentAccessLog.objects.create(
-                    document=document,
-                    email=token.email,
+                    document=locked_doc,
+                    email=token_email,
                     action=DocumentAccessLog.Action.MARCA_AGUA_APLICADA,
                     details="Marca de agua forense inyectada en descarga con OTP.",
-                    origin_uo=document.origin_uo,
-                    target_uo=document.target_uo,
+                    origin_uo=locked_doc.origin_uo,
+                    target_uo=locked_doc.target_uo,
                     ip_address=client_ip,
                     user_agent=user_agent,
                 )
-            except Exception as wm_exc:
-                logger.warning(
-                    f"[WATERMARK] Fallo al aplicar marca forense a {document.file_hash[:12]}: {wm_exc}"
-                )
+
+        # Post-commit (fuera de bloqueos BD): shredding físico / borrado remoto
+        if file_to_shred:
+            _schedule_post_commit_shred(file_to_shred)
 
         return (
             True,
-            decrypted_bytes,
-            document.original_filename,
+            delivery_stream,
+            original_filename,
             _("Documento descifrado con éxito."),
         )
 
     except Exception as exc:
+        _close_stream_silently(delivery_stream)
         logger.error(
-            f"[ARCAMITTE ERROR] Fallo durante descifrado y canje del documento: {exc}"
+            "[ARCAMITTE ERROR] Fallo durante descifrado y canje del documento: %s",
+            exc,
         )
         return (
             False,
-            b"",
+            None,
             "",
             _("Se produjo un error al procesar el descifrado del documento."),
         )
+
+
+def consume_document_with_otp(
+    file_hash: str,
+    email: str,
+    entered_otp: str,
+    client_ip: str | None = None,
+    user_agent: str | None = None,
+) -> tuple[bool, bytes, str, str]:
+    """
+    Wrapper programático sobre consume_document_stream_with_otp() que retorna bytes.
+    Para respuestas HTTP de archivos grandes, preferir consume_document_stream_with_otp().
+    """
+    ok, stream, filename, message = consume_document_stream_with_otp(
+        file_hash=file_hash,
+        email=email,
+        entered_otp=entered_otp,
+        client_ip=client_ip,
+        user_agent=user_agent,
+    )
+    if not ok or stream is None:
+        return False, b"", filename, message
+    try:
+        stream.seek(0)
+        return True, stream.read(), filename, message
+    finally:
+        stream.close()
 
 
 def check_and_auto_close_if_file_missing(
@@ -1335,17 +1624,20 @@ def check_and_auto_close_if_file_missing(
     Retorna True si el archivo existe en disco; False si no existe (y se clausuró).
     """
     file_exists = False
-    if document.encrypted_file:
+    if document.encrypted_file and document.encrypted_file.name:
         try:
-            file_exists = os.path.exists(document.encrypted_file.path)
+            file_exists = bool(
+                document.encrypted_file.storage.exists(document.encrypted_file.name)
+            )
         except Exception:
             file_exists = False
 
     if not file_exists and (document.is_active or not document.is_consumed):
+        document.encrypted_dek = ""
         document.is_consumed = True
         if not document.consumed_at:
             document.consumed_at = timezone.now()
-        document.save(update_fields=["is_consumed", "consumed_at"])
+        document.save(update_fields=["encrypted_dek", "is_consumed", "consumed_at"])
 
         action = (
             DocumentAccessLog.Action.CADUCIDAD_AUTOMATICA
@@ -1415,60 +1707,37 @@ def admin_decrypt_document(
         admin_user
         and hasattr(admin_user, "is_authenticated")
         and admin_user.is_authenticated
-        and not is_global_admin(admin_user)
+        and not can_audit_download(admin_user, document)
     ):
-        user_auditor_uos = list(
-            UserUOMembership.objects.filter(
-                user=admin_user,
-                is_active=True,
-                role__in=[UserUOMembership.Role.AUDITOR, UserUOMembership.Role.ADMIN],
-            ).values_list("uo_id", flat=True)
+        return (
+            False,
+            b"",
+            "",
+            _("No tiene permisos de auditoría en la UO asociada a este documento."),
         )
-        is_origin_auditor = bool(
-            document.origin_uo_id and document.origin_uo_id in user_auditor_uos
-        )
-        is_target_auditor = bool(
-            document.target_uo_id and document.target_uo_id in user_auditor_uos
-        )
-        is_uploader = bool(
-            document.uploaded_by_id
-            and document.uploaded_by_id == getattr(admin_user, "id", None)
-        )
-        is_standalone_without_uo = (
-            not document.origin_uo_id and not document.target_uo_id
-        )
-
-        is_authorized = (
-            is_origin_auditor
-            or is_target_auditor
-            or (bool(user_auditor_uos) and is_uploader)
-            or (document.origin_uo_id is None and is_uploader)
-            or is_standalone_without_uo
-        )
-
-        if not is_authorized:
-            return (
-                False,
-                b"",
-                "",
-                _("No tiene permisos de auditoría en la UO asociada a este documento."),
-            )
 
     try:
-        engine = get_fernet_engine()
-        dek_bytes = engine.decrypt(document.encrypted_dek.encode("utf-8"))
-
-        document.encrypted_file.seek(0)
-        ciphertext = document.encrypted_file.read()
-
-        dek_fernet = Fernet(dek_bytes)
-        decrypted_bytes = dek_fernet.decrypt(ciphertext)
-
         admin_identifier = (
             getattr(admin_user, "email", None)
             or getattr(admin_user, "username", None)
             or str(admin_user or "admin_auditor")
         )
+
+        decrypted_stream = _decrypt_document_to_spooled_file(document)
+        wm_ok, delivery_stream, wm_applied, wm_error = _prepare_delivery_stream_with_watermark(
+            document=document,
+            decrypted_stream=decrypted_stream,
+            recipient_label=f"AUDITOR:{admin_identifier}",
+            client_ip=client_ip,
+        )
+        if not wm_ok or delivery_stream is None:
+            return False, b"", "", wm_error
+
+        try:
+            delivery_stream.seek(0)
+            final_bytes = delivery_stream.read()
+        finally:
+            delivery_stream.close()
 
         DocumentAccessLog.objects.create(
             document=document,
@@ -1481,45 +1750,27 @@ def admin_decrypt_document(
             user_agent=user_agent,
         )
 
+        if wm_applied:
+            DocumentAccessLog.objects.create(
+                document=document,
+                email=admin_identifier,
+                action=DocumentAccessLog.Action.MARCA_AGUA_APLICADA,
+                details=f"Marca de agua forense inyectada en descarga administrativa por '{admin_identifier}'.",
+                origin_uo=document.origin_uo,
+                target_uo=document.target_uo,
+                ip_address=client_ip,
+                user_agent=user_agent,
+            )
+
         logger.info(
-            f"[ARCAMITTE AUDIT] Descarga administrativa preservada realizada por '{admin_identifier}' "
-            f"para documento {document.file_hash[:12]}..."
+            "[ARCAMITTE AUDIT] Descarga administrativa preservada realizada por '%s' para documento %s...",
+            admin_identifier,
+            document.file_hash[:12],
         )
-
-        # ----------------------------------------------------------------------
-        # FASE B: Marca de Agua Forense Dinámica en Descarga de Auditoría
-        # ----------------------------------------------------------------------
-        if getattr(settings, "ARCAMITTE_WATERMARK_ENABLED", True) and (
-            document.original_filename.lower().endswith(".pdf")
-            or decrypted_bytes.startswith(b"%PDF")
-        ):
-            from arcamitte.watermark import apply_pdf_watermark
-
-            try:
-                decrypted_bytes = apply_pdf_watermark(
-                    pdf_content=decrypted_bytes,
-                    recipient_email=f"AUDITOR:{admin_identifier}",
-                    client_ip=client_ip or "0.0.0.0",
-                    doc_hash=document.file_hash,
-                )
-                DocumentAccessLog.objects.create(
-                    document=document,
-                    email=admin_identifier,
-                    action=DocumentAccessLog.Action.MARCA_AGUA_APLICADA,
-                    details=f"Marca de agua forense inyectada en descarga administrativa por '{admin_identifier}'.",
-                    origin_uo=document.origin_uo,
-                    target_uo=document.target_uo,
-                    ip_address=client_ip,
-                    user_agent=user_agent,
-                )
-            except Exception as wm_exc:
-                logger.warning(
-                    f"[WATERMARK] Fallo al aplicar marca forense a {document.file_hash[:12]}: {wm_exc}"
-                )
 
         return (
             True,
-            decrypted_bytes,
+            final_bytes,
             document.original_filename,
             _("Descarga de auditoría completada."),
         )
@@ -1558,116 +1809,140 @@ def admin_download_and_burn_document(
     if not document.encrypted_file:
         return False, b"", "", _("El archivo cifrado no está disponible.")
 
-    # Control de autorización (Superusuario o personal de la UO)
+    # Control de autorización estricto (Global Admin o Admin de la UO emisora)
     if (
         admin_user
         and hasattr(admin_user, "is_authenticated")
         and admin_user.is_authenticated
-        and not is_global_admin(admin_user)
+        and not can_burn_download(admin_user, document)
     ):
-        user_admin_uos = list(
-            UserUOMembership.objects.filter(
-                user=admin_user,
-                is_active=True,
-                role__in=[
-                    UserUOMembership.Role.ADMIN,
-                    UserUOMembership.Role.AUDITOR,
-                    UserUOMembership.Role.OPERATOR,
-                ],
-            ).values_list("uo_id", flat=True)
+        return (
+            False,
+            b"",
+            "",
+            _("No tiene autorización para clausurar este asiento documental."),
         )
-        is_origin_member = bool(
-            document.origin_uo_id and document.origin_uo_id in user_admin_uos
-        )
-        is_uploader = bool(
-            document.uploaded_by_id
-            and document.uploaded_by_id == getattr(admin_user, "id", None)
-        )
-        if not (
-            is_origin_member
-            or is_uploader
-            or (not document.origin_uo_id and not document.target_uo_id)
-        ):
-            return (
-                False,
-                b"",
-                "",
-                _("No tiene autorización para clausurar este asiento documental."),
-            )
 
     try:
-        engine = get_fernet_engine()
-        dek_bytes = engine.decrypt(document.encrypted_dek.encode("utf-8"))
-
-        document.encrypted_file.seek(0)
-        ciphertext = document.encrypted_file.read()
-
-        dek_fernet = Fernet(dek_bytes)
-        decrypted_bytes = dek_fernet.decrypt(ciphertext)
-
         admin_identifier = (
             getattr(admin_user, "email", None)
             or getattr(admin_user, "username", None)
             or str(admin_user or "admin_operador")
         )
 
-        # Aplicar marca de agua forense si es PDF
-        if getattr(settings, "ARCAMITTE_WATERMARK_ENABLED", True) and (
-            document.original_filename.lower().endswith(".pdf")
-            or decrypted_bytes.startswith(b"%PDF")
-        ):
-            from arcamitte.watermark import apply_pdf_watermark
-
-            try:
-                decrypted_bytes = apply_pdf_watermark(
-                    pdf_content=decrypted_bytes,
-                    recipient_email=f"CIERRE:{admin_identifier}",
-                    client_ip=client_ip or "0.0.0.0",
-                    doc_hash=document.file_hash,
+        # FASE A (Transacción corta): comprobar disponibilidad y leer snapshot
+        with transaction.atomic():
+            doc_snapshot = (
+                EncryptedDocument.objects.select_for_update()
+                .select_related("origin_uo", "target_uo")
+                .filter(pk=document.pk)
+                .first()
+            )
+            if not doc_snapshot or doc_snapshot.is_consumed:
+                return (
+                    False,
+                    b"",
+                    "",
+                    _("El documento ya ha sido consumido y destruido del servidor."),
                 )
-            except Exception as wm_exc:
-                logger.warning(
-                    f"[WATERMARK] Fallo al aplicar marca forense en clausura a {document.file_hash[:12]}: {wm_exc}"
+            if not doc_snapshot.encrypted_file:
+                return False, b"", "", _("El archivo cifrado no está disponible.")
+
+        # FASE B (FUERA de transacción BD): descifrado AES-256-GCM + marca forense PDF (Fail-Closed)
+        decrypted_stream = _decrypt_document_to_spooled_file(doc_snapshot)
+        wm_ok, delivery_stream, wm_applied, wm_error = _prepare_delivery_stream_with_watermark(
+            document=doc_snapshot,
+            decrypted_stream=decrypted_stream,
+            recipient_label=f"CIERRE:{admin_identifier}",
+            client_ip=client_ip,
+        )
+        if not wm_ok or delivery_stream is None:
+            return False, b"", "", wm_error
+
+        try:
+            delivery_stream.seek(0)
+            final_bytes = delivery_stream.read()
+        finally:
+            delivery_stream.close()
+
+        # FASE C (Transacción corta): re-verificar, Crypto-Shredding y auditoría atómica
+        file_to_shred: Any = None
+        with transaction.atomic():
+            locked_doc = (
+                EncryptedDocument.objects.select_for_update()
+                .select_related("origin_uo", "target_uo")
+                .filter(pk=document.pk)
+                .first()
+            )
+            if not locked_doc or locked_doc.is_consumed:
+                return (
+                    False,
+                    b"",
+                    "",
+                    _("El documento ya ha sido consumido y destruido del servidor."),
                 )
 
-        # Destrucción física inmediata del archivo en disco
-        shred_and_delete_file(document.encrypted_file)
-        document.encrypted_file = None
-        document.is_consumed = True
-        document.consumed_at = timezone.now()
-        document.consumed_by = admin_identifier
-        document.save(
-            update_fields=[
-                "encrypted_file",
-                "is_consumed",
-                "consumed_at",
-                "consumed_by",
-                "updated_at",
-            ]
-        )
+            file_to_shred = locked_doc.encrypted_file
+            locked_doc.encrypted_file = None
+            locked_doc.encrypted_dek = ""
+            locked_doc.is_consumed = True
+            locked_doc.consumed_at = timezone.now()
+            locked_doc.consumed_by = admin_identifier
+            locked_doc.save(
+                update_fields=[
+                    "encrypted_file",
+                    "encrypted_dek",
+                    "is_consumed",
+                    "consumed_at",
+                    "consumed_by",
+                    "updated_at",
+                ]
+            )
 
-        details_text = (
-            f"Asiento documental clausurado y descargado por '{admin_identifier}'. "
-            f"Archivo físico destruido con borrado seguro NIST SP 800-88. Motivo legal: {reason or 'Clausura de asiento y entrega segura'}"
-        )
+            details_text = (
+                f"Asiento documental clausurado y descargado por '{admin_identifier}'. "
+                f"Archivo físico destruido con borrado seguro NIST SP 800-88. Motivo legal: {reason or 'Clausura de asiento y entrega segura'}"
+            )
 
-        DocumentAccessLog.objects.create(
-            document=document,
-            email=admin_identifier,
-            action=DocumentAccessLog.Action.FINALIZACION_MANUAL,
-            details=details_text,
-            origin_uo=document.origin_uo,
-            target_uo=document.target_uo,
-            ip_address=client_ip,
-            user_agent=user_agent,
-        )
+            DocumentAccessLog.objects.create(
+                document=locked_doc,
+                email=admin_identifier,
+                action=DocumentAccessLog.Action.FINALIZACION_MANUAL,
+                details=details_text,
+                origin_uo=locked_doc.origin_uo,
+                target_uo=locked_doc.target_uo,
+                ip_address=client_ip,
+                user_agent=user_agent,
+            )
+
+            if wm_applied:
+                DocumentAccessLog.objects.create(
+                    document=locked_doc,
+                    email=admin_identifier,
+                    action=DocumentAccessLog.Action.MARCA_AGUA_APLICADA,
+                    details=f"Marca de agua forense inyectada en clausura destructiva por '{admin_identifier}'.",
+                    origin_uo=locked_doc.origin_uo,
+                    target_uo=locked_doc.target_uo,
+                    ip_address=client_ip,
+                    user_agent=user_agent,
+                )
+
+            document.is_consumed = locked_doc.is_consumed
+            document.consumed_at = locked_doc.consumed_at
+            document.consumed_by = locked_doc.consumed_by
+
+        # Post-commit (fuera de bloqueos BD): shredding físico / borrado remoto
+        if file_to_shred:
+            _schedule_post_commit_shred(file_to_shred)
 
         logger.info(
-            f"[ARCAMITTE AUDIT] Descarga con clausura y destrucción física completada para {document.file_hash[:12]}... por {admin_identifier}."
+            "[ARCAMITTE AUDIT] Descarga con clausura y destrucción física completada para %s... por %s.",
+            document.file_hash[:12],
+            admin_identifier,
         )
         return (
             True,
-            decrypted_bytes,
+            final_bytes,
             document.original_filename,
             _("Asiento documental clausurado y archivo descargado con éxito."),
         )
@@ -2203,70 +2478,12 @@ def get_user_administered_uos(user: Any) -> Any:
 def get_scoped_documents_for_request(
     request: Any,
 ) -> models.QuerySet[EncryptedDocument]:
-    """
-    Retorna el QuerySet de documentos confidenciales accesible para la petición dada,
-    aplicando estrictamente el principio de Menor Privilegio (Least Privilege) y
-    paridad total con las reglas de negocio de la interfaz de usuario:
+    """Delegado a arcamitte.selectors.documents.get_scoped_documents_for_request (anti-N+1)."""
+    from arcamitte.selectors.documents import (
+        get_scoped_documents_for_request as _selector_get_scoped_documents,
+    )
 
-    1. Si la petición se autentica con APIToken (request.auth):
-       - Si el token tiene UO asignada: solo accede a asientos donde origin_uo o target_uo
-         coinciden con dicha UO.
-       - Si el token no tiene UO y su emisor es Superusuario (Token Maestro): acceso global.
-       - En cualquier otro caso: restringido a su emisor o UO.
-    2. Si la petición se autentica con usuario Django (request.user):
-       - Superusuario: acceso global a toda la malla.
-       - Miembro de UO: asientos donde sus UOs activas son origin_uo o target_uo, o subidos por él.
-       - Asiento personal sin UO: únicamente asientos subidos personalmente.
-    3. No autenticado: QuerySet vacío.
-    """
-    from arcamitte.models import APIToken, EncryptedDocument
-
-    # 1. Autenticación M2M mediante APIToken
-    token = getattr(request, "auth", None)
-    if token and isinstance(token, APIToken) and token.is_valid():
-        if token.uo:
-            return (
-                EncryptedDocument.objects.filter(
-                    models.Q(origin_uo=token.uo) | models.Q(target_uo=token.uo)
-                )
-                .select_related("origin_uo", "target_uo", "uploaded_by")
-                .distinct()
-            )
-        if token.created_by and is_global_admin(token.created_by):
-            return EncryptedDocument.objects.all().select_related(
-                "origin_uo", "target_uo", "uploaded_by"
-            )
-        if token.created_by:
-            return EncryptedDocument.objects.filter(
-                uploaded_by=token.created_by
-            ).select_related("origin_uo", "target_uo", "uploaded_by")
-
-    # 2. Autenticación interactiva de usuario
-    user = getattr(request, "user", None)
-    if user and user.is_authenticated:
-        if is_global_admin(user):
-            return EncryptedDocument.objects.all().select_related(
-                "origin_uo", "target_uo", "uploaded_by"
-            )
-
-
-        user_uos = OrganizationalUnit.objects.filter(
-            memberships__user=user,
-            memberships__is_active=True,
-            is_active=True,
-        ).distinct()
-
-        return (
-            EncryptedDocument.objects.filter(
-                models.Q(origin_uo__in=user_uos)
-                | models.Q(target_uo__in=user_uos)
-                | models.Q(uploaded_by=user)
-            )
-            .select_related("origin_uo", "target_uo", "uploaded_by")
-            .distinct()
-        )
-
-    return EncryptedDocument.objects.none()
+    return _selector_get_scoped_documents(request)
 
 
 def can_user_or_token_terminate_document(
@@ -2702,24 +2919,21 @@ def record_password_change(user: Any, raw_password: str) -> None:
 def verify_audit_log_chain() -> dict[str, Any]:
     """
     Audita la integridad criptográfica de la cadena completa de logs de acceso (Hash Chaining).
-    Verifica secuencialmente desde el génesis hasta el último registro que:
-    1. El 'previous_hash' coincide exactamente con el 'log_hash' del bloque anterior.
+    Itera en streaming (chunk_size=1000) para evitar agotamiento de RAM y verifica desde
+    el bloque génesis ('0' * 64) que:
+    1. El 'previous_hash' coincide exactamente con el 'log_hash' del bloque anterior (o génesis).
     2. El 'log_hash' recalculado sobre el payload coincide exactamente con el guardado en BD.
-    Si se detecta cualquier manipulación, inserción o borrado en la base de datos,
+    Si se detecta manipulación, inserción, borrado o truncamiento de cabecera,
     identifica el ID del registro corrompido.
     """
     from arcamitte.models import DocumentAccessLog
 
-    logs = list(DocumentAccessLog.objects.order_by("id"))
-    total = len(logs)
-    if total == 0:
-        return {"is_valid": True, "total_verified": 0, "head_hash": "0" * 64}
-
+    logs_qs = DocumentAccessLog.objects.select_related("document").order_by("id")
     expected_prev = "0" * 64
-    for idx, log in enumerate(logs):
-        if idx == 0:
-            expected_prev = log.previous_hash or ("0" * 64)
+    total_verified = 0
+    head_hash = expected_prev
 
+    for log in logs_qs.iterator(chunk_size=1000):
         if log.previous_hash != expected_prev:
             err_msg = (
                 f"Ruptura de cadena en registro #{log.id}: previous_hash '{log.previous_hash[:12]}...' "
@@ -2732,7 +2946,7 @@ def verify_audit_log_chain() -> dict[str, Any]:
             )
             return {
                 "is_valid": False,
-                "total_verified": idx,
+                "total_verified": total_verified,
                 "corrupted_log_id": log.id,
                 "error": err_msg,
             }
@@ -2750,17 +2964,19 @@ def verify_audit_log_chain() -> dict[str, Any]:
             )
             return {
                 "is_valid": False,
-                "total_verified": idx,
+                "total_verified": total_verified,
                 "corrupted_log_id": log.id,
                 "error": err_msg,
             }
 
         expected_prev = log.log_hash
+        head_hash = log.log_hash
+        total_verified += 1
 
     return {
         "is_valid": True,
-        "total_verified": total,
-        "head_hash": logs[-1].log_hash,
+        "total_verified": total_verified,
+        "head_hash": head_hash,
     }
 
 

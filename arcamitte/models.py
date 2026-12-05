@@ -839,13 +839,55 @@ class AccessVerificationToken(models.Model):
 
     def register_failed_attempt(self) -> None:
         """
-        Incrementa failed_attempts en 1. Si alcanza 3, marca is_used = True
-        para revocar el token permanentemente.
+        Incrementa failed_attempts de forma atómica con bloqueo de fila.
+        Si alcanza 3, marca is_used = True para revocar el token permanentemente.
         """
-        self.failed_attempts += 1
-        if self.failed_attempts >= 3:
-            self.is_used = True
-        self.save(update_fields=["failed_attempts", "is_used"])
+        from django.db import transaction
+
+        with transaction.atomic():
+            locked = (
+                AccessVerificationToken.objects.select_for_update()
+                .filter(pk=self.pk)
+                .first()
+            )
+            if not locked:
+                return
+            AccessVerificationToken.objects.filter(pk=self.pk).update(
+                failed_attempts=models.F("failed_attempts") + 1
+            )
+            self.refresh_from_db(fields=["failed_attempts", "is_used"])
+            if self.failed_attempts >= 3 and not self.is_used:
+                self.is_used = True
+                AccessVerificationToken.objects.filter(pk=self.pk).update(is_used=True)
+
+
+class AuditChainHead(models.Model):
+    """
+    Registro singleton de serialización criptográfica para la cadena de auditoría.
+    Bloqueado mediante select_for_update() en cada inserción de DocumentAccessLog
+    para prevenir bifurcaciones de hash chaining bajo alta concurrencia.
+    """
+
+    last_hash = models.CharField(
+        max_length=64,
+        default="0" * 64,
+        verbose_name=_("Último hash de la cadena"),
+    )
+    last_log_id = models.BigIntegerField(
+        default=0,
+        verbose_name=_("ID del último registro encadenado"),
+    )
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name=_("Última actualización"),
+    )
+
+    class Meta:
+        verbose_name = _("Cabeza de Cadena de Auditoría")
+        verbose_name_plural = _("Cabezas de Cadena de Auditoría")
+
+    def __str__(self) -> str:
+        return f"AuditChainHead(#{self.last_log_id} -> {self.last_hash[:12]}...)"
 
 
 class DocumentAccessLog(models.Model):
@@ -1027,16 +1069,40 @@ class DocumentAccessLog(models.Model):
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     def save(self, *args: Any, **kwargs: Any) -> None:
-        """Garantiza el encadenamiento criptográfico automático si no se ha computado previamente."""
-        if not self.log_hash:
+        """
+        Garantiza el encadenamiento criptográfico lineal y atómico bajo concurrencia.
+        Adquiere un bloqueo exclusivo sobre AuditChainHead(pk=1) dentro de transaction.atomic()
+        antes de leer el último registro e insertar el nuevo bloque.
+        """
+        if self.log_hash:
+            super().save(*args, **kwargs)
+            return
+
+        from django.db import IntegrityError, transaction
+
+        with transaction.atomic():
+            head = AuditChainHead.objects.select_for_update().filter(pk=1).first()
+            if head is None:
+                try:
+                    with transaction.atomic():
+                        AuditChainHead.objects.create(pk=1, last_hash="0" * 64, last_log_id=0)
+                except IntegrityError:
+                    pass
+                head = AuditChainHead.objects.select_for_update().get(pk=1)
+
             if not self.previous_hash:
                 last_log = DocumentAccessLog.objects.order_by("-id").first()
                 if last_log and last_log.log_hash:
                     self.previous_hash = last_log.log_hash
                 else:
                     self.previous_hash = "0" * 64
+
             self.log_hash = self.calculate_payload_hash(self.previous_hash)
-        super().save(*args, **kwargs)
+            super().save(*args, **kwargs)
+
+            head.last_hash = self.log_hash
+            head.last_log_id = self.pk or 0
+            head.save(update_fields=["last_hash", "last_log_id", "updated_at"])
 
     def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
         """
@@ -1217,6 +1283,15 @@ class APIToken(models.Model):
         verbose_name=_("Límite de peticiones por minuto"),
         help_text=_("Tasa máxima de peticiones por minuto permitidas para este token."),
     )
+    allowed_ips = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name=_("IPs / Subredes CIDR autorizadas"),
+        help_text=_(
+            "Lista opcional de IPs o rangos CIDR permitidos (ej. ['10.0.0.0/8', '192.168.1.50']). "
+            "Si está vacía, el token acepta peticiones desde cualquier IP."
+        ),
+    )
     last_used_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -1277,6 +1352,38 @@ class APIToken(models.Model):
         return f"[{status}] {self.name} ({self.prefix}...)"
 
     @classmethod
+    def normalize_allowed_ips(cls, raw_ips: list[str] | str | None) -> list[str]:
+        """Valida y normaliza una lista o cadena de IPs/CIDRs en notación canónica."""
+        import ipaddress
+        from django.core.exceptions import ValidationError
+
+        if not raw_ips:
+            return []
+        if isinstance(raw_ips, str):
+            candidates = [
+                part.strip()
+                for part in raw_ips.replace("\n", ",").replace(";", ",").split(",")
+                if part.strip()
+            ]
+        elif isinstance(raw_ips, list):
+            candidates = [str(item).strip() for item in raw_ips if str(item).strip()]
+        else:
+            raise ValidationError(_("Formato inválido para la lista de IPs/CIDRs autorizadas."))
+
+        normalized: list[str] = []
+        for entry in candidates:
+            try:
+                net = ipaddress.ip_network(entry, strict=False)
+            except ValueError as exc:
+                raise ValidationError(
+                    _("Dirección IP o subred CIDR inválida: '%(entry)s'.") % {"entry": entry}
+                ) from exc
+            canonical = str(net)
+            if canonical not in normalized:
+                normalized.append(canonical)
+        return normalized
+
+    @classmethod
     def generate_token(
         cls,
         name: str,
@@ -1285,6 +1392,7 @@ class APIToken(models.Model):
         scopes: list[str] | None = None,
         expires_at: Any | None = None,
         rate_limit: int = 60,
+        allowed_ips: list[str] | str | None = None,
     ) -> tuple[APIToken, str]:
         """
         Genera un nuevo token criptográfico seguro con prefijo arca_live_.
@@ -1298,6 +1406,7 @@ class APIToken(models.Model):
         raw_token = f"arca_live_{secret_entropy}"
         prefix = raw_token[:14]
         hashed = hash_api_token(raw_token)
+        normalized_ips = cls.normalize_allowed_ips(allowed_ips)
 
         effective_scopes = scopes or [
             cls.Scope.DOCUMENTS_CREATE,
@@ -1313,9 +1422,36 @@ class APIToken(models.Model):
             scopes=effective_scopes,
             expires_at=expires_at,
             rate_limit=rate_limit,
+            allowed_ips=normalized_ips,
             is_active=True,
         )
         return token_instance, raw_token
+
+    def is_ip_allowed(self, client_ip: str | None) -> bool:
+        """Comprueba si la IP cliente pertenece a la allowlist CIDR del token (si existe)."""
+        if not self.allowed_ips:
+            return True
+        if not client_ip:
+            return False
+
+        import ipaddress
+
+        try:
+            addr = ipaddress.ip_address(client_ip.strip())
+        except ValueError:
+            return False
+
+        for entry in self.allowed_ips:
+            try:
+                if addr in ipaddress.ip_network(str(entry), strict=False):
+                    return True
+            except ValueError:
+                logger.warning(
+                    "[ARCAMITTE SECURITY] Entrada CIDR malformada ignorada en APIToken #%s: %s",
+                    self.pk,
+                    entry,
+                )
+        return False
 
     def is_valid(self) -> bool:
         """Comprueba si el token está activo y no ha caducado."""

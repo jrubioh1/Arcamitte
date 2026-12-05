@@ -45,6 +45,11 @@ urlpatterns = [
     # SUITE SEGURA DE LA API REST v1 (INGESTA Y CONSULTA DE ESTADO)
     # ==========================================================================
     path(
+        "health/",
+        APIHealthCheckView.as_view(),
+        name="api-v1-health-alias",
+    ),
+    path(
         "api/v1/health/",
         APIHealthCheckView.as_view(),
         name="api-v1-health",

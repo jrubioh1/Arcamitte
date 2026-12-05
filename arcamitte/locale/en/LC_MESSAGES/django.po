@@ -6560,3 +6560,47 @@ msgstr "La lista de correos electrónicos autorizados no es válida o contiene f
 
 msgid "La lista de correos electrónicos no es válida o contiene formatos erróneos."
 msgstr "La lista de correos electrónicos no es válida o contiene formatos erróneos."
+
+
+msgid "Cabeza de Cadena de Auditoría"
+msgstr "Audit Chain Head"
+
+msgid "Cabezas de Cadena de Auditoría"
+msgstr "Audit Chain Heads"
+
+msgid "Correo Electrónico Autorizado"
+msgstr "Authorized Email Address"
+
+msgid "Dirección IP de origen no autorizada para este token de API."
+msgstr "Source IP address is not authorized for this API token."
+
+#, python-format
+msgid "Dirección IP o subred CIDR inválida: '%(entry)s'."
+msgstr "Invalid IP address or CIDR subnet: '%(entry)s'."
+
+msgid "Formato inválido para la lista de IPs/CIDRs autorizadas."
+msgstr "Invalid format for allowed IPs/CIDRs list."
+
+msgid "Ha superado el límite de solicitudes permitidas para esta dirección de correo. Por favor, espere un minuto antes de reintentar."
+msgstr "You have exceeded the request limit for this email address. Please wait a minute before retrying."
+
+msgid "ID del último registro encadenado"
+msgstr "ID of last chained log entry"
+
+msgid "IPs / Subredes CIDR autorizadas"
+msgstr "Allowed IPs / CIDR Subnets"
+
+msgid "IPs / Subredes CIDR autorizadas (opcional)"
+msgstr "Allowed IPs / CIDR Subnets (optional)"
+
+msgid "Lista opcional de IPs o rangos CIDR permitidos (ej. ['10.0.0.0/8', '192.168.1.50']). Si está vacía, el token acepta peticiones desde cualquier IP."
+msgstr "Optional list of allowed IPs or CIDR ranges (e.g., ['10.0.0.0/8', '192.168.1.50']). If empty, the token accepts requests from any IP."
+
+msgid "No se pudo aplicar la marca de agua forense obligatoria al PDF. Por política de seguridad (Fail-Closed), la descarga ha sido bloqueada y el documento permanece intacto."
+msgstr "Mandatory forensic PDF watermark could not be applied. Under Fail-Closed security policy, the download was blocked and the document remains intact."
+
+msgid "Separadas por coma. Si se deja vacío, se permite cualquier IP."
+msgstr "Comma-separated. Leave blank to allow any IP."
+
+msgid "Último hash de la cadena"
+msgstr "Last chain hash"

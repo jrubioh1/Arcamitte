@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
+from django.http import HttpRequest, HttpResponseBase
 from django.urls import include, path
 from django.views.generic import RedirectView
 from drf_spectacular.views import (
@@ -25,6 +26,14 @@ from arcamitte.views import (
     set_language_view,
 )
 
+_health_check_view = APIHealthCheckView.as_view()
+
+
+def _health_check_noslash(request: HttpRequest) -> HttpResponseBase:
+    """Alias directo sin barra final para sondas que consultan GET /health sin seguir redirecciones."""
+    return _health_check_view(request)
+
+
 urlpatterns = [
     # Redirección de raíz al formulario de solicitud pública
     path(
@@ -32,6 +41,9 @@ urlpatterns = [
         RedirectView.as_view(pattern_name="arcamitte:request-access", permanent=False),
         name="root-redirect",
     ),
+    # Sonda técnica de salud en raíz (/health y /health/) + alias canónico en /api/v1/health/
+    path("health/", _health_check_view, name="api-v1-health-alias"),
+    path("health", _health_check_noslash, name="api-v1-health-alias-noslash"),
     # Vistas Web Públicas en la raíz del microservicio
     path("solicitar/", RequestAccessView.as_view(), name="web-request-access"),
     path("canjear/", RedeemOtpView.as_view(), name="web-redeem-otp"),

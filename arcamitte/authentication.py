@@ -3,14 +3,14 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional, Tuple
 
-logger = logging.getLogger(__name__)
-
 from django.contrib.auth.models import AnonymousUser
 from django.utils.translation import gettext_lazy as _
 from rest_framework import authentication, exceptions
 
 from arcamitte.models import APIToken
 from arcamitte.utils import get_client_ip, hash_api_token
+
+logger = logging.getLogger(__name__)
 
 
 class APITokenAuthentication(authentication.BaseAuthentication):
@@ -59,8 +59,21 @@ class APITokenAuthentication(authentication.BaseAuthentication):
                 code="invalid_or_expired_token",
             )
 
-        # Registro de uso (trazabilidad legal y de seguridad)
+        # Comprobación perimetral de IP allowlist (CIDR) del token M2M
         client_ip = get_client_ip(request)
+        if not token.is_ip_allowed(client_ip):
+            logger.warning(
+                "[ARCAMITTE SECURITY] Petición M2M rechazada: IP %s fuera de la allowlist del token '%s' (%s...).",
+                client_ip,
+                token.name,
+                token.prefix,
+            )
+            raise exceptions.PermissionDenied(
+                _("Dirección IP de origen no autorizada para este token de API."),
+                code="ip_not_allowed",
+            )
+
+        # Registro de uso (trazabilidad legal y de seguridad)
         try:
             token.record_usage(ip_address=client_ip)
         except Exception as exc:

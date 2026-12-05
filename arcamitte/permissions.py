@@ -1,100 +1,136 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Optional
+
+from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
 from rest_framework import permissions
+from rest_framework.request import Request
+from rest_framework.views import APIView
+
 from arcamitte.models import APIToken, UserUOMembership
 
+if TYPE_CHECKING:
+    from arcamitte.models import EncryptedDocument, OrganizationalUnit
 
-def is_global_admin(user: Any) -> bool:
+UserLike = AbstractBaseUser | AnonymousUser | None
+
+
+def is_global_admin(user: UserLike) -> bool:
     """
     Comprueba si el usuario tiene el rol de Administrador Global de Seguridad de Arcamitte.
     Evaluado exclusivamente sobre el perfil institucional (UserProfile.is_global_admin),
     completamente desacoplado de las marcas internas de Django (is_staff / is_superuser).
     """
-    if not user or not getattr(user, "is_authenticated", False):
+    if user is None or not user.is_authenticated:
         return False
     profile = getattr(user, "arcamitte_profile", None)
     return bool(profile and getattr(profile, "is_global_admin", False))
 
 
-def is_uo_admin(user: Any, uo: Any = None) -> bool:
-    """
-    Comprueba si el usuario es Administrador de una UO específica o de alguna UO activa.
-    Los Administradores Globales tienen potestad administrativa sobre todas las UOs.
-    """
-    if not user or not getattr(user, "is_authenticated", False):
+def _has_uo_role(
+    user: UserLike, role: str, uo: Optional[OrganizationalUnit] = None
+) -> bool:
+    if user is None or not user.is_authenticated:
         return False
     if is_global_admin(user):
         return True
-    qs = UserUOMembership.objects.filter(
-        user=user, is_active=True, role=UserUOMembership.Role.ADMIN
-    )
+    qs = UserUOMembership.objects.filter(user=user, is_active=True, role=role)
     if uo is not None:
         qs = qs.filter(uo=uo)
     return qs.exists()
 
 
-def is_uo_auditor(user: Any, uo: Any = None) -> bool:
-    """
-    Comprueba si el usuario es Auditor de una UO específica o de alguna UO activa.
-    """
-    if not user or not getattr(user, "is_authenticated", False):
-        return False
-    if is_global_admin(user):
-        return True
-    qs = UserUOMembership.objects.filter(
-        user=user, is_active=True, role=UserUOMembership.Role.AUDITOR
-    )
-    if uo is not None:
-        qs = qs.filter(uo=uo)
-    return qs.exists()
+def is_uo_admin(user: UserLike, uo: Optional[OrganizationalUnit] = None) -> bool:
+    """Comprueba si el usuario es Administrador de una UO específica o de alguna UO activa."""
+    return _has_uo_role(user, UserUOMembership.Role.ADMIN, uo)
 
 
-def is_uo_operator(user: Any, uo: Any = None) -> bool:
-    """
-    Comprueba si el usuario es Operador de una UO específica o de alguna UO activa.
-    """
-    if not user or not getattr(user, "is_authenticated", False):
-        return False
-    if is_global_admin(user):
-        return True
-    qs = UserUOMembership.objects.filter(
-        user=user, is_active=True, role=UserUOMembership.Role.OPERATOR
-    )
-    if uo is not None:
-        qs = qs.filter(uo=uo)
-    return qs.exists()
+def is_uo_auditor(user: UserLike, uo: Optional[OrganizationalUnit] = None) -> bool:
+    """Comprueba si el usuario es Auditor de una UO específica o de alguna UO activa."""
+    return _has_uo_role(user, UserUOMembership.Role.AUDITOR, uo)
 
 
-def can_manage_security_perimeter(user: Any) -> bool:
+def is_uo_operator(user: UserLike, uo: Optional[OrganizationalUnit] = None) -> bool:
+    """Comprueba si el usuario es Operador de una UO específica o de alguna UO activa."""
+    return _has_uo_role(user, UserUOMembership.Role.OPERATOR, uo)
+
+
+def can_manage_security_perimeter(user: UserLike) -> bool:
     """Determina si el usuario puede administrar el perímetro de seguridad (SOC, IPs, 2FA global)."""
     return is_global_admin(user)
 
 
-def can_manage_api_tokens(user: Any) -> bool:
+def can_manage_api_tokens(user: UserLike) -> bool:
     """Determina si el usuario puede crear, consultar y revocar API tokens M2M."""
     return is_global_admin(user)
 
 
-def can_manage_uo_members(user: Any, uo: Any) -> bool:
+def can_manage_uo_members(
+    user: UserLike, uo: Optional[OrganizationalUnit]
+) -> bool:
     """Determina si el usuario puede administrar miembros dentro de una UO."""
     return is_global_admin(user) or is_uo_admin(user, uo)
 
 
-def can_burn_download(user: Any, document: Any) -> bool:
+def can_view_document(user: UserLike, document: EncryptedDocument) -> bool:
+    """Fuente única de verdad: determina si el usuario puede consultar un asiento documental."""
+    if user is None or not user.is_authenticated:
+        return False
+    if is_global_admin(user):
+        return True
+    if document.uploaded_by_id and document.uploaded_by_id == getattr(user, "id", None):
+        return True
+    uo_ids = [uid for uid in (document.origin_uo_id, document.target_uo_id) if uid is not None]
+    if not uo_ids:
+        return False
+    return UserUOMembership.objects.filter(
+        user=user, uo_id__in=uo_ids, is_active=True
+    ).exists()
+
+
+def can_burn_download(user: UserLike, document: EncryptedDocument) -> bool:
     """Determina si el usuario puede descargar y clausurar destructivamente un asiento."""
+    if user is None or not user.is_authenticated:
+        return False
     if is_global_admin(user):
         return True
-    origin_uo = getattr(document, "origin_uo", None)
-    return is_uo_admin(user, origin_uo)
+    origin_uo = document.origin_uo
+    if origin_uo is not None:
+        return is_uo_admin(user, origin_uo)
+    if document.target_uo is not None:
+        return False
+    return bool(
+        document.uploaded_by_id and document.uploaded_by_id == getattr(user, "id", None)
+    )
 
 
-def can_audit_download(user: Any, document: Any) -> bool:
+def can_terminate_document(user: UserLike, document: EncryptedDocument) -> bool:
+    """Determina si el usuario puede revocar/finalizar manualmente un asiento documental."""
+    return can_burn_download(user, document)
+
+
+def can_audit_download(user: UserLike, document: EncryptedDocument) -> bool:
     """Determina si el usuario puede realizar descargas de auditoría administrativa preservada."""
+    if user is None or not user.is_authenticated:
+        return False
     if is_global_admin(user):
         return True
-    origin_uo = getattr(document, "origin_uo", None)
-    return is_uo_auditor(user, origin_uo) or is_uo_admin(user, origin_uo)
+    origin_uo = document.origin_uo
+    target_uo = document.target_uo
+    if origin_uo is not None and (
+        is_uo_auditor(user, origin_uo) or is_uo_admin(user, origin_uo)
+    ):
+        return True
+    if target_uo is not None and (
+        is_uo_auditor(user, target_uo) or is_uo_admin(user, target_uo)
+    ):
+        return True
+    if origin_uo is None:
+        return bool(
+            document.uploaded_by_id
+            and document.uploaded_by_id == getattr(user, "id", None)
+        )
+    return False
 
 
 class IsAuthenticatedOrToken(permissions.BasePermission):
@@ -103,12 +139,9 @@ class IsAuthenticatedOrToken(permissions.BasePermission):
     ha sido autenticada con un APIToken válido.
     """
 
-    def has_permission(self, request: Any, view: Any) -> bool:
-        if (
-            request.auth
-            and isinstance(request.auth, APIToken)
-            and request.auth.is_valid()
-        ):
+    def has_permission(self, request: Request, view: APIView) -> bool:
+        token = request.auth
+        if isinstance(token, APIToken) and token.is_valid():
             return True
         return bool(request.user and request.user.is_authenticated)
 
@@ -125,17 +158,19 @@ class HasTokenScope(permissions.BasePermission):
         if required_scope:
             self.required_scope = required_scope
 
-    def has_permission(self, request: Any, view: Any) -> bool:
-        # Los superusuarios en sesiones web siempre tienen permiso
-        if request.user and request.user.is_authenticated and is_global_admin(request.user):
-            return True
-
+    def has_permission(self, request: Request, view: APIView) -> bool:
         token = request.auth
         if isinstance(token, APIToken):
-            scope = getattr(view, "required_scope", self.required_scope)
+            if not token.is_valid():
+                return False
+            scope = str(getattr(view, "required_scope", self.required_scope) or "")
             if not scope:
                 return True
             return token.has_scope(scope)
+
+        # Solo sesiones web interactivas sin APIToken: los administradores globales tienen acceso
+        if request.user and request.user.is_authenticated and is_global_admin(request.user):
+            return True
 
         return False
 

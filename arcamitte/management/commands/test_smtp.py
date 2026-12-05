@@ -31,7 +31,7 @@ class Command(BaseCommand):
                 self.style.WARNING(
                     "⚠️  Atención: EMAIL_BACKEND está configurado en modo CONSOLA.\n"
                     "   El mensaje se imprimirá en tu terminal y no viajará por internet.\n"
-                    "   Para enviar correos reales, define host en arcamitte.ini.\n"
+                    "   Para enviar correos reales, define host en .env (ARCAMITTE_EMAIL_HOST).\n"
                 )
             )
 
@@ -43,7 +43,7 @@ class Command(BaseCommand):
             f"¡Hola!\n\n"
             f"Este es un correo de prueba enviado desde Arcamitte Staging el {now_str}.\n\n"
             f"Si estás leyendo este mensaje en tu bandeja de entrada, tu configuración SMTP\n"
-            f"y tu archivo arcamitte.ini están correctamente configurados y operativos.\n\n"
+            f"y tu archivo .env están correctamente configurados y operativos.\n\n"
             f"Atentamente,\n"
             f"Sistema de Seguridad Arcamitte"
         )

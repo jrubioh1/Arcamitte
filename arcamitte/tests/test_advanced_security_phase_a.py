@@ -368,13 +368,15 @@ class MasterKeyRotationTests(TestCase):
         # El DEK en base de datos ha sido modificado y recifrado
         self.assertNotEqual(self.doc.encrypted_dek, old_dek)
 
-        # El nuevo DEK se descifra directamente con la nueva clave maestra
+        # El nuevo DEK se descifra directamente con la nueva clave maestra y abre el stream ARCA1
+        from arcamitte.crypto import decrypt_stream_to_bytes
+
         fernet_new = Fernet(new_master_key.encode("utf-8"))
         dek_bytes = fernet_new.decrypt(self.doc.encrypted_dek.encode("utf-8"))
-        fernet_dek = Fernet(dek_bytes)
+        self.assertEqual(len(dek_bytes), 32)
 
-        self.doc.encrypted_file.seek(0)
-        decrypted = fernet_dek.decrypt(self.doc.encrypted_file.read())
+        with self.doc.encrypted_file.open("rb") as enc_stream:
+            decrypted = decrypt_stream_to_bytes(enc_stream, dek_bytes)
         self.assertIn(b"%PDF-1.4", decrypted)
 
     def test_rotate_master_key_management_command(self) -> None:

@@ -30,7 +30,6 @@ share/python-wheels/
 !.env.example
 arcamitte.ini
 *.ini
-!*.ini.template
 .venv
 env/
 venv/
