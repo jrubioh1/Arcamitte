@@ -154,6 +154,8 @@ jobs:
   container-security:
     name: Container Security — Hadolint & Trivy
     runs-on: ubuntu-latest
+    permissions:
+      security-events: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -178,7 +180,7 @@ jobs:
         with:
           image-ref: arcamitte:ci
           format: table
-          exit-code: "1"
+          exit-code: true
           ignore-unfixed: true
           vuln-type: os,library
           severity: HIGH,CRITICAL
