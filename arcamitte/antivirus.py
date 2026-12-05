@@ -224,7 +224,7 @@ def scan_file_stream(
                 file_obj.write(b"\x00" * 4096)
                 file_obj.seek(0)
         except Exception:
-            pass
+            logger.debug("No se pudo sanitizar el búfer en memoria", exc_info=True)
 
         logger.critical(
             f"[MALWARE DETECTED] ClamAV detectó la amenaza '{threat_name}' en el flujo analizado."

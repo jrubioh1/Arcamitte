@@ -17,12 +17,10 @@ class APITokenAuthentication(authentication.BaseAuthentication):
     """
     Autenticación criptográfica de alta seguridad para la API REST de Arcamitte.
     Cumple con NIST SP 800-53 (SC-28) y OWASP API Security (API2:2023):
-    
     Acepta tokens en:
     1. Cabecera 'X-API-Key: arca_live_...'
     2. Cabecera 'Authorization: Bearer arca_live_...'
     3. Cabecera 'Authorization: Api-Key arca_live_...'
-    
     Verifica el token mediante su hash SHA-256 (Zero-Knowledge Server Storage).
     """
 

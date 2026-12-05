@@ -225,18 +225,16 @@ class HashingFileInputWidget(forms.ClearableFileInput):
                     const hashBuffer = await crypto.subtle.digest('SHA-256', buffer);
                     const hashArray = Array.from(new Uint8Array(hashBuffer));
                     const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-                    
                     const resp = await fetch('{check_url}?hash=' + hashHex);
                     if (!resp.ok) return;
                     const data = await resp.json();
                     if (data.exists) {{
-                        const statusBadge = data.is_consumed 
+                        const statusBadge = data.is_consumed
                             ? '<span style="background:#ef4444; color:#fff; padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:bold;">🔥 Consumido</span>'
                             : '<span style="background:#10b981; color:#fff; padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:bold;">🟢 Activo</span>';
                         const policyBadge = data.burn_policy === 'ALL_RECIPIENTS'
                             ? '<span style="background:#4338ca; color:#fff; padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:bold;">👥 Todos</span>'
                             : '<span style="background:#0369a1; color:#fff; padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:bold;">⚡ 1er Acceso</span>';
-                        
                         let pendingWarningHtml = '';
                         if (data.pending_recipients && data.pending_recipients.length > 0) {{
                             const pendingList = data.pending_recipients.map(e => '<code style=\"background:#78350f; padding:1px 6px; border-radius:4px;\">' + e + '</code>').join(' ');
@@ -731,7 +729,6 @@ class DocumentAccessLogInline(admin.TabularInline):
 class EncryptedDocumentAdmin(admin.ModelAdmin):
     """
     Panel de administración para la gestión, reactivación y auditoría de documentos confidenciales.
-    
     Criterios de seguridad y usabilidad:
     - Cero contraseñas humanas visibles.
     - Selector dinámico de política de destrucción (primer acceso vs todos).

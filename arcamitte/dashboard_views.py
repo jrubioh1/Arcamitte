@@ -5,11 +5,11 @@ import json
 import logging
 from typing import Any
 
-logger = logging.getLogger(__name__)
-
 from django.contrib import messages
 from django.contrib.auth import get_user_model, update_session_auth_hash
 from django.contrib.auth import views as auth_views
+
+logger = logging.getLogger(__name__)
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
