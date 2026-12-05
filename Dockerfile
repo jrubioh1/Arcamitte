@@ -4,38 +4,29 @@
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
-# Stage 1: Builder (Poetry dependency resolution + production runtime stack)
+# Stage 1: Builder (Locked binary wheels + production runtime stack)
 # ------------------------------------------------------------------------------
 FROM python:3.13-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    POETRY_VERSION=2.1.3 \
-    POETRY_VIRTUALENVS_CREATE=true \
-    POETRY_VIRTUALENVS_IN_PROJECT=true \
-    POETRY_NO_INTERACTION=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /build
 
-# Debian slim elimina versiones antiguas tras parches de seguridad; no fijar versión exacta evita roturas de build y garantiza parches CVE
-# hadolint ignore=DL3008
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN pip install --no-cache-dir "poetry==${POETRY_VERSION}"
-
 COPY pyproject.toml poetry.lock ./
 
-# Instalar dependencias base bloqueadas en poetry.lock + stack de producción
-RUN poetry install --only main --no-root --no-ansi \
-    && /build/.venv/bin/pip install --no-cache-dir \
-        "gunicorn>=23.0.0,<24.0" \
-        "psycopg[binary]>=3.2.0,<4.0" \
-        "redis>=5.2.0,<6.0" \
-        "django-storages[s3]>=1.14.4,<2.0"
+# Exportar dependencias bloqueadas de poetry.lock con hashes SHA-256 e instalar solo wheels binarios
+RUN python -m venv /build/.venv \
+    && python -c "import pathlib, tomllib; lock = tomllib.loads(pathlib.Path('poetry.lock').read_text()); lines = [p['name'] + '==' + p['version'] + (' ; ' + p['markers'] if p.get('markers') else '') + ' ' + ' '.join('--hash=' + f['hash'] for f in p.get('files', []) if f.get('hash')) for p in lock['package'] if 'main' in p.get('groups', ['main'])]; pathlib.Path('/tmp/requirements.lock.txt').write_text('\n'.join(lines) + '\n')" \
+    && /build/.venv/bin/pip install --no-cache-dir --only-binary :all: --require-hashes --no-deps -r /tmp/requirements.lock.txt \
+    && rm -f /tmp/requirements.lock.txt \
+    && /build/.venv/bin/pip install --no-cache-dir --only-binary :all: \
+        "gunicorn==23.0.0" \
+        "psycopg[binary]==3.3.9" \
+        "redis==5.3.1" \
+        "django-storages[s3]==1.14.6"
 
 # ------------------------------------------------------------------------------
 # Stage 2: Minimal Hardened Runtime (Non-Root, Read-Only RootFS Compatible)
@@ -65,20 +56,19 @@ RUN groupadd --gid 10001 --system arcamitte \
 WORKDIR /app
 
 # Copiar virtualenv ya compilado desde builder (solo lectura para runtime)
-COPY --from=builder --chown=root:arcamitte /build/.venv /opt/venv
+COPY --from=builder --chown=root:root /build/.venv /opt/venv
 
 # Copiar código fuente de la aplicación y entrypoint
-COPY --chown=root:arcamitte manage.py ./
-COPY --chown=root:arcamitte config/ ./config/
-COPY --chown=root:arcamitte arcamitte/ ./arcamitte/
-COPY --chown=root:arcamitte scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --chown=root:root --chmod=0444 manage.py ./
+COPY --chown=root:root config/ ./config/
+COPY --chown=root:root arcamitte/ ./arcamitte/
+COPY --chown=root:root --chmod=0555 scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # Preparar directorios de media/staticfiles y compilar estáticos en tiempo de build
-RUN chmod 0555 /usr/local/bin/docker-entrypoint.sh \
-    && mkdir -p /app/media /app/staticfiles \
+RUN mkdir -p /app/media /app/staticfiles \
     && ARCAMITTE_DEBUG=true ARCAMITTE_ALLOW_EPHEMERAL_DEV_KEY=true \
        /opt/venv/bin/python manage.py collectstatic --noinput --clear \
-    && chown -R root:arcamitte /app \
+    && chown -R root:root /app \
     && chmod -R a-w /app \
     && chown -R arcamitte:arcamitte /app/media \
     && chmod 0750 /app/media

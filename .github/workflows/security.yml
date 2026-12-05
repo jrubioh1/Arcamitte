@@ -27,7 +27,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install linters
-        run: python -m pip install --no-cache-dir ruff
+        run: "python -m pip install --no-cache-dir --only-binary :all: ruff==0.17.6"
 
       - name: Run Ruff checks
         run: ruff check arcamitte config
@@ -47,15 +47,19 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install Poetry & MyPy stubs
+      - name: Install Poetry
         run: |
           pipx install poetry
           export PATH="$HOME/.local/bin:$PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           poetry config virtualenvs.create true
           poetry config virtualenvs.in-project true
-          poetry install --only main --no-interaction --no-root
-          poetry run pip install --no-cache-dir mypy django-stubs djangorestframework-stubs
+
+      - name: Install locked main dependencies
+        run: poetry install --only main --no-interaction --no-root # NOSONAR(githubactions:S8541)
+
+      - name: Install MyPy & Django/DRF stubs
+        run: ".venv/bin/pip install --no-cache-dir --only-binary :all: mypy==2.4.1 django-stubs==6.1.2 djangorestframework-stubs==3.18.2"
 
       - name: Run MyPy on core security and selector modules
         env:
@@ -82,7 +86,7 @@ jobs:
           python-version: "3.13"
 
       - name: Install Bandit
-        run: python -m pip install --no-cache-dir bandit
+        run: "python -m pip install --no-cache-dir --only-binary :all: bandit==1.9.4"
 
       - name: Run Bandit (Medium & High severity)
         run: bandit -r arcamitte config -ll -ii --exclude arcamitte/tests
@@ -126,10 +130,10 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           poetry config virtualenvs.create true
           poetry config virtualenvs.in-project true
-          python -m pip install --no-cache-dir pip-audit
+          python -m pip install --no-cache-dir --only-binary :all: pip-audit==2.10.1
 
       - name: Install locked main dependencies
-        run: poetry install --only main --no-interaction --no-root
+        run: poetry install --only main --no-interaction --no-root # NOSONAR(githubactions:S8541)
 
       - name: Audit Python packages for known CVEs
         run: |
@@ -146,7 +150,7 @@ jobs:
           fetch-depth: 0
 
       - name: Run Gitleaks with Arcamitte policy
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: .gitleaks.toml
@@ -161,7 +165,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Lint Dockerfile with Hadolint
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@54c9adbab1582c2ef04b2016b760714a4bfde3cf # v3.1.0
         with:
           dockerfile: Dockerfile
           failure-threshold: warning
@@ -176,7 +180,7 @@ jobs:
         run: docker build -t arcamitte:ci .
 
       - name: Scan image with Trivy (HIGH/CRITICAL)
-        uses: aquasecurity/trivy-action@0.35.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           image-ref: arcamitte:ci
           format: table
