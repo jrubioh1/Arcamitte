@@ -1,30 +1,31 @@
 {% load static i18n %}
 <!DOCTYPE html>
-<html lang="{{ LANGUAGE_CODE|default:'es' }}" class="h-full bg-slate-50 antialiased">
+<html lang="{{ LANGUAGE_CODE|default:'es' }}">
 
 <head>
 	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<meta name="description" content="{% trans 'Arcamitte - Plataforma Autónoma de Custodia Criptográfica y Trámite Confidencial' %}">
 	<meta name="author" content="Arcamitte">
-
-	<link rel="preconnect" href="https://fonts.googleapis.com">
-	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-	<link rel="shortcut icon" href="{% static 'arcamitte/img/logo.jpg' %}" />
 
 	<title>{% block title %}{% trans "Panel de Control" %}{% endblock %} | Arcamitte</title>
 
 	{% include "arcamitte/includes/head_assets.html" %}
+	<link href="https://cdn.jsdelivr.net/npm/tom-select@2.4.1/dist/css/tom-select.min.css" rel="stylesheet" integrity="sha384-FDrZpUYegOKtVDpAFIdtSJjjCvc43zuXIuUlWMLtIKg+cfdbhFwG/t67w5xYzDJM" crossorigin="anonymous" referrerpolicy="no-referrer" />
 	{% block extra_head %}{% endblock %}
 </head>
 
-<body class="min-h-screen bg-slate-50 text-slate-800 font-sans">
+<body>
+	<a href="#main-content" class="skip-link">{% trans "Saltar al contenido principal" %}</a>
+
 	<div class="arca-wrapper">
-		<!-- Sidebar Lateral Tailwind / Slate Dark -->
-		<nav id="arcaSidebar" class="arca-sidebar">
+		<!-- Sidebar Lateral -->
+		<nav id="arcaSidebar" class="arca-sidebar" aria-label="{% trans 'Navegación principal' %}">
 			<a class="arca-brand" href="{% url 'dashboard:home' %}">
-				<img src="{% static 'arcamitte/img/logo.jpg' %}" alt="Arcamitte" class="arca-brand-logo">
+				<picture>
+					<source srcset="{% static 'arcamitte/img/logo.webp' %}" type="image/webp">
+					<img src="{% static 'arcamitte/img/logo.jpg' %}" alt="Arcamitte" width="36" height="36" class="arca-brand-logo">
+				</picture>
 				<span>Arcamitte</span>
 			</a>
 
@@ -34,20 +35,20 @@
 				</li>
 
 				<li class="arca-nav-item {% if active_nav == 'dashboard' %}active{% endif %}">
-					<a class="arca-nav-link" href="{% url 'dashboard:home' %}">
-						<i data-feather="sliders"></i> <span>{% trans "Dashboard" %}</span>
+					<a class="arca-nav-link" href="{% url 'dashboard:home' %}" {% if active_nav == 'dashboard' %}aria-current="page"{% endif %}>
+						<i data-feather="sliders" aria-hidden="true"></i> <span>{% trans "Dashboard" %}</span>
 					</a>
 				</li>
 
 				<li class="arca-nav-item {% if active_nav == 'documents' %}active{% endif %}">
-					<a class="arca-nav-link" href="{% url 'dashboard:document_list' %}">
-						<i data-feather="file-text"></i> <span>{% trans "Documentos Cifrados" %}</span>
+					<a class="arca-nav-link" href="{% url 'dashboard:document_list' %}" {% if active_nav == 'documents' %}aria-current="page"{% endif %}>
+						<i data-feather="file-text" aria-hidden="true"></i> <span>{% trans "Documentos Cifrados" %}</span>
 					</a>
 				</li>
 
 				<li class="arca-nav-item {% if active_nav == 'upload' %}active{% endif %}">
-					<a class="arca-nav-link" href="{% url 'dashboard:document_upload' %}">
-						<i data-feather="upload-cloud"></i> <span>{% trans "Cifrar Asiento" %}</span>
+					<a class="arca-nav-link" href="{% url 'dashboard:document_upload' %}" {% if active_nav == 'upload' %}aria-current="page"{% endif %}>
+						<i data-feather="upload-cloud" aria-hidden="true"></i> <span>{% trans "Cifrar Asiento" %}</span>
 					</a>
 				</li>
 
@@ -57,14 +58,14 @@
 				</li>
 
 				<li class="arca-nav-item {% if active_nav == 'analytics' %}active{% endif %}">
-					<a class="arca-nav-link" href="{% url 'dashboard:analytics' %}">
-						<i data-feather="bar-chart-2"></i> <span>{% trans "Analítica y Métricas" %}</span>
+					<a class="arca-nav-link" href="{% url 'dashboard:analytics' %}" {% if active_nav == 'analytics' %}aria-current="page"{% endif %}>
+						<i data-feather="bar-chart-2" aria-hidden="true"></i> <span>{% trans "Analítica y Métricas" %}</span>
 					</a>
 				</li>
 
 				<li class="arca-nav-item {% if active_nav == 'audit' %}active{% endif %}">
-					<a class="arca-nav-link" href="{% url 'dashboard:audit_logs' %}">
-						<i data-feather="activity"></i> <span>{% trans "Trazabilidad Forense" %}</span>
+					<a class="arca-nav-link" href="{% url 'dashboard:audit_logs' %}" {% if active_nav == 'audit' %}aria-current="page"{% endif %}>
+						<i data-feather="activity" aria-hidden="true"></i> <span>{% trans "Trazabilidad Forense" %}</span>
 					</a>
 				</li>
 
@@ -73,23 +74,23 @@
 					{% trans "Seguridad & Perímetro" %}
 				</li>
 				<li class="arca-nav-item {% if active_nav == 'locked_users' %}active{% endif %}">
-					<a class="arca-nav-link" href="{% url 'dashboard:locked_users' %}">
-						<i data-feather="shield-off"></i> <span>{% trans "Usuarios Bloqueados" %}</span>
+					<a class="arca-nav-link" href="{% url 'dashboard:locked_users' %}" {% if active_nav == 'locked_users' %}aria-current="page"{% endif %}>
+						<i data-feather="shield-off" aria-hidden="true"></i> <span>{% trans "Usuarios Bloqueados" %}</span>
 					</a>
 				</li>
 				<li class="arca-nav-item {% if active_nav == '2fa_governance' %}active{% endif %}">
-					<a class="arca-nav-link" href="{% url 'dashboard:2fa_governance' %}">
-						<i data-feather="lock"></i> <span>{% trans "Gobernanza 2FA" %}</span>
+					<a class="arca-nav-link" href="{% url 'dashboard:2fa_governance' %}" {% if active_nav == '2fa_governance' %}aria-current="page"{% endif %}>
+						<i data-feather="lock" aria-hidden="true"></i> <span>{% trans "Gobernanza 2FA" %}</span>
 					</a>
 				</li>
 				<li class="arca-nav-item {% if active_nav == 'security_ips' %}active{% endif %}">
-					<a class="arca-nav-link" href="{% url 'dashboard:ip_ban_list' %}">
-						<i data-feather="slash"></i> <span>{% trans "Lista Negra IPs" %}</span>
+					<a class="arca-nav-link" href="{% url 'dashboard:ip_ban_list' %}" {% if active_nav == 'security_ips' %}aria-current="page"{% endif %}>
+						<i data-feather="slash" aria-hidden="true"></i> <span>{% trans "Lista Negra IPs" %}</span>
 					</a>
 				</li>
 				<li class="arca-nav-item {% if active_nav == 'tokens' %}active{% endif %}">
-					<a class="arca-nav-link" href="{% url 'dashboard:api_tokens' %}">
-						<i data-feather="key"></i> <span>{% trans "API Tokens (M2M)" %}</span>
+					<a class="arca-nav-link" href="{% url 'dashboard:api_tokens' %}" {% if active_nav == 'tokens' %}aria-current="page"{% endif %}>
+						<i data-feather="key" aria-hidden="true"></i> <span>{% trans "API Tokens (M2M)" %}</span>
 					</a>
 				</li>
 				{% endif %}
@@ -101,14 +102,14 @@
 				</li>
 
 				<li class="arca-nav-item {% if active_nav == 'uos' %}active{% endif %}">
-					<a class="arca-nav-link" href="{% url 'dashboard:uo_list' %}">
-						<i data-feather="grid"></i> <span>{% trans "Unidades Organizativas" %}</span>
+					<a class="arca-nav-link" href="{% url 'dashboard:uo_list' %}" {% if active_nav == 'uos' %}aria-current="page"{% endif %}>
+						<i data-feather="grid" aria-hidden="true"></i> <span>{% trans "Unidades Organizativas" %}</span>
 					</a>
 				</li>
 
 				<li class="arca-nav-item {% if active_nav == 'users' %}active{% endif %}">
-					<a class="arca-nav-link" href="{% url 'dashboard:user_list' %}">
-						<i data-feather="users"></i> <span>{% trans "Usuarios y Accesos" %}</span>
+					<a class="arca-nav-link" href="{% url 'dashboard:user_list' %}" {% if active_nav == 'users' %}aria-current="page"{% endif %}>
+						<i data-feather="users" aria-hidden="true"></i> <span>{% trans "Usuarios y Accesos" %}</span>
 					</a>
 				</li>
 				{% endif %}
@@ -118,20 +119,22 @@
 				</li>
 
 				<li class="arca-nav-item">
-					<a class="arca-nav-link" href="{% url 'arcamitte:request-access' %}" target="_blank">
-						<i data-feather="globe"></i> <span>{% trans "Portal Público Canje" %}</span>
+					<a class="arca-nav-link" href="{% url 'arcamitte:request-access' %}" target="_blank" rel="noopener noreferrer">
+						<i data-feather="globe" aria-hidden="true"></i>
+						<span>{% trans "Portal Público Canje" %}</span>
+						<span class="visually-hidden">({% trans "abre en una pestaña nueva" %})</span>
 					</a>
 				</li>
 			</ul>
 
 			<div class="arca-sidebar-footer">
 				<div class="d-flex align-items-center gap-2 mb-1">
-					<i data-feather="user-check" style="width:14px;height:14px;" class="text-info"></i>
+					<i data-feather="user-check" style="width:14px;height:14px;" class="text-info" aria-hidden="true"></i>
 					<strong class="text-white small text-truncate">{{ request.user.username }}</strong>
 				</div>
-				<div class="small text-white-50 text-truncate" style="font-size:0.72rem;">
+				<div class="small text-white-50 text-truncate" style="font-size:0.74rem;">
 					{% if is_global_admin %}
-						<span class="text-warning fw-semibold">{% trans "Superusuario Global" %}</span>
+						<span class="fw-semibold" style="color:#fcd34d;">{% trans "Superusuario Global" %}</span>
 					{% elif user_primary_uo_alias %}
 						<span>{{ user_primary_role_display }}</span> &bull; <span class="fw-semibold text-white">{{ user_primary_uo_alias }}</span>
 					{% else %}
@@ -142,77 +145,83 @@
 		</nav>
 
 		<!-- Overlay para móviles -->
-		<div id="arcaSidebarOverlay" class="d-lg-none" style="display:none;"></div>
+		<div id="arcaSidebarOverlay" class="arca-sidebar-overlay d-lg-none" aria-hidden="true"></div>
 
 		<!-- Área Principal -->
-		<div class="arca-main">
+		<div class="arca-main" id="arcaMainShell">
 			<header class="arca-navbar">
 				<div class="d-flex align-items-center gap-3">
-					<button id="arcaSidebarToggle" type="button" class="arca-toggle-btn" aria-label="Toggle navigation">
-						<i data-feather="menu" style="width:18px;height:18px;"></i>
+					<button id="arcaSidebarToggle" type="button" class="arca-toggle-btn" aria-label="{% trans 'Alternar menú de navegación' %}" aria-controls="arcaSidebar" aria-expanded="false">
+						<i data-feather="menu" style="width:18px;height:18px;" aria-hidden="true"></i>
 					</button>
-					<span class="d-none d-sm-inline text-muted small font-medium">
+					<span class="d-none d-sm-inline text-muted small fw-medium">
 						{% trans "Custodia Criptográfica Descentralizada" %}
 					</span>
 				</div>
 
-				<div class="d-flex align-items-center gap-2">
+				<div class="d-flex flex-wrap align-items-center gap-2">
 					{% if is_global_admin %}
-					<!-- Conmutador Único Directo (1-clic) de Modo Superusuario estilo Segmented Pill Tailwind -->
+					<!-- Conmutador Directo (1-clic) de Modo Superusuario -->
 					<div class="arca-segmented-control me-1" role="group" id="modeSwitchGroup" aria-label="{% trans 'Modo de Interfaz' %}">
 						<a href="{% url 'dashboard:mode_selection' %}?set=governance"
 						   class="arca-segmented-item {% if dashboard_mode == 'governance' %}active-governance{% endif %}"
+						   {% if dashboard_mode == 'governance' %}aria-current="true"{% endif %}
 						   title="{% trans 'Gobernanza Global' %}">
-							<i data-feather="shield" style="width:13px;height:13px;"></i>
+							<i data-feather="shield" style="width:13px;height:13px;" aria-hidden="true"></i>
 							<span>{% trans "Modo Gobernanza" %}</span>
 						</a>
 						<a href="{% url 'dashboard:mode_selection' %}?set=operational"
 						   class="arca-segmented-item {% if dashboard_mode == 'operational' %}active-operational{% endif %}"
+						   {% if dashboard_mode == 'operational' %}aria-current="true"{% endif %}
 						   title="{% trans 'Operativa Documental' %}">
-							<i data-feather="file-text" style="width:13px;height:13px;"></i>
+							<i data-feather="file-text" style="width:13px;height:13px;" aria-hidden="true"></i>
 							<span>{% trans "Modo Operativa" %}</span>
 						</a>
 					</div>
 					{% endif %}
 
-					<!-- Selector de Idioma (ES / EN) estilo Segmented Pill -->
+					<!-- Selector de Idioma (ES / EN) -->
 					<div class="arca-segmented-control" role="group" aria-label="{% trans 'Idioma' %}">
-						<a href="{% url 'arcamitte:set-language' %}?lang=es&next={{ request.get_full_path|urlencode }}" 
+						<a href="{% url 'arcamitte:set-language' %}?lang=es&next={{ request.get_full_path|urlencode }}"
 						   class="arca-segmented-item {% if LANGUAGE_CODE|slice:':2' == 'es' %}active-operational{% endif %}"
+						   {% if LANGUAGE_CODE|slice:':2' == 'es' %}aria-current="true"{% endif %}
+						   lang="es"
 						   title="Español">
 							ES
 						</a>
-						<a href="{% url 'arcamitte:set-language' %}?lang=en&next={{ request.get_full_path|urlencode }}" 
+						<a href="{% url 'arcamitte:set-language' %}?lang=en&next={{ request.get_full_path|urlencode }}"
 						   class="arca-segmented-item {% if LANGUAGE_CODE|slice:':2' == 'en' %}active-operational{% endif %}"
+						   {% if LANGUAGE_CODE|slice:':2' == 'en' %}aria-current="true"{% endif %}
+						   lang="en"
 						   title="English">
 							EN
 						</a>
 					</div>
 
 					<div class="dropdown ms-1">
-						<button class="btn btn-sm btn-light border dropdown-toggle d-flex align-items-center gap-2 rounded-lg px-2.5 py-1.5" type="button" id="userMenuBtn" data-arca-toggle="dropdown" aria-expanded="false">
-							<span class="badge bg-primary text-white rounded-circle p-1 d-inline-flex align-items-center justify-content-center" style="width:24px;height:24px;">
+						<button class="btn btn-sm btn-light border dropdown-toggle d-flex align-items-center gap-2 px-2 py-1" type="button" id="userMenuBtn" data-arca-toggle="dropdown" aria-expanded="false" aria-haspopup="menu">
+							<span class="badge bg-primary text-white rounded-circle p-1 d-inline-flex align-items-center justify-content-center" style="width:24px;height:24px;" aria-hidden="true">
 								{{ request.user.username|make_list|first|upper }}
 							</span>
 							<span class="fw-semibold">{{ request.user.username }}</span>
 							{% if is_global_admin %}
-								<span class="badge bg-danger-subtle text-danger border border-danger-subtle ms-1 d-inline-flex align-items-center" style="font-size:0.65rem;">
-									<i data-feather="shield" style="width:10px;height:10px;" class="me-1"></i>{% trans "Superusuario" %}
+								<span class="badge bg-danger-subtle text-danger border border-danger-subtle ms-1 d-none d-sm-inline-flex align-items-center" style="font-size:0.65rem;">
+									<i data-feather="shield" style="width:10px;height:10px;" class="me-1" aria-hidden="true"></i>{% trans "Superusuario" %}
 								</span>
 							{% elif user_primary_role == 'AUDITOR' %}
-								<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1 d-inline-flex align-items-center" style="font-size:0.65rem;">
-									<i data-feather="eye" style="width:10px;height:10px;" class="me-1"></i>{% trans "Auditor" %}{% if user_primary_uo_alias %} ({{ user_primary_uo_alias }}){% endif %}
+								<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1 d-none d-sm-inline-flex align-items-center" style="font-size:0.65rem;">
+									<i data-feather="eye" style="width:10px;height:10px;" class="me-1" aria-hidden="true"></i>{% trans "Auditor" %}{% if user_primary_uo_alias %} ({{ user_primary_uo_alias }}){% endif %}
 								</span>
 							{% elif user_primary_role == 'ADMIN' %}
-								<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1 d-inline-flex align-items-center" style="font-size:0.65rem;">
-									<i data-feather="award" style="width:10px;height:10px;" class="me-1"></i>{% trans "Admin UO" %}{% if user_primary_uo_alias %} ({{ user_primary_uo_alias }}){% endif %}
+								<span class="badge bg-primary-subtle text-primary border border-primary-subtle ms-1 d-none d-sm-inline-flex align-items-center" style="font-size:0.65rem;">
+									<i data-feather="award" style="width:10px;height:10px;" class="me-1" aria-hidden="true"></i>{% trans "Admin UO" %}{% if user_primary_uo_alias %} ({{ user_primary_uo_alias }}){% endif %}
 								</span>
 							{% elif user_primary_role == 'OPERATOR' %}
-								<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1 d-inline-flex align-items-center" style="font-size:0.65rem;">
-									<i data-feather="user" style="width:10px;height:10px;" class="me-1"></i>{% trans "Operador" %}{% if user_primary_uo_alias %} ({{ user_primary_uo_alias }}){% endif %}
+								<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle ms-1 d-none d-sm-inline-flex align-items-center" style="font-size:0.65rem;">
+									<i data-feather="user" style="width:10px;height:10px;" class="me-1" aria-hidden="true"></i>{% trans "Operador" %}{% if user_primary_uo_alias %} ({{ user_primary_uo_alias }}){% endif %}
 								</span>
 							{% else %}
-								<span class="badge bg-secondary-subtle text-muted border ms-1" style="font-size:0.65rem;">
+								<span class="badge bg-secondary-subtle text-muted border ms-1 d-none d-sm-inline-flex" style="font-size:0.65rem;">
 									{% trans "Personal" %}
 								</span>
 							{% endif %}
@@ -226,27 +235,27 @@
 								<div class="mt-2">
 									{% if is_global_admin %}
 										<span class="badge bg-danger-subtle text-danger border border-danger-subtle d-inline-flex align-items-center gap-1 w-100 py-1 px-2" style="font-size:0.72rem;">
-											<i data-feather="shield" style="width:12px;height:12px;"></i>
+											<i data-feather="shield" style="width:12px;height:12px;" aria-hidden="true"></i>
 											<span>{% trans "Superusuario Global" %}</span>
 										</span>
 									{% elif user_primary_role == 'AUDITOR' %}
 										<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle d-inline-flex align-items-center gap-1 w-100 py-1 px-2" style="font-size:0.72rem;">
-											<i data-feather="eye" style="width:12px;height:12px;"></i>
+											<i data-feather="eye" style="width:12px;height:12px;" aria-hidden="true"></i>
 											<span>{% trans "Auditor de UO" %}{% if user_primary_uo_alias %} &bull; {{ user_primary_uo_alias }}{% endif %}</span>
 										</span>
 									{% elif user_primary_role == 'ADMIN' %}
 										<span class="badge bg-primary-subtle text-primary border border-primary-subtle d-inline-flex align-items-center gap-1 w-100 py-1 px-2" style="font-size:0.72rem;">
-											<i data-feather="award" style="width:12px;height:12px;"></i>
+											<i data-feather="award" style="width:12px;height:12px;" aria-hidden="true"></i>
 											<span>{% trans "Administrador de UO" %}{% if user_primary_uo_alias %} &bull; {{ user_primary_uo_alias }}{% endif %}</span>
 										</span>
 									{% elif user_primary_role == 'OPERATOR' %}
 										<span class="badge bg-info-subtle text-info-emphasis border border-info-subtle d-inline-flex align-items-center gap-1 w-100 py-1 px-2" style="font-size:0.72rem;">
-											<i data-feather="user" style="width:12px;height:12px;"></i>
+											<i data-feather="user" style="width:12px;height:12px;" aria-hidden="true"></i>
 											<span>{% trans "Operador de UO" %}{% if user_primary_uo_alias %} &bull; {{ user_primary_uo_alias }}{% endif %}</span>
 										</span>
 									{% else %}
 										<span class="badge bg-secondary-subtle text-muted border d-inline-flex align-items-center gap-1 w-100 py-1 px-2" style="font-size:0.72rem;">
-											<i data-feather="user-x" style="width:12px;height:12px;"></i>
+											<i data-feather="user-x" style="width:12px;height:12px;" aria-hidden="true"></i>
 											<span>{% trans "Personal / Sin UO" %}</span>
 										</span>
 									{% endif %}
@@ -254,17 +263,18 @@
 							</li>
 							<li>
 								<a class="dropdown-item" href="{% url 'dashboard:password_change' %}">
-									<i data-feather="lock" style="width:14px;height:14px;" class="me-2"></i> {% trans "Cambiar Contraseña" %}
+									<i data-feather="lock" style="width:14px;height:14px;" class="me-2" aria-hidden="true"></i> {% trans "Cambiar Contraseña" %}
 								</a>
 							</li>
 							<li>
 								<a class="dropdown-item" href="{% url 'dashboard:totp_setup' %}">
-									<i data-feather="shield" style="width:14px;height:14px;" class="me-2"></i> {% trans "Seguridad 2FA (TOTP)" %}
+									<i data-feather="shield" style="width:14px;height:14px;" class="me-2" aria-hidden="true"></i> {% trans "Seguridad 2FA (TOTP)" %}
 								</a>
 							</li>
 							<li>
-								<a class="dropdown-item" href="{% url 'arcamitte:request-access' %}" target="_blank">
-									<i data-feather="globe" style="width:14px;height:14px;" class="me-2"></i> {% trans "Portal Público Canje" %}
+								<a class="dropdown-item" href="{% url 'arcamitte:request-access' %}" target="_blank" rel="noopener noreferrer">
+									<i data-feather="globe" style="width:14px;height:14px;" class="me-2" aria-hidden="true"></i> {% trans "Portal Público Canje" %}
+									<span class="visually-hidden">({% trans "abre en una pestaña nueva" %})</span>
 								</a>
 							</li>
 							<li><hr class="dropdown-divider"></li>
@@ -272,7 +282,7 @@
 								<form action="{% url 'dashboard:logout' %}" method="post" class="d-inline">
 									{% csrf_token %}
 									<button type="submit" class="dropdown-item text-danger">
-										<i data-feather="log-out" style="width:14px;height:14px;" class="me-2"></i> {% trans "Cerrar sesión" %}
+										<i data-feather="log-out" style="width:14px;height:14px;" class="me-2" aria-hidden="true"></i> {% trans "Cerrar sesión" %}
 									</button>
 								</form>
 							</li>
@@ -281,12 +291,12 @@
 				</div>
 			</header>
 
-			<main class="arca-content">
+			<main id="main-content" class="arca-content" tabindex="-1">
 				{% if messages %}
 					{% for message in messages %}
-						<div class="alert alert-{% if message.tags == 'error' %}danger{% elif message.tags %}{{ message.tags }}{% else %}primary{% endif %} alert-dismissible fade show" role="alert">
-							{{ message }}
-							<button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="Close"></button>
+						<div class="alert alert-{% if message.tags == 'error' %}danger{% elif message.tags %}{{ message.tags }}{% else %}primary{% endif %} alert-dismissible fade show" role="{% if message.tags == 'error' or message.tags == 'warning' %}alert{% else %}status{% endif %}">
+							<span>{{ message }}</span>
+							<button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="{% trans 'Cerrar aviso' %}"></button>
 						</div>
 					{% endfor %}
 				{% endif %}
@@ -294,7 +304,7 @@
 				{% block content %}{% endblock %}
 			</main>
 
-			<footer class="arca-footer d-flex justify-content-between align-items-center">
+			<footer class="arca-footer d-flex justify-content-between align-items-center flex-wrap gap-2">
 				<div>
 					<strong>Arcamitte</strong> &copy; {% now "Y" %} &bull; {% trans "Microservicio de Cifrado y Custodia" %}
 				</div>
@@ -305,13 +315,40 @@
 		</div>
 	</div>
 
-	<!-- Scripts: Tom Select, Flowbite, Feather Icons, HTMX, Alpine.js y Arcamitte Core -->
-	<script src="https://cdn.jsdelivr.net/npm/tom-select@2.4.1/dist/js/tom-select.complete.min.js" integrity="sha384-U3YO9KA9gHoGO+Y5cTqEtWp5gy6hbXb3vfj0lvl+Zvt7OJLKVPf+5enfdivNC0td" crossorigin="anonymous"></script>
-	<script src="https://cdn.jsdelivr.net/npm/flowbite@2.5.2/dist/flowbite.min.js" integrity="sha384-1kLJYX46ZnwQlslYwA2oUgv/EzbmdyB4kkcJ7y1lTUYKb8kIKDM0o8JAUE0iBnii" crossorigin="anonymous"></script>
-	<script src="https://cdn.jsdelivr.net/npm/feather-icons/dist/feather.min.js" integrity="sha384-qEqAs1VsN9WH2myXDbiP2wGGIttL9bMRZBKCl54ZnzpDlVqbYANP9vMaoT/wvQcf" crossorigin="anonymous"></script>
-	<script src="{% static 'arcamitte/vendor/htmx.min.js' %}"></script>
-	<script defer src="{% static 'arcamitte/vendor/alpine.min.js' %}"></script>
-	<script src="{% static 'arcamitte/js/arcamitte.js' %}"></script>
+	<!-- Diálogo nativo reutilizable para confirmaciones destructivas (sin window.confirm / window.prompt) -->
+	<dialog id="arcaConfirmDialog" class="arca-dialog" aria-labelledby="arcaConfirmTitle" closedby="closerequest">
+		<form method="post" id="arcaConfirmForm" autocomplete="off">
+			{% csrf_token %}
+			<input type="hidden" name="next" id="arcaConfirmNext" value="">
+			<div class="modal-header bg-danger text-white" id="arcaConfirmHeader">
+				<h1 class="modal-title fs-6 fw-bold d-flex align-items-center gap-2" id="arcaConfirmTitle"></h1>
+				<button type="button" class="btn-close btn-close-white" data-dialog-close aria-label="{% trans 'Cerrar diálogo' %}"></button>
+			</div>
+			<div class="modal-body">
+				<p id="arcaConfirmBody" class="mb-2"></p>
+				<p id="arcaConfirmSubtext" class="small text-muted mb-3" hidden></p>
+				<div id="arcaConfirmReasonWrap" class="mb-2" hidden>
+					<label for="arcaConfirmReason" class="form-label fw-semibold small" id="arcaConfirmReasonLabel">
+						{% trans "Motivo legal u operativo" %}
+					</label>
+					<textarea id="arcaConfirmReason" name="reason" rows="3" class="form-control form-control-sm" placeholder="{% trans 'Indique el motivo de esta acción...' %}"></textarea>
+				</div>
+			</div>
+			<div class="modal-footer">
+				<button type="button" class="btn btn-outline-secondary btn-sm" data-dialog-close autofocus>{% trans "Cancelar" %}</button>
+				<button type="submit" class="btn btn-danger btn-sm" id="arcaConfirmSubmit">{% trans "Confirmar" %}</button>
+			</div>
+		</form>
+	</dialog>
+
+	<!-- Región aria-live global para anuncios accesibles (búsquedas HTMX / validaciones) -->
+	<div id="arcaLiveRegion" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+	<!-- Scripts diferidos: Tom Select, Feather Icons (versión fijada + SRI), HTMX y Arcamitte Core -->
+	<script defer src="https://cdn.jsdelivr.net/npm/tom-select@2.4.1/dist/js/tom-select.complete.min.js" integrity="sha384-U3YO9KA9gHoGO+Y5cTqEtWp5gy6hbXb3vfj0lvl+Zvt7OJLKVPf+5enfdivNC0td" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+	<script defer src="https://cdn.jsdelivr.net/npm/feather-icons@4.29.2/dist/feather.min.js" integrity="sha384-qEqAs1VsN9WH2myXDbiP2wGGIttL9bMRZBKCl54ZnzpDlVqbYANP9vMaoT/wvQcf" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+	<script defer src="{% static 'arcamitte/vendor/htmx.min.js' %}"></script>
+	<script defer src="{% static 'arcamitte/js/arcamitte.js' %}?v=20261205"></script>
 	<script>
 		document.addEventListener('htmx:configRequest', function(evt) {
 			evt.detail.headers['X-CSRFToken'] = '{{ csrf_token }}';

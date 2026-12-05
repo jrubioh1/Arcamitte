@@ -49,26 +49,26 @@
 					</div>
 				</div>
 
-				<form method="post" autocomplete="off">
+				<form method="post" autocomplete="off" data-loading-form="1">
 					{% csrf_token %}
 
 					<div class="mb-4">
 						<label for="id_justification" class="form-label fw-bold text-dark">
-							{% trans "Motivo Justificado de Revocación / Destrucción" %} <span class="text-danger">*</span>
+							{% trans "Motivo Justificado de Revocación / Destrucción" %} <span class="text-danger" aria-hidden="true">*</span>
 						</label>
-						<textarea id="id_justification" name="justification" class="form-control" rows="3" required placeholder="{% trans 'Indique el motivo legal, técnico o corporativo para clausurar y destruir este documento...' %}"></textarea>
-						<div class="form-text small text-muted">
+						<textarea id="id_justification" name="justification" class="form-control" rows="3" required aria-describedby="justificationHelp" placeholder="{% trans 'Indique el motivo legal, técnico o corporativo para clausurar y destruir este documento...' %}"></textarea>
+						<div id="justificationHelp" class="form-text small text-muted">
 							{% trans "Este motivo quedará registrado de forma inalterable en el historial forense." %}
 						</div>
 					</div>
 
-					<div class="d-flex justify-content-between align-items-center">
+					<div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
 						<a href="{% url 'dashboard:document_detail' doc.file_hash %}" class="btn btn-outline-secondary">
 							&larr; {% trans "Cancelar y regresar" %}
 						</a>
-						<button type="submit" class="btn btn-danger px-4">
-							<i data-feather="flame" style="width:16px;height:16px;" class="me-1"></i>
-							{% trans "Confirmar Destrucción Definitiva" %}
+						<button type="submit" class="btn btn-danger px-4" data-loading-label="{% trans 'Destruyendo asiento...' %}">
+							<i data-feather="trash-2" style="width:16px;height:16px;" class="me-1" aria-hidden="true"></i>
+							<span>{% trans "Confirmar Destrucción Definitiva" %}</span>
 						</button>
 					</div>
 				</form>

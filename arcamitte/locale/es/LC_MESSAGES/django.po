@@ -6684,3 +6684,261 @@ msgstr "Separadas por coma. Si se deja vacío, se permite cualquier IP."
 
 msgid "Último hash de la cadena"
 msgstr "Último hash de la cadena"
+
+msgid "Acciones para %(username)s"
+msgstr "Acciones para %(username)s"
+
+msgid "Administradores Globales"
+msgstr "Administradores Globales"
+
+msgid "Alternar menú de navegación"
+msgstr "Alternar menú de navegación"
+
+msgid "Archivo seleccionado:"
+msgstr "Archivo seleccionado:"
+
+msgid "Arrastre y suelte un documento aquí, o haga clic para seleccionar"
+msgstr "Arrastre y suelte un documento aquí, o haga clic para seleccionar"
+
+msgid "Asignados a su UO mediante"
+msgstr "Asignados a su UO mediante"
+
+msgid "Buscando recibos"
+msgstr "Buscando recibos"
+
+msgid "Buscando usuarios"
+msgstr "Buscando usuarios"
+
+msgid "Cargando documentos"
+msgstr "Cargando documentos"
+
+msgid "Cerrar aviso"
+msgstr "Cerrar aviso"
+
+msgid "Cerrar diálogo"
+msgstr "Cerrar diálogo"
+
+msgid "Cifrando y custodiando el archivo de forma segura. Por favor, no cierre esta ventana..."
+msgstr "Cifrando y custodiando el archivo de forma segura. Por favor, no cierre esta ventana..."
+
+msgid "Cifrando y subiendo documento"
+msgstr "Cifrando y subiendo documento"
+
+msgid "Confirmar"
+msgstr "Confirmar"
+
+msgid "Copiar Hash"
+msgstr "Copiar Hash"
+
+msgid "Copiar URL"
+msgstr "Copiar URL"
+
+msgid "Copiar ejemplo"
+msgstr "Copiar ejemplo"
+
+msgid "Copiar enlace del portal público"
+msgstr "Copiar enlace del portal público"
+
+msgid "Copiar hash SHA-256 del documento"
+msgstr "Copiar hash SHA-256 del documento"
+
+msgid "Correo autorizado para canje"
+msgstr "Correo autorizado para canje"
+
+msgid "Definidos con"
+msgstr "Definidos con"
+
+msgid "Desbloquear Cuenta de Usuario"
+msgstr "Desbloquear Cuenta de Usuario"
+
+msgid "Desbloquear cuenta de %(username)s"
+msgstr "Desbloquear cuenta de %(username)s"
+
+msgid "Destruyendo asiento..."
+msgstr "Destruyendo asiento..."
+
+msgid "Detalle y auditoría de %(name)s"
+msgstr "Detalle y auditoría de %(name)s"
+
+msgid "Direcciones IP en lista negra"
+msgstr "Direcciones IP en lista negra"
+
+msgid "Documentos Cifrados en Custodia"
+msgstr "Documentos Cifrados en Custodia"
+
+msgid "Editar cuenta de %(username)s"
+msgstr "Editar cuenta de %(username)s"
+
+msgid "Ejecutando carga masiva..."
+msgstr "Ejecutando carga masiva..."
+
+msgid "El archivo supera el tamaño máximo permitido"
+msgstr "El archivo supera el tamaño máximo permitido"
+
+msgid "El usuario deberá establecer una nueva contraseña en su próximo inicio de sesión."
+msgstr "El usuario deberá establecer una nueva contraseña en su próximo inicio de sesión."
+
+msgid "Enviando clave temporal..."
+msgstr "Enviando clave temporal..."
+
+msgid "Enviando código de verificación..."
+msgstr "Enviando código de verificación..."
+
+msgid "Estado de segundo factor por usuario"
+msgstr "Estado de segundo factor por usuario"
+
+msgid "Filtrando direcciones IP"
+msgstr "Filtrando direcciones IP"
+
+msgid "Filtrando registros de auditoría"
+msgstr "Filtrando registros de auditoría"
+
+msgid "Formatos admitidos: PDF, Microsoft Office y LibreOffice (máx. 50 MB)."
+msgstr "Formatos admitidos: PDF, Microsoft Office y LibreOffice (máx. 50 MB)."
+
+msgid "Fortaleza de la contraseña"
+msgstr "Fortaleza de la contraseña"
+
+msgid "Generar Clave Temporal"
+msgstr "Generar Clave Temporal"
+
+msgid "Guardando contraseña..."
+msgstr "Guardando contraseña..."
+
+msgid "Indique el motivo de esta acción..."
+msgstr "Indique el motivo de esta acción..."
+
+msgid "Iniciando sesión..."
+msgstr "Iniciando sesión..."
+
+msgid "Las integraciones externas que usen este token perderán acceso de inmediato."
+msgstr "Las integraciones externas que usen este token perderán acceso de inmediato."
+
+msgid "Limpiar filtros"
+msgstr "Limpiar filtros"
+
+msgid "Listado de Documentos Cifrados"
+msgstr "Listado de Documentos Cifrados"
+
+msgid "Mostrar confirmación de contraseña"
+msgstr "Mostrar confirmación de contraseña"
+
+msgid "Mostrar contraseña"
+msgstr "Mostrar contraseña"
+
+msgid "Mostrar contraseña actual"
+msgstr "Mostrar contraseña actual"
+
+msgid "Mostrar nueva contraseña"
+msgstr "Mostrar nueva contraseña"
+
+msgid "Motivo legal u operativo"
+msgstr "Motivo legal u operativo"
+
+msgid "Motivo o registro del incidente (opcional)"
+msgstr "Motivo o registro del incidente (opcional)"
+
+msgid "Mínimo 12 caracteres"
+msgstr "Mínimo 12 caracteres"
+
+msgid "Navegación principal"
+msgstr "Navegación principal"
+
+msgid "Navegación pública"
+msgstr "Navegación pública"
+
+msgid "Opcionales:"
+msgstr "Opcionales:"
+
+msgid "Perderá el acceso con su dispositivo móvil actual y se destruirán sus códigos de recuperación."
+msgstr "Perderá el acceso con su dispositivo móvil actual y se destruirán sus códigos de recuperación."
+
+msgid "Progreso de descarga"
+msgstr "Progreso de descarga"
+
+msgid "Pueden adscribirse a una UO departamental o actuar de forma transversal sin UO."
+msgstr "Pueden adscribirse a una UO departamental o actuar de forma transversal sin UO."
+
+msgid "Recibos Oficiales de Exportación"
+msgstr "Recibos Oficiales de Exportación"
+
+msgid "Recibos oficiales de exportación forense"
+msgstr "Recibos oficiales de exportación forense"
+
+msgid "Registros de trazabilidad forense y auditoría"
+msgstr "Registros de trazabilidad forense y auditoría"
+
+msgid "Requisitos:"
+msgstr "Requisitos:"
+
+msgid "Resetear 2FA de %(username)s"
+msgstr "Resetear 2FA de %(username)s"
+
+msgid "Resetear contraseña de %(username)s"
+msgstr "Resetear contraseña de %(username)s"
+
+msgid "Resetear credenciales 2FA de %(username)s"
+msgstr "Resetear credenciales 2FA de %(username)s"
+
+msgid "Revocar API Token"
+msgstr "Revocar API Token"
+
+msgid "Ruta de navegación"
+msgstr "Ruta de navegación"
+
+msgid "Saltar al contenido principal"
+msgstr "Saltar al contenido principal"
+
+msgid "Solicitar código OTP"
+msgstr "Solicitar código OTP"
+
+msgid "Tabla de Gobernanza 2FA"
+msgstr "Tabla de Gobernanza 2FA"
+
+msgid "Tabla de Trazabilidad Forense"
+msgstr "Tabla de Trazabilidad Forense"
+
+msgid "Terminar y destruir %(name)s"
+msgstr "Terminar y destruir %(name)s"
+
+msgid "Unidades Organizativas registradas"
+msgstr "Unidades Organizativas registradas"
+
+msgid "Usuarios Departamentales"
+msgstr "Usuarios Departamentales"
+
+msgid "Ver detalle y auditoría de %(name)s"
+msgstr "Ver detalle y auditoría de %(name)s"
+
+msgid "Verificando código"
+msgstr "Verificando código"
+
+msgid "Verificando código OTP e iniciando la descarga segura. Recuerde que este código es de un solo uso."
+msgstr "Verificando código OTP e iniciando la descarga segura. Recuerde que este código es de un solo uso."
+
+msgid "Verificando..."
+msgstr "Verificando..."
+
+msgid "Verificar y descargar"
+msgstr "Verificar y descargar"
+
+msgid "abre en una pestaña nueva"
+msgstr "abre en una pestaña nueva"
+
+msgid "o"
+msgstr "o"
+
+msgid "y"
+msgstr "y"
+
+msgid "¿Confirma el reseteo del autenticador 2FA para %(username)s?"
+msgstr "¿Confirma el reseteo del autenticador 2FA para %(username)s?"
+
+msgid "¿Confirma la revocación definitiva del token «%(name)s»?"
+msgstr "¿Confirma la revocación definitiva del token «%(name)s»?"
+
+msgid "¿Desea desbloquear inmediatamente la cuenta de %(username)s?"
+msgstr "¿Desea desbloquear inmediatamente la cuenta de %(username)s?"
+
+msgid "¿Desea generar una nueva clave temporal y enviarla al correo de %(username)s?"
+msgstr "¿Desea generar una nueva clave temporal y enviarla al correo de %(username)s?"

@@ -1,82 +1,85 @@
 {% load static i18n %}<!DOCTYPE html>
-<html lang="{{ LANGUAGE_CODE|default:'es' }}" class="h-full bg-slate-50 antialiased">
+<html lang="{{ LANGUAGE_CODE|default:'es' }}">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="{% trans 'Arcamitte - Pasarela Criptográfica de Custodia y Entrega Segura' %}">
     <meta name="author" content="Arcamitte">
-
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="shortcut icon" href="{% static 'arcamitte/img/logo.jpg' %}" />
 
     <title>{% block title %}{% trans "Arcamitte - Microservicio Criptográfico de Entrega Segura" %}{% endblock %}</title>
 
     {% include "arcamitte/includes/head_assets.html" %}
     {% block extra_head %}{% endblock %}
 </head>
-<body class="bg-slate-50 d-flex flex-column min-vh-100 text-slate-800 font-sans">
+<body class="d-flex flex-column min-vh-100">
+    <a href="#main-content" class="skip-link">{% trans "Saltar al contenido principal" %}</a>
 
-    <!-- Navbar Superior Pública Compacta Tailwind Dark -->
-    <header class="sticky-top shadow-sm border-bottom" style="background-color: var(--arca-sidebar-bg) !important; border-color: rgba(255,255,255,0.08) !important;">
-        <div class="container d-flex flex-wrap align-items-center justify-content-between py-2" style="min-height: 58px;">
+    <!-- Navbar Superior Pública Compacta -->
+    <header class="sticky-top shadow-sm border-bottom" style="background-color: var(--arca-sidebar-bg) !important; border-color: rgba(255,255,255,0.1) !important;">
+        <div class="container d-flex flex-wrap align-items-center justify-content-between gap-2 py-2" style="min-height: 58px;">
             <a class="d-flex align-items-center gap-2 text-decoration-none" href="{% url 'arcamitte:request-access' %}">
-                <img src="{% static 'arcamitte/img/logo.jpg' %}" alt="Arcamitte Logo" class="rounded-2 shadow-sm" style="width: 36px; height: 36px; object-fit: cover; border: 1px solid rgba(255,255,255,0.15);">
+                <picture>
+                    <source srcset="{% static 'arcamitte/img/logo.webp' %}" type="image/webp">
+                    <img src="{% static 'arcamitte/img/logo.jpg' %}" alt="Arcamitte" width="36" height="36" class="rounded-2 shadow-sm" style="width: 36px; height: 36px; object-fit: cover; border: 1px solid rgba(255,255,255,0.18);">
+                </picture>
                 <span class="text-white fw-bold" style="font-size: 1.25rem; letter-spacing: -0.02em;">Arcamitte</span>
             </a>
 
-            <div class="d-flex flex-wrap align-items-center gap-2 ms-auto" id="publicNav">
-                <div class="d-inline-flex align-items-center p-1 rounded-3" style="background-color: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); gap: 4px;">
+            <nav class="d-flex flex-wrap align-items-center gap-2 ms-auto" id="publicNav" aria-label="{% trans 'Navegación pública' %}">
+                <div class="d-inline-flex align-items-center p-1 rounded-3" style="background-color: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); gap: 4px;">
                     <a href="{% url 'arcamitte:request-access' %}"
                        class="px-3 py-1 rounded-2 text-decoration-none small d-inline-flex align-items-center gap-1 {% if active_public_tab == 'request' or request.resolver_match.url_name == 'request-access' or request.resolver_match.url_name == 'index' %}bg-primary text-white fw-bold shadow-sm{% else %}text-white-50{% endif %}"
-                       style="transition: all 0.15s ease;">
-                        <i data-feather="key" style="width:14px;height:14px;"></i>
+                       {% if active_public_tab == 'request' or request.resolver_match.url_name == 'request-access' or request.resolver_match.url_name == 'index' %}aria-current="page"{% endif %}>
+                        <i data-feather="key" style="width:14px;height:14px;" aria-hidden="true"></i>
                         <span>{% trans "Solicitar Acceso" %}</span>
                     </a>
                     <a href="{% url 'arcamitte:redeem-otp' %}"
                        class="px-3 py-1 rounded-2 text-decoration-none small d-inline-flex align-items-center gap-1 {% if active_public_tab == 'redeem' or request.resolver_match.url_name == 'redeem-otp' %}bg-success text-white fw-bold shadow-sm{% else %}text-white-50{% endif %}"
-                       style="transition: all 0.15s ease;">
-                        <i data-feather="download" style="width:14px;height:14px;"></i>
+                       {% if active_public_tab == 'redeem' or request.resolver_match.url_name == 'redeem-otp' %}aria-current="page"{% endif %}>
+                        <i data-feather="download" style="width:14px;height:14px;" aria-hidden="true"></i>
                         <span>{% trans "Descargar Documento" %}</span>
                     </a>
                 </div>
 
                 <!-- Selector de Idioma -->
-                <div class="btn-group btn-group-sm ms-1" role="group" aria-label="Idioma" style="background-color: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.12);">
-                    <a href="{% url 'arcamitte:set-language' %}?lang=es&next={{ request.get_full_path|urlencode }}" 
-                       class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'es' %}btn-primary text-white{% else %}text-white-50{% endif %} px-2 py-1 fw-semibold">
+                <div class="btn-group btn-group-sm ms-1" role="group" aria-label="{% trans 'Idioma' %}" style="background-color: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.14);">
+                    <a href="{% url 'arcamitte:set-language' %}?lang=es&next={{ request.get_full_path|urlencode }}"
+                       class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'es' %}btn-primary text-white{% else %}text-white-50{% endif %} px-2 py-1 fw-semibold"
+                       {% if LANGUAGE_CODE|slice:':2' == 'es' %}aria-current="true"{% endif %}
+                       lang="es">
                         ES
                     </a>
-                    <a href="{% url 'arcamitte:set-language' %}?lang=en&next={{ request.get_full_path|urlencode }}" 
-                       class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'en' %}btn-primary text-white{% else %}text-white-50{% endif %} px-2 py-1 fw-semibold">
+                    <a href="{% url 'arcamitte:set-language' %}?lang=en&next={{ request.get_full_path|urlencode }}"
+                       class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'en' %}btn-primary text-white{% else %}text-white-50{% endif %} px-2 py-1 fw-semibold"
+                       {% if LANGUAGE_CODE|slice:':2' == 'en' %}aria-current="true"{% endif %}
+                       lang="en">
                         EN
                     </a>
                 </div>
 
                 <!-- Enlace al Dashboard Operativo -->
                 <a href="{% url 'dashboard:home' %}" class="btn btn-sm btn-outline-light d-inline-flex align-items-center gap-1 px-3 ms-1">
-                    <i data-feather="lock" style="width:14px;height:14px;"></i>
+                    <i data-feather="lock" style="width:14px;height:14px;" aria-hidden="true"></i>
                     <span>{% trans "Panel Privado" %}</span>
                 </a>
-            </div>
+            </nav>
         </div>
     </header>
 
     <!-- Contenido Principal -->
-    <main class="flex-grow-1 py-5">
+    <main id="main-content" class="flex-grow-1 py-5" tabindex="-1">
         <div class="container">
             <div class="row justify-content-center">
                 <div class="col-12 col-md-10 col-lg-7 col-xl-6">
 
                     {% if messages %}
                         {% for message in messages %}
-                            <div class="alert alert-{% if message.tags == 'error' %}danger{% elif message.tags %}{{ message.tags }}{% else %}primary{% endif %} alert-dismissible fade show shadow-sm border-0" role="alert">
+                            <div class="alert alert-{% if message.tags == 'error' %}danger{% elif message.tags %}{{ message.tags }}{% else %}primary{% endif %} alert-dismissible fade show shadow-sm border-0" role="{% if message.tags == 'error' or message.tags == 'warning' %}alert{% else %}status{% endif %}">
                                 <div class="d-flex align-items-center gap-2">
-                                    <i data-feather="{% if message.tags == 'error' %}alert-circle{% else %}info{% endif %}" style="width:18px;height:18px;" class="flex-shrink-0"></i>
+                                    <i data-feather="{% if message.tags == 'error' %}alert-circle{% else %}info{% endif %}" style="width:18px;height:18px;" class="flex-shrink-0" aria-hidden="true"></i>
                                     <div>{{ message }}</div>
                                 </div>
-                                <button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="Close"></button>
+                                <button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="{% trans 'Cerrar aviso' %}"></button>
                             </div>
                         {% endfor %}
                     {% endif %}
@@ -89,7 +92,7 @@
     </main>
 
     <!-- Footer Corporativo Arcamitte -->
-    <footer class="arca-footer py-3 border-top bg-white mt-auto">
+    <footer class="arca-footer py-3 border-top mt-auto">
         <div class="container d-flex flex-column flex-sm-row justify-content-between align-items-center gap-2 text-center text-sm-start">
             <div class="small">
                 <strong>Arcamitte</strong> &copy; {% now "Y" %} &bull; {% trans "Microservicio Criptográfico de Entrega Segura" %}
@@ -100,12 +103,9 @@
         </div>
     </footer>
 
-    <!-- Scripts Tom Select, Flowbite, Feather Icons & Arcamitte -->
-    <script src="https://cdn.jsdelivr.net/npm/tom-select@2.4.1/dist/js/tom-select.complete.min.js" integrity="sha384-U3YO9KA9gHoGO+Y5cTqEtWp5gy6hbXb3vfj0lvl+Zvt7OJLKVPf+5enfdivNC0td" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/flowbite@2.5.2/dist/flowbite.min.js" integrity="sha384-1kLJYX46ZnwQlslYwA2oUgv/EzbmdyB4kkcJ7y1lTUYKb8kIKDM0o8JAUE0iBnii" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/feather-icons/dist/feather.min.js" integrity="sha384-qEqAs1VsN9WH2myXDbiP2wGGIttL9bMRZBKCl54ZnzpDlVqbYANP9vMaoT/wvQcf" crossorigin="anonymous"></script>
-    <script defer src="{% static 'arcamitte/vendor/alpine.min.js' %}"></script>
-    <script src="{% static 'arcamitte/js/arcamitte.js' %}"></script>
+    <!-- Scripts diferidos ligeros (sin Tailwind Play CDN, sin Flowbite, sin Alpine, sin Tom Select) -->
+    <script defer src="https://cdn.jsdelivr.net/npm/feather-icons@4.29.2/dist/feather.min.js" integrity="sha384-qEqAs1VsN9WH2myXDbiP2wGGIttL9bMRZBKCl54ZnzpDlVqbYANP9vMaoT/wvQcf" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+    <script defer src="{% static 'arcamitte/js/arcamitte.js' %}?v=20261205"></script>
     {% block extra_js %}{% endblock %}
 </body>
 </html>

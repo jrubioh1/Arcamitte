@@ -22,7 +22,7 @@
 		left: 0;
 		right: 0;
 		bottom: 0;
-		background: rgba(255, 255, 255, 0.75);
+		background: color-mix(in oklab, var(--arca-card-bg) 80%, transparent);
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -32,7 +32,7 @@
 	.burn-progress-bar {
 		height: 6px;
 		border-radius: 3px;
-		background-color: #e2e8f0;
+		background-color: var(--arca-border-color);
 		overflow: hidden;
 	}
 	.burn-progress-fill {
@@ -183,7 +183,7 @@
 			<!-- Política BAR -->
 			<div class="col-lg-3 col-md-6 col-sm-6 d-flex flex-column justify-content-end">
 				<label for="burnPolicyFilterSelect" class="form-label text-muted small fw-semibold mb-1 d-flex align-items-center gap-1 text-truncate" style="height: 20px; line-height: 20px;">
-					<i data-feather="flame" style="width:12px;height:12px;" class="flex-shrink-0"></i><span class="text-truncate">{% trans "Política Destrucción (BAR)" %}</span>
+					<i data-feather="zap" style="width:12px;height:12px;" class="flex-shrink-0" aria-hidden="true"></i><span class="text-truncate">{% trans "Política Destrucción (BAR)" %}</span>
 				</label>
 				<select id="burnPolicyFilterSelect" aria-label="{% trans 'Política Destrucción (BAR)' %}" class="form-select form-select-sm arca-searchable-select" data-placeholder="{% trans 'Todas las políticas' %}">
 					<option value="" {% if not selected_burn_policy %}selected{% endif %}>-- {% trans "Todas las políticas" %} --</option>
@@ -243,7 +243,7 @@
 					</div>
 				</div>
 				<div class="arca-stat-icon warning">
-					<i data-feather="flame"></i>
+					<i data-feather="zap" aria-hidden="true"></i>
 				</div>
 			</div>
 			<div class="burn-progress-bar mt-2">
@@ -355,7 +355,7 @@
 		<div class="card shadow-sm h-100">
 			<div class="card-header bg-white border-bottom py-3">
 				<h6 class="fw-bold mb-0 text-dark">
-					<i data-feather="shield-alert" style="width:16px;height:16px;" class="me-1 text-danger"></i>
+					<i data-feather="alert-triangle" style="width:16px;height:16px;" class="me-1 text-danger" aria-hidden="true"></i>
 					{% trans "Incidencias de Seguridad y Verificación" %}
 				</h6>
 				<small class="text-muted">{% trans "Intentos sobre archivos ya quemados (BAR), bloqueos OTP y canjes legítimos" %}</small>
@@ -438,7 +438,7 @@
 
 {% block extra_js %}
 <!-- Apache ECharts 5.5.1 -->
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" integrity="sha384-Mx5lkUEQPM1pOJCwFtUICyX45KNojXbkWdYhkKUKsbv391mavbfoAmONbzkgYPzR" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" integrity="sha384-Mx5lkUEQPM1pOJCwFtUICyX45KNojXbkWdYhkKUKsbv391mavbfoAmONbzkgYPzR" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script>
 document.addEventListener("DOMContentLoaded", function() {
 	// 1. Instancias de Apache ECharts

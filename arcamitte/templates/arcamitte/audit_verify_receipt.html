@@ -62,8 +62,8 @@
 				{% if result %}
 					{% if result.found %}
 						{% if result.is_valid %}
-							<div class="alert alert-success d-flex align-items-center gap-3 p-3 mb-4">
-								<i data-feather="shield-check" style="width:36px;height:36px;" class="text-success flex-shrink-0"></i>
+							<div class="alert alert-success d-flex align-items-center gap-3 p-3 mb-4" role="status">
+								<i data-feather="check-circle" style="width:36px;height:36px;" class="text-success flex-shrink-0" aria-hidden="true"></i>
 								<div>
 									<h5 class="alert-heading fw-bold mb-1">{% trans "Recibo Auténtico y Válido" %}</h5>
 									<p class="mb-0 small">

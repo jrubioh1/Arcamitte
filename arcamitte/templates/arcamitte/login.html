@@ -4,42 +4,41 @@
 
 <head>
 	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<meta name="description" content="{% trans 'Acceso a la plataforma criptográfica Arcamitte' %}">
 	<title>{% trans "Iniciar Sesión" %} | Arcamitte</title>
 
-	<link rel="preconnect" href="https://fonts.googleapis.com">
-	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-	<link rel="shortcut icon" href="{% static 'arcamitte/img/logo.jpg' %}" />
-
-	<script src="https://cdn.tailwindcss.com"></script>
-	<script>tailwind.config = { corePlugins: { preflight: false } };</script>
-	<link href="https://cdn.jsdelivr.net/npm/flowbite@2.5.2/dist/flowbite.min.css" rel="stylesheet" integrity="sha384-+Bl0lf5p8/ohqkq+KZo/rczUOIZfQpTE+zDHmmjdpnuuLiXwLaTmgCPIYAho9GqV" crossorigin="anonymous" />
-	<link href="{% static 'arcamitte/css/arcamitte.css' %}" rel="stylesheet">
+	{% include "arcamitte/includes/head_assets.html" %}
 </head>
 
-<body class="bg-light">
-	<main class="d-flex w-100 min-vh-100 align-items-center justify-content-center py-5">
+<body>
+	<main id="main-content" tabindex="-1" class="d-flex w-100 min-vh-100 align-items-center justify-content-center py-5">
 		<div class="container">
 			<div class="row justify-content-center">
 				<div class="col-sm-10 col-md-8 col-lg-5 col-xl-4">
 
 					<div class="d-flex justify-content-end mb-2">
 						<div class="btn-group btn-group-sm" role="group" aria-label="{% trans 'Idioma' %}">
-							<a href="{% url 'arcamitte:set-language' %}?lang=es&next={{ request.get_full_path|urlencode }}" 
-							   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'es' %}btn-primary text-white{% else %}btn-outline-secondary bg-white text-muted{% endif %} px-2 py-1 fw-semibold">
+							<a href="{% url 'arcamitte:set-language' %}?lang=es&next={{ request.get_full_path|urlencode }}"
+							   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'es' %}btn-primary text-white{% else %}btn-outline-secondary{% endif %} px-2 py-1 fw-semibold"
+							   {% if LANGUAGE_CODE|slice:':2' == 'es' %}aria-current="true"{% endif %}
+							   lang="es">
 								ES
 							</a>
-							<a href="{% url 'arcamitte:set-language' %}?lang=en&next={{ request.get_full_path|urlencode }}" 
-							   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'en' %}btn-primary text-white{% else %}btn-outline-secondary bg-white text-muted{% endif %} px-2 py-1 fw-semibold">
+							<a href="{% url 'arcamitte:set-language' %}?lang=en&next={{ request.get_full_path|urlencode }}"
+							   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'en' %}btn-primary text-white{% else %}btn-outline-secondary{% endif %} px-2 py-1 fw-semibold"
+							   {% if LANGUAGE_CODE|slice:':2' == 'en' %}aria-current="true"{% endif %}
+							   lang="en">
 								EN
 							</a>
 						</div>
 					</div>
 
 					<div class="text-center mb-4">
-						<img src="{% static 'arcamitte/img/logo.jpg' %}" alt="Arcamitte Logo" class="rounded-3 shadow-sm mb-3" style="width: 72px; height: 72px; object-fit: cover;">
+						<picture>
+							<source srcset="{% static 'arcamitte/img/logo.webp' %}" type="image/webp">
+							<img src="{% static 'arcamitte/img/logo.jpg' %}" alt="Arcamitte" width="72" height="72" class="rounded-3 shadow-sm mb-3" style="width: 72px; height: 72px; object-fit: cover;">
+						</picture>
 						<h1 class="h3 fw-bold mb-1">Arcamitte</h1>
 						<p class="text-muted small">
 							{% trans "Panel de Control y Custodia Criptográfica" %}
@@ -51,11 +50,22 @@
 							{% trans "Error de autenticación:" as auth_err_title %}
 							{% include "arcamitte/includes/form_errors.html" with error_title=auth_err_title %}
 
-							<form method="post" autocomplete="off">
+							<form method="post" data-loading-form="1">
 								{% csrf_token %}
 								<div class="mb-3">
 									<label for="id_username" class="form-label fw-semibold small">{% trans "Usuario" %}</label>
-									<input id="id_username" class="form-control" type="text" name="username" placeholder="{% trans 'Introduzca su usuario' %}" autofocus required />
+									<input id="id_username"
+									       class="form-control"
+									       type="text"
+									       name="username"
+									       placeholder="{% trans 'Introduzca su usuario' %}"
+									       autocomplete="username"
+									       autocapitalize="none"
+									       autocorrect="off"
+									       spellcheck="false"
+									       enterkeyhint="next"
+									       autofocus
+									       required />
 								</div>
 								<div class="mb-3">
 									<div class="d-flex justify-content-between align-items-center mb-1">
@@ -64,12 +74,28 @@
 											{% trans "¿Olvidó su contraseña?" %}
 										</a>
 									</div>
-									<input id="id_password" class="form-control" type="password" name="password" placeholder="{% trans 'Introduzca su contraseña' %}" required />
+									<div class="input-group">
+										<input id="id_password"
+										       class="form-control"
+										       type="password"
+										       name="password"
+										       placeholder="{% trans 'Introduzca su contraseña' %}"
+										       autocomplete="current-password"
+										       enterkeyhint="done"
+										       required />
+										<button class="btn btn-outline-secondary"
+										        type="button"
+										        data-toggle-pwd="id_password"
+										        aria-pressed="false"
+										        aria-label="{% trans 'Mostrar contraseña' %}">
+											<i data-feather="eye" style="width:15px;height:15px;" aria-hidden="true"></i>
+										</button>
+									</div>
 								</div>
 								<div class="d-grid mt-4">
-									<button type="submit" class="btn btn-primary">
-										<i data-feather="log-in" style="width:16px;height:16px;" class="me-1"></i>
-										{% trans "Iniciar Sesión" %}
+									<button type="submit" class="btn btn-primary" data-loading-label="{% trans 'Iniciando sesión...' %}">
+										<i data-feather="log-in" style="width:16px;height:16px;" class="me-1" aria-hidden="true"></i>
+										<span>{% trans "Iniciar Sesión" %}</span>
 									</button>
 								</div>
 							</form>
@@ -86,9 +112,8 @@
 		</div>
 	</main>
 
-	<script src="https://cdn.jsdelivr.net/npm/flowbite@2.5.2/dist/flowbite.min.js" integrity="sha384-1kLJYX46ZnwQlslYwA2oUgv/EzbmdyB4kkcJ7y1lTUYKb8kIKDM0o8JAUE0iBnii" crossorigin="anonymous"></script>
-	<script src="https://cdn.jsdelivr.net/npm/feather-icons/dist/feather.min.js" integrity="sha384-qEqAs1VsN9WH2myXDbiP2wGGIttL9bMRZBKCl54ZnzpDlVqbYANP9vMaoT/wvQcf" crossorigin="anonymous"></script>
-	<script src="{% static 'arcamitte/js/arcamitte.js' %}"></script>
+	<script defer src="https://cdn.jsdelivr.net/npm/feather-icons@4.29.2/dist/feather.min.js" integrity="sha384-qEqAs1VsN9WH2myXDbiP2wGGIttL9bMRZBKCl54ZnzpDlVqbYANP9vMaoT/wvQcf" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+	<script defer src="{% static 'arcamitte/js/arcamitte.js' %}?v=20261205"></script>
 </body>
 
 </html>

@@ -4,12 +4,28 @@
 {% block title %}{% trans "Descargar Documento" %} | Arcamitte{% endblock %}
 
 {% block content %}
+<nav aria-label="{% trans 'Progreso de descarga' %}">
+    <ol class="arca-stepper">
+        <li class="arca-stepper-item">
+            <a href="{% url 'arcamitte:request-access' %}" class="text-muted text-decoration-none d-inline-flex align-items-center gap-1">
+                <span class="arca-stepper-num" aria-hidden="true">1</span>
+                <span>{% trans "Solicitar código OTP" %}</span>
+            </a>
+        </li>
+        <li class="text-muted" aria-hidden="true">&rarr;</li>
+        <li class="arca-stepper-item" aria-current="step">
+            <span class="arca-stepper-num" aria-hidden="true">2</span>
+            <span>{% trans "Verificar y descargar" %}</span>
+        </li>
+    </ol>
+</nav>
+
 <div class="card shadow-sm border-0 mb-4">
     <div class="card-header bg-transparent border-bottom p-4">
-        <div class="d-flex justify-content-between align-items-center">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
             <div class="d-flex align-items-center gap-3">
                 <div class="p-2 bg-success-subtle rounded-3 text-success d-flex align-items-center justify-content-center" style="width: 44px; height: 44px;">
-                    <i data-feather="download" style="width:22px;height:22px;"></i>
+                    <i data-feather="download" style="width:22px;height:22px;" aria-hidden="true"></i>
                 </div>
                 <div>
                     <h1 class="h5 fw-bold mb-0 text-dark">{% trans "Verificación y Descarga de Documento" %}</h1>
@@ -17,34 +33,36 @@
                 </div>
             </div>
             <span class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2 rounded-pill">
-                <i data-feather="lock" style="width:12px;height:12px;" class="me-1"></i> {% trans "Descarga Segura" %}
+                <i data-feather="lock" style="width:12px;height:12px;" class="me-1" aria-hidden="true"></i> {% trans "Descarga Segura" %}
             </span>
         </div>
     </div>
 
     <div class="card-body p-4">
         <p class="text-muted small mb-3">
-            {% trans "Introduzca el <strong>código de verificación de 6 dígitos</strong> recibido en su correo electrónico para iniciar la descarga del archivo." %}
+            {% blocktrans %}Introduzca el <strong>código de verificación de 6 dígitos</strong> recibido en su correo electrónico para iniciar la descarga del archivo.{% endblocktrans %}
         </p>
 
         {% if error_message %}
             <div class="alert alert-danger alert-dismissible fade show border-0 shadow-sm" role="alert">
                 <div class="d-flex align-items-center gap-2">
-                    <i data-feather="alert-octagon" style="width:18px;height:18px;" class="flex-shrink-0"></i>
+                    <i data-feather="alert-octagon" style="width:18px;height:18px;" class="flex-shrink-0" aria-hidden="true"></i>
                     <div>
                         <strong>{% trans "Aviso:" %}</strong> {{ error_message }}
                     </div>
                 </div>
-                <button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="{% trans 'Cerrar aviso' %}"></button>
             </div>
         {% endif %}
 
         {% if form.non_field_errors %}
             <div class="alert alert-danger alert-dismissible fade show border-0 shadow-sm" role="alert">
-                {% for error in form.non_field_errors %}
-                    <div class="small">{{ error }}</div>
-                {% endfor %}
-                <button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="Close"></button>
+                <div>
+                    {% for error in form.non_field_errors %}
+                        <div class="small">{{ error }}</div>
+                    {% endfor %}
+                </div>
+                <button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="{% trans 'Cerrar aviso' %}"></button>
             </div>
         {% endif %}
 
@@ -63,7 +81,7 @@
             </div>
         {% endif %}
 
-        <form method="POST" autocomplete="off">
+        <form method="POST" autocomplete="off" id="redeemOtpForm">
             {% csrf_token %}
             {{ form.file_hash }}
             {% if email %}
@@ -71,12 +89,12 @@
             {% else %}
                 <div class="mb-3">
                     <label for="redeem_email" class="form-label fw-semibold small">
-                        <i data-feather="mail" style="width:14px;height:14px;" class="me-1 text-primary"></i>
-                        {% trans "Correo Electrónico Autorizado" %} <span class="text-danger">*</span>
+                        <i data-feather="mail" style="width:14px;height:14px;" class="me-1 text-primary" aria-hidden="true"></i>
+                        {% trans "Correo Electrónico Autorizado" %} <span class="text-danger" aria-hidden="true">*</span>
                     </label>
                     {{ form.email }}
                     {% if form.email.errors %}
-                        <div class="text-danger small mt-1">
+                        <div id="redeemEmailError" class="text-danger small mt-1" role="alert">
                             {{ form.email.errors.0 }}
                         </div>
                     {% endif %}
@@ -85,8 +103,8 @@
 
             <div class="mb-4">
                 <label for="{{ form.otp_code.id_for_label }}" class="form-label fw-semibold small text-center d-block">
-                    <i data-feather="key" style="width:14px;height:14px;" class="me-1 text-primary"></i>
-                    {{ form.otp_code.label }} <span class="text-danger">*</span>
+                    <i data-feather="key" style="width:14px;height:14px;" class="me-1 text-primary" aria-hidden="true"></i>
+                    {{ form.otp_code.label }} <span class="text-danger" aria-hidden="true">*</span>
                 </label>
                 <div class="row justify-content-center">
                     <div class="col-8 col-sm-6">
@@ -94,16 +112,23 @@
                     </div>
                 </div>
                 {% if form.otp_code.errors %}
-                    <div class="text-danger small mt-1 text-center">
+                    <div id="otpError" class="text-danger small mt-1 text-center" role="alert">
                         {{ form.otp_code.errors.0 }}
                     </div>
                 {% endif %}
-                <div class="form-text text-muted small text-center mt-2">{{ form.otp_code.help_text }}</div>
+                <div id="otpHelp" class="form-text text-muted small text-center mt-2">{{ form.otp_code.help_text }}</div>
+            </div>
+
+            <div id="redeemDownloadStatus" class="alert alert-info small mb-3" role="status" aria-live="polite" hidden>
+                <div class="d-flex align-items-center gap-2">
+                    <progress class="loading-spinner" aria-label="{% trans 'Verificando código' %}"></progress>
+                    <span>{% trans "Verificando código OTP e iniciando la descarga segura. Recuerde que este código es de un solo uso." %}</span>
+                </div>
             </div>
 
             <div class="d-grid mt-4">
-                <button type="submit" class="btn btn-success py-2 fw-semibold d-flex align-items-center justify-content-center gap-2">
-                    <i data-feather="download-cloud" style="width:16px;height:16px;"></i>
+                <button type="submit" id="btnRedeemSubmit" class="btn btn-success py-2 fw-semibold d-flex align-items-center justify-content-center gap-2">
+                    <i data-feather="download-cloud" style="width:16px;height:16px;" aria-hidden="true"></i>
                     <span>{% trans "Verificar código y descargar documento" %}</span>
                 </button>
             </div>
@@ -112,10 +137,40 @@
 </div>
 
 <script>
-window.addEventListener("pageshow", function(event) {
+document.addEventListener("DOMContentLoaded", function() {
     const otpInput = document.getElementById("otp_code");
+    const redeemForm = document.getElementById("redeemOtpForm");
+    const statusBox = document.getElementById("redeemDownloadStatus");
+    const submitBtn = document.getElementById("btnRedeemSubmit");
+
     if (otpInput) {
-        otpInput.value = "";
+        const hasErr = Boolean(document.getElementById("otpError"));
+        otpInput.setAttribute("aria-describedby", hasErr ? "otpError otpHelp" : "otpHelp");
+        if (hasErr) otpInput.setAttribute("aria-invalid", "true");
+
+        otpInput.addEventListener("input", function() {
+            const digits = otpInput.value.replace(/\D+/g, "").slice(0, 6);
+            if (digits !== otpInput.value) otpInput.value = digits;
+        });
+    }
+
+    if (redeemForm && statusBox && submitBtn) {
+        redeemForm.addEventListener("submit", function() {
+            if (!redeemForm.checkValidity()) return;
+            statusBox.hidden = false;
+            submitBtn.setAttribute("aria-busy", "true");
+            // Como la respuesta puede ser FileResponse (descarga sin recarga), reactivamos tras unos segundos
+            setTimeout(function() {
+                submitBtn.removeAttribute("aria-busy");
+            }, 4000);
+        });
+    }
+});
+
+window.addEventListener("pageshow", function(event) {
+    if (event.persisted) {
+        const otpInput = document.getElementById("otp_code");
+        if (otpInput) otpInput.value = "";
     }
 });
 </script>

@@ -34,7 +34,10 @@ class RequestAccessForm(forms.Form):
                 "placeholder": _("Cadena hexadecimal de 64 caracteres"),
                 "id": "file_hash",
                 "autocomplete": "off",
+                "autocapitalize": "none",
+                "autocorrect": "off",
                 "spellcheck": "false",
+                "enterkeyhint": "next",
             }
         ),
         help_text=_(
@@ -48,7 +51,9 @@ class RequestAccessForm(forms.Form):
                 "class": "form-control",
                 "placeholder": _("su-correo@empresa.com"),
                 "id": "email",
-                "autocomplete": "off",
+                "autocomplete": "email",
+                "spellcheck": "false",
+                "enterkeyhint": "done",
             }
         ),
         help_text=_(
@@ -97,7 +102,11 @@ class RedeemOtpForm(forms.Form):
                 "placeholder": "123456",
                 "id": "otp_code",
                 "maxlength": "6",
+                "inputmode": "numeric",
+                "pattern": "[0-9]{6}",
                 "autocomplete": "one-time-code",
+                "enterkeyhint": "done",
+                "spellcheck": "false",
                 "autofocus": "autofocus",
             }
         ),
@@ -548,7 +557,7 @@ class BatchImportForm(forms.Form):
         label=_("Archivo JSON de aprovisionamiento"),
         widget=forms.ClearableFileInput(
             attrs={
-                "class": "block w-full text-sm text-slate-600 file:mr-4 file:py-2.5 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500",
+                "class": "form-control",
                 "accept": ".json,application/json",
             }
         ),

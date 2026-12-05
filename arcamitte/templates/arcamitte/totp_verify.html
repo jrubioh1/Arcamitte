@@ -4,38 +4,37 @@
 
 <head>
 	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>{% trans "Verificación en Dos Pasos (2FA)" %} | Arcamitte</title>
 
-	<link rel="preconnect" href="https://fonts.googleapis.com">
-	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-	<link rel="shortcut icon" href="{% static 'arcamitte/img/logo.jpg' %}" />
-
-	<script src="https://cdn.tailwindcss.com"></script>
-	<script>tailwind.config = { corePlugins: { preflight: false } };</script>
-	<link href="https://cdn.jsdelivr.net/npm/flowbite@2.5.2/dist/flowbite.min.css" rel="stylesheet" integrity="sha384-+Bl0lf5p8/ohqkq+KZo/rczUOIZfQpTE+zDHmmjdpnuuLiXwLaTmgCPIYAho9GqV" crossorigin="anonymous" />
-	<link href="{% static 'arcamitte/css/arcamitte.css' %}" rel="stylesheet">
+	{% include "arcamitte/includes/head_assets.html" %}
 </head>
 
-<body class="bg-light">
-	<main class="d-flex w-100 min-vh-100 align-items-center justify-content-center py-5">
+<body>
+	<main id="main-content" tabindex="-1" class="d-flex w-100 min-vh-100 align-items-center justify-content-center py-5">
 		<div class="container">
 			<div class="row justify-content-center">
 				<div class="col-sm-10 col-md-8 col-lg-5 col-xl-4">
 
 					<div class="d-flex justify-content-between align-items-center mb-3">
 						<div class="d-flex align-items-center gap-2">
-							<img src="{% static 'arcamitte/img/logo.jpg' %}" alt="Arcamitte Logo" class="rounded shadow-sm" style="width: 32px; height: 32px; object-fit: cover;">
+							<picture>
+								<source srcset="{% static 'arcamitte/img/logo.webp' %}" type="image/webp">
+								<img src="{% static 'arcamitte/img/logo.jpg' %}" alt="Arcamitte" width="32" height="32" class="rounded shadow-sm" style="width: 32px; height: 32px; object-fit: cover;">
+							</picture>
 							<span class="fw-bold fs-6 text-dark">Arcamitte</span>
 						</div>
 						<div class="btn-group btn-group-sm" role="group" aria-label="{% trans 'Idioma' %}">
-							<a href="{% url 'arcamitte:set-language' %}?lang=es&next={{ request.get_full_path|urlencode }}" 
-							   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'es' %}btn-primary text-white{% else %}btn-outline-secondary bg-white text-muted{% endif %} px-2 py-1 fw-semibold">
+							<a href="{% url 'arcamitte:set-language' %}?lang=es&next={{ request.get_full_path|urlencode }}"
+							   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'es' %}btn-primary text-white{% else %}btn-outline-secondary{% endif %} px-2 py-1 fw-semibold"
+							   {% if LANGUAGE_CODE|slice:':2' == 'es' %}aria-current="true"{% endif %}
+							   lang="es">
 								ES
 							</a>
-							<a href="{% url 'arcamitte:set-language' %}?lang=en&next={{ request.get_full_path|urlencode }}" 
-							   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'en' %}btn-primary text-white{% else %}btn-outline-secondary bg-white text-muted{% endif %} px-2 py-1 fw-semibold">
+							<a href="{% url 'arcamitte:set-language' %}?lang=en&next={{ request.get_full_path|urlencode }}"
+							   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'en' %}btn-primary text-white{% else %}btn-outline-secondary{% endif %} px-2 py-1 fw-semibold"
+							   {% if LANGUAGE_CODE|slice:':2' == 'en' %}aria-current="true"{% endif %}
+							   lang="en">
 								EN
 							</a>
 						</div>
@@ -43,7 +42,7 @@
 
 					<div class="text-center mb-4">
 						<div class="d-inline-flex align-items-center justify-content-center bg-primary-subtle text-primary rounded-circle mb-3" style="width: 56px; height: 56px;">
-							<i data-feather="shield" style="width: 28px; height: 28px;"></i>
+							<i data-feather="shield" style="width: 28px; height: 28px;" aria-hidden="true"></i>
 						</div>
 						<h1 class="h4 fw-bold mb-1">
 							{% if must_setup_first %}
@@ -70,28 +69,28 @@
 										<strong>{% trans "Error de verificación:" %}</strong>
 										<div>{{ error }}</div>
 									</div>
-									<button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="Close"></button>
+									<button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="{% trans 'Cerrar aviso' %}"></button>
 								</div>
 							{% endif %}
 
 							{% if must_setup_first %}
-								<div class="alert alert-info border-info-subtle small mb-3">
-									<i data-feather="info" style="width: 16px; height: 16px;" class="me-1"></i>
-									{% trans "Escanee el código QR con su aplicación autenticadora (Google Authenticator, Microsoft Authenticator, Aegis, FreeOTP) e introduzca el código de 6 dígitos para vincular su cuenta." %}
+								<div class="alert alert-info border-info-subtle small mb-3" role="status">
+									<i data-feather="info" style="width: 16px; height: 16px;" class="me-1 flex-shrink-0" aria-hidden="true"></i>
+									<span>{% trans "Escanee el código QR con su aplicación autenticadora (Google Authenticator, Microsoft Authenticator, Aegis, FreeOTP) e introduzca el código de 6 dígitos para vincular su cuenta." %}</span>
 								</div>
 
 								{% if setup_qr_data_uri %}
-									<div class="text-center my-3 p-3 bg-white rounded border">
-										<img src="{{ setup_qr_data_uri }}" alt="{% trans 'Código QR TOTP' %}" class="img-fluid" style="max-width: 190px;" />
-										<div class="mt-2 text-muted small">
+									<div class="text-center my-3 p-3 rounded border" style="background-color:#ffffff; color:#0f172a;">
+										<img src="{{ setup_qr_data_uri }}" alt="{% trans 'Código QR TOTP' %}" width="190" height="190" class="img-fluid" style="max-width: 190px;" />
+										<div class="mt-2 small" style="color:#475569;">
 											{% trans "O introduzca la clave manualmente:" %}
-											<code class="d-block mt-1 user-select-all fw-bold text-dark fs-6">{{ setup_secret }}</code>
+											<code class="d-block mt-1 user-select-all fw-bold fs-6" style="color:#0f172a; background-color:#f1f5f9;">{{ setup_secret }}</code>
 										</div>
 									</div>
 								{% endif %}
 							{% endif %}
 
-							<form method="post" autocomplete="off">
+							<form method="post" autocomplete="off" data-loading-form="1">
 								{% csrf_token %}
 								<div class="mb-3">
 									<label for="id_verify_code" class="form-label fw-semibold small">
@@ -102,15 +101,21 @@
 										{% endif %}
 									</label>
 									<input id="id_verify_code"
-									       class="form-control form-control-lg text-center fw-bold letter-spacing-1" 
-									       type="text" 
-									       name="code" 
-									       placeholder="{% if must_setup_first %}000000{% else %}000000 / XXXX-XXXX{% endif %}" 
-									       inputmode="numeric" 
-									       autocomplete="one-time-code" 
-									       autofocus 
+									       class="form-control form-control-lg text-center fw-bold letter-spacing-1 font-mono"
+									       type="text"
+									       name="code"
+									       placeholder="{% if must_setup_first %}000000{% else %}000000 / XXXX-XXXX{% endif %}"
+									       inputmode="{% if must_setup_first %}numeric{% else %}text{% endif %}"
+									       {% if not must_setup_first %}autocapitalize="characters"{% endif %}
+									       autocorrect="off"
+									       spellcheck="false"
+									       autocomplete="one-time-code"
+									       enterkeyhint="done"
+									       aria-describedby="verifyCodeHelp"
+									       {% if error %}aria-invalid="true"{% endif %}
+									       autofocus
 									       required />
-									<div class="form-text small text-muted">
+									<div id="verifyCodeHelp" class="form-text small text-muted">
 										{% if must_setup_first %}
 											{% trans "Generado por su aplicación autenticadora." %}
 										{% else %}
@@ -120,7 +125,7 @@
 								</div>
 
 								<div class="d-grid gap-2">
-									<button class="btn btn-primary btn-lg" type="submit">
+									<button class="btn btn-primary btn-lg" type="submit" data-loading-label="{% trans 'Verificando...' %}">
 										{% if must_setup_first %}
 											{% trans "Confirmar y Activar 2FA" %}
 										{% else %}
@@ -136,7 +141,7 @@
 					</div>
 
 					<div class="text-center mt-3 text-muted small">
-						&copy; 2026 Arcamitte Gateway &bull; {% trans "Conforme a ENS ALTA & NIST SP 800-63B AAL2" %}
+						&copy; {% now "Y" %} Arcamitte Gateway &bull; {% trans "Conforme a ENS ALTA & NIST SP 800-63B AAL2" %}
 					</div>
 
 				</div>
@@ -144,13 +149,7 @@
 		</div>
 	</main>
 
-	<script src="https://cdn.jsdelivr.net/npm/feather-icons/dist/feather.min.js" integrity="sha384-qEqAs1VsN9WH2myXDbiP2wGGIttL9bMRZBKCl54ZnzpDlVqbYANP9vMaoT/wvQcf" crossorigin="anonymous"></script>
-	<script>
-		document.addEventListener("DOMContentLoaded", function() {
-			if (window.feather) {
-				feather.replace();
-			}
-		});
-	</script>
+	<script defer src="https://cdn.jsdelivr.net/npm/feather-icons@4.29.2/dist/feather.min.js" integrity="sha384-qEqAs1VsN9WH2myXDbiP2wGGIttL9bMRZBKCl54ZnzpDlVqbYANP9vMaoT/wvQcf" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+	<script defer src="{% static 'arcamitte/js/arcamitte.js' %}?v=20261205"></script>
 </body>
 </html>

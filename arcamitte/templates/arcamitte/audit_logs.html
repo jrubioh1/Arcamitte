@@ -17,7 +17,7 @@
 			<span>{% trans "Exportar Certificado (No Repudio)" %}</span>
 		</button>
 		<a href="{% url 'dashboard:audit_verify_chain' %}" class="btn btn-outline-secondary d-flex align-items-center gap-1 shadow-sm">
-			<i data-feather="shield-check" style="width:15px;height:15px;"></i>
+			<i data-feather="check-circle" style="width:15px;height:15px;" aria-hidden="true"></i>
 			<span>{% trans "Verificar Cadena" %}</span>
 		</a>
 		<a href="{% url 'dashboard:audit_receipt_list' %}" class="btn btn-outline-secondary d-flex align-items-center gap-1 shadow-sm">
@@ -44,7 +44,7 @@
 						<i data-feather="award" class="me-1 text-primary" style="width:18px;height:18px;"></i>
 						{% trans "Exportación Certificada de Auditoría" %}
 					</h5>
-					<button type="button" class="btn-close" data-arca-dismiss="modal" aria-label="Close"></button>
+					<button type="button" class="btn-close" data-arca-dismiss="modal" aria-label="{% trans 'Cerrar diálogo' %}"></button>
 				</div>
 				<div class="modal-body">
 					<p class="small text-muted mb-3">
@@ -73,48 +73,51 @@
 
 <div class="card mb-4">
 	<div class="card-body p-3">
-		<form method="get" class="row g-2 align-items-center"
-			  hx-get="{% url 'dashboard:audit_logs' %}"
-			  hx-trigger="input changed delay:250ms from:#auditSearchInput, change from:#auditActionSelect"
-			  hx-target="#auditLogsTableContainer"
-			  hx-select="#auditLogsTableContainer"
-			  hx-push-url="true"
-			  oninput="document.getElementById('exportAuditHiddenQ').value = document.getElementById('auditSearchInput').value; document.getElementById('exportAuditHiddenAction').value = document.getElementById('auditActionSelect').value;"
-			  onchange="document.getElementById('exportAuditHiddenQ').value = document.getElementById('auditSearchInput').value; document.getElementById('exportAuditHiddenAction').value = document.getElementById('auditActionSelect').value;">
-			<div class="col-md-7">
-				<div class="input-group">
-					<span class="input-group-text bg-white"><i data-feather="search" style="width:14px;height:14px;"></i></span>
-					<input type="text" id="auditSearchInput" name="q" value="{{ query|default:'' }}" aria-label="{% trans 'Buscar en registros de auditoría' %}" class="form-control" placeholder="{% trans 'Buscar por IP, hash, correo o detalles...' %}" autocomplete="off">
+		<search>
+			<form method="get" id="auditFilterForm" class="row g-2 align-items-center"
+				  hx-get="{% url 'dashboard:audit_logs' %}"
+				  hx-trigger="input changed delay:250ms from:#auditSearchInput, change from:#auditActionSelect"
+				  hx-target="#auditLogsTableContainer"
+				  hx-select="#auditLogsTableContainer"
+				  hx-indicator="#auditSearchSpinner"
+				  hx-push-url="true">
+				<div class="col-md-7">
+					<div class="input-group">
+						<span class="input-group-text bg-white"><i data-feather="search" style="width:14px;height:14px;" aria-hidden="true"></i></span>
+						<input type="search" id="auditSearchInput" name="q" value="{{ query|default:'' }}" aria-label="{% trans 'Buscar en registros de auditoría' %}" class="form-control" placeholder="{% trans 'Buscar por IP, hash, correo o detalles...' %}" autocomplete="off">
+					</div>
 				</div>
-			</div>
-			<div class="col-md-4">
-				<select id="auditActionSelect" name="action" aria-label="{% trans 'Filtrar por acción de auditoría' %}" class="form-select arca-searchable-select" data-placeholder="{% trans 'Escribir o seleccionar acción...' %}">
-					<option value="">-- {% trans "Todas las acciones" %} --</option>
-					{% for val, label in action_choices %}
-						<option value="{{ val }}" {% if action_filter == val %}selected{% endif %}>{{ label }}</option>
-					{% endfor %}
-				</select>
-			</div>
-			<div class="col-md-1">
-				<a href="{% url 'dashboard:audit_logs' %}" class="btn btn-outline-secondary w-100" title="{% trans 'Limpiar' %}">
-					<i data-feather="rotate-ccw" style="width:14px;height:14px;"></i>
-				</a>
-			</div>
-		</form>
+				<div class="col-md-4">
+					<select id="auditActionSelect" name="action" aria-label="{% trans 'Filtrar por acción de auditoría' %}" class="form-select arca-searchable-select" data-placeholder="{% trans 'Escribir o seleccionar acción...' %}">
+						<option value="">-- {% trans "Todas las acciones" %} --</option>
+						{% for val, label in action_choices %}
+							<option value="{{ val }}" {% if action_filter == val %}selected{% endif %}>{{ label }}</option>
+						{% endfor %}
+					</select>
+				</div>
+				<div class="col-md-1 d-flex align-items-center gap-2">
+					<a href="{% url 'dashboard:audit_logs' %}" class="btn btn-outline-secondary w-100" title="{% trans 'Limpiar filtros' %}" aria-label="{% trans 'Limpiar filtros' %}">
+						<i data-feather="rotate-ccw" style="width:14px;height:14px;" aria-hidden="true"></i>
+					</a>
+					<progress id="auditSearchSpinner" class="loading-spinner htmx-indicator" aria-label="{% trans 'Filtrando registros de auditoría' %}"></progress>
+				</div>
+			</form>
+		</search>
 	</div>
 
 	<div id="auditLogsTableContainer">
-	<div class="table-responsive">
+	<div class="table-responsive" tabindex="0" role="region" aria-label="{% trans 'Tabla de Trazabilidad Forense' %}">
 		<table class="table table-hover align-middle mb-0">
+			<caption class="visually-hidden">{% trans "Registros de trazabilidad forense y auditoría" %}</caption>
 			<thead>
 				<tr>
-					<th>{% trans "Fecha y Hora" %}</th>
-					<th>{% trans "Acción" %}</th>
-					<th>{% trans "Documento" %}</th>
-					<th>{% trans "Dirección IP" %}</th>
-					<th>{% trans "Solicitante / Actor" %}</th>
-					<th>{% trans "Detalles" %}</th>
-					<th>{% trans "Integridad (Hash)" %}</th>
+					<th scope="col">{% trans "Fecha y Hora" %}</th>
+					<th scope="col">{% trans "Acción" %}</th>
+					<th scope="col">{% trans "Documento" %}</th>
+					<th scope="col">{% trans "Dirección IP" %}</th>
+					<th scope="col">{% trans "Solicitante / Actor" %}</th>
+					<th scope="col">{% trans "Detalles" %}</th>
+					<th scope="col">{% trans "Integridad (Hash)" %}</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -193,4 +196,21 @@
 	{% endif %}
 	</div>
 </div>
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+	const filterForm = document.getElementById("auditFilterForm");
+	const searchInp = document.getElementById("auditSearchInput");
+	const actionSel = document.getElementById("auditActionSelect");
+	const hiddenQ = document.getElementById("exportAuditHiddenQ");
+	const hiddenAction = document.getElementById("exportAuditHiddenAction");
+	function syncExportFilters() {
+		if (hiddenQ && searchInp) hiddenQ.value = searchInp.value;
+		if (hiddenAction && actionSel) hiddenAction.value = actionSel.value;
+	}
+	if (filterForm) {
+		filterForm.addEventListener("input", syncExportFilters);
+		filterForm.addEventListener("change", syncExportFilters);
+	}
+});
+</script>
 {% endblock %}

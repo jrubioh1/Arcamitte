@@ -23,14 +23,12 @@
 		</p>
 		<div class="input-group my-2" style="max-width: 680px;">
 			<input type="text" id="rawTokenInput" aria-label="{% trans 'Token API generado' %}" class="form-control font-mono fw-bold text-dark bg-white" value="{{ new_raw_token }}" readonly>
-			<button class="btn btn-dark" type="button" onclick="arcaCopyToClipboard('rawTokenInput', 'copySuccessMsg')">
-				<i data-feather="copy" style="width:14px;height:14px;" class="me-1"></i> {% trans "Copiar" %}
+			<button class="btn btn-dark" type="button" data-copy-target="rawTokenInput" data-copy-status="copySuccessMsg">
+				<i data-feather="copy" style="width:14px;height:14px;" class="me-1" aria-hidden="true"></i> {% trans "Copiar" %}
 			</button>
 		</div>
-		<div id="copySuccessMsg" class="small text-success fw-bold" style="display:none;">
-			✓ {% trans "¡Copiado al portapapeles!" %}
-		</div>
-		<button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="Close"></button>
+		<div id="copySuccessMsg" class="arca-copy-status text-success" role="status" aria-live="polite"></div>
+		<button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="{% trans 'Cerrar aviso' %}"></button>
 	</div>
 {% endif %}
 
@@ -38,20 +36,21 @@
 	<div class="col-12 col-xl-8">
 		<div class="card h-100">
 			<div class="card-header d-flex justify-content-between align-items-center">
-				<h5 class="card-title mb-0">{% trans "Tokens Registrados" %}</h5>
+				<h2 class="h5 card-title mb-0" id="apiTokensCaption">{% trans "Tokens Registrados" %}</h2>
 				<span class="badge bg-light text-dark border">{{ tokens|length }} {% trans "tokens" %}</span>
 			</div>
-			<div class="table-responsive">
+			<div class="table-responsive" tabindex="0" role="region" aria-labelledby="apiTokensCaption">
 				<table class="table table-hover align-middle mb-0">
+					<caption class="visually-hidden">{% trans "Tokens Registrados" %}</caption>
 					<thead>
 						<tr>
-							<th>{% trans "Nombre / Servicio" %}</th>
-							<th>{% trans "Prefijo" %}</th>
-							<th>{% trans "Permisos (Scopes)" %}</th>
-							<th>{% trans "Límite" %}</th>
-							<th>{% trans "Último Uso" %}</th>
-							<th>{% trans "Estado" %}</th>
-							<th class="text-end">{% trans "Acciones" %}</th>
+							<th scope="col">{% trans "Nombre / Servicio" %}</th>
+							<th scope="col">{% trans "Prefijo" %}</th>
+							<th scope="col">{% trans "Permisos (Scopes)" %}</th>
+							<th scope="col">{% trans "Límite" %}</th>
+							<th scope="col">{% trans "Último Uso" %}</th>
+							<th scope="col">{% trans "Estado" %}</th>
+							<th scope="col" class="text-end">{% trans "Acciones" %}</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -101,13 +100,18 @@
 										<i data-feather="eye" style="width:14px;height:14px;"></i> {% trans "Detalles" %}
 									</a>
 									{% if token.is_active and not token.is_expired %}
-										<form method="post" action="{% url 'dashboard:api_token_revoke' token.id %}" class="d-inline" onsubmit="var r = prompt('{% trans 'Indique el motivo legal u operativo de la revocación:' %}'); if(!r) return false; this.reason.value = r; return true;">
-											{% csrf_token %}
-											<input type="hidden" name="reason" value="">
-											<button type="submit" class="btn btn-sm btn-outline-danger" title="{% trans 'Revocar Token' %}">
-												<i data-feather="slash" style="width:14px;height:14px;"></i> {% trans "Revocar" %}
-											</button>
-										</form>
+										<button type="button"
+										        class="btn btn-sm btn-outline-danger"
+										        title="{% trans 'Revocar Token' %}"
+										        data-confirm-action="{% url 'dashboard:api_token_revoke' token.id %}"
+										        data-confirm-title="{% trans 'Revocar API Token' %}"
+										        data-confirm-body="{% blocktrans with name=token.name %}¿Confirma la revocación definitiva del token «{{ name }}»?{% endblocktrans %}"
+										        data-confirm-subtext="{% trans 'Las integraciones externas que usen este token perderán acceso de inmediato.' %}"
+										        data-confirm-reason="required"
+										        data-confirm-reason-label="{% trans 'Motivo legal u operativo de la revocación' %}"
+										        data-confirm-submit="{% trans 'Revocar Token' %}">
+											<i data-feather="slash" style="width:14px;height:14px;" aria-hidden="true"></i> {% trans "Revocar" %}
+										</button>
 									{% endif %}
 								</td>
 							</tr>
@@ -144,8 +148,8 @@
 						<div class="form-text small text-muted">{% trans "Identificador descriptivo de la aplicación cliente." %}</div>
 					</div>
 
-					<div class="mb-3">
-						<label class="form-label fw-semibold">{% trans "Permisos de Acceso Operativos (Scopes M2M)" %}</label>
+					<fieldset class="arca-fieldset mb-3">
+						<legend>{% trans "Permisos de Acceso Operativos (Scopes M2M)" %}</legend>
 						<div class="form-check">
 							<input class="form-check-input" type="checkbox" name="scopes" value="documents:create" id="scope_create" checked>
 							<label class="form-check-label small" for="scope_create">
@@ -164,10 +168,11 @@
 								{% trans "Consulta de Unidades Organizativas y buzones autorizados" %}
 							</label>
 						</div>
-						<div class="form-text small text-muted mt-2">
-							<i class="bi bi-shield-check text-success"></i> {% trans "Por directiva Zero Trust, las acciones críticas (borrado físico, descifrado pericial y auditoría forense) quedan restringidas exclusivamente al panel web interactivo." %}
+						<div class="form-text small text-muted mt-2 d-flex align-items-start gap-1">
+							<i data-feather="shield" style="width:14px;height:14px;" class="text-success flex-shrink-0 mt-1" aria-hidden="true"></i>
+							<span>{% trans "Por directiva Zero Trust, las acciones críticas (borrado físico, descifrado pericial y auditoría forense) quedan restringidas exclusivamente al panel web interactivo." %}</span>
 						</div>
-					</div>
+					</fieldset>
 
 					<div class="row">
 						<div class="col-6 mb-3">

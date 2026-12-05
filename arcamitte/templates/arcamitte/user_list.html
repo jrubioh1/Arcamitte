@@ -29,23 +29,26 @@
 
 <div class="card shadow-sm border-0">
 	<div class="card-body p-3 border-bottom">
-		<div class="input-group input-group-sm" style="max-width: 420px;">
-			<span class="input-group-text bg-white"><i data-feather="search" style="width:14px;height:14px;"></i></span>
-			<input type="text" id="userSearchInput" aria-label="{% trans 'Buscar usuarios' %}" class="form-control" data-reactive-table-filter="#usersTableBody" placeholder="{% trans 'Buscar por usuario, correo o nombre...' %}" autocomplete="off">
-		</div>
+		<search>
+			<div class="input-group input-group-sm" style="max-width: 420px;">
+				<span class="input-group-text bg-white"><i data-feather="search" style="width:14px;height:14px;" aria-hidden="true"></i></span>
+				<input type="search" id="userSearchInput" aria-label="{% trans 'Buscar usuarios' %}" class="form-control" data-reactive-table-filter="#usersTableBody" placeholder="{% trans 'Buscar por usuario, correo o nombre...' %}" autocomplete="off">
+			</div>
+		</search>
 	</div>
-	<div class="table-responsive">
+	<div class="table-responsive" tabindex="0" role="region" aria-label="{% trans 'Directorio de Usuarios y Accesos' %}">
 		<table class="table table-hover align-middle mb-0">
+			<caption class="visually-hidden">{% trans "Directorio de Usuarios y Accesos" %}</caption>
 			<thead>
 				<tr>
-					<th>{% trans "Usuario" %}</th>
-					<th>{% trans "Nombre Completo" %}</th>
-					<th>{% trans "Correo Electrónico" %}</th>
-					<th>{% trans "Unidades Organizativas (Roles)" %}</th>
-					<th>{% trans "Tipo de Cuenta" %}</th>
-					<th>{% trans "Segundo Factor (2FA)" %}</th>
-					<th>{% trans "Estado" %}</th>
-					<th class="text-end">{% trans "Acciones" %}</th>
+					<th scope="col">{% trans "Usuario" %}</th>
+					<th scope="col">{% trans "Nombre Completo" %}</th>
+					<th scope="col">{% trans "Correo Electrónico" %}</th>
+					<th scope="col">{% trans "Unidades Organizativas (Roles)" %}</th>
+					<th scope="col">{% trans "Tipo de Cuenta" %}</th>
+					<th scope="col">{% trans "Segundo Factor (2FA)" %}</th>
+					<th scope="col">{% trans "Estado" %}</th>
+					<th scope="col" class="text-end">{% trans "Acciones" %}</th>
 				</tr>
 			</thead>
 			<tbody id="usersTableBody">
@@ -125,50 +128,67 @@
 									<i data-feather="lock" style="width:12px;height:12px;" class="me-1"></i>{% trans "Protegido" %}
 								</span>
 							{% else %}
-								<div class="btn-group btn-group-sm" role="group">
+								<div class="btn-group btn-group-sm" role="group" aria-label="{% blocktrans with username=u.username %}Acciones para {{ username }}{% endblocktrans %}">
 									{% if u.arcamitte_profile.is_locked %}
-										<form method="post" action="{% url 'dashboard:user_unlock' u.id %}" class="d-inline me-1" onsubmit="return confirm('{% trans '¿Desea desbloquear inmediatamente la cuenta de este usuario?' %}');">
-											{% csrf_token %}
-											<input type="hidden" name="next" value="{{ request.get_full_path }}">
-											<button type="submit" class="btn btn-warning text-dark" title="{% trans 'Desbloquear cuenta de usuario' %}">
-												<i data-feather="unlock" style="width:14px;height:14px;"></i>
-												<span class="d-none d-md-inline ms-1">{% trans "Desbloquear" %}</span>
-											</button>
-										</form>
+										<button type="button"
+										        class="btn btn-warning text-dark"
+										        title="{% trans 'Desbloquear cuenta de usuario' %}"
+										        aria-label="{% blocktrans with username=u.username %}Desbloquear cuenta de {{ username }}{% endblocktrans %}"
+										        data-confirm-action="{% url 'dashboard:user_unlock' u.id %}"
+										        data-confirm-next="{{ request.get_full_path }}"
+										        data-confirm-title="{% trans 'Desbloquear Cuenta de Usuario' %}"
+										        data-confirm-body="{% blocktrans with username=u.username %}¿Desea desbloquear inmediatamente la cuenta de {{ username }}?{% endblocktrans %}"
+										        data-confirm-variant="primary"
+										        data-confirm-submit="{% trans 'Desbloquear' %}">
+											<i data-feather="unlock" style="width:14px;height:14px;" aria-hidden="true"></i>
+											<span class="d-none d-md-inline ms-1">{% trans "Desbloquear" %}</span>
+										</button>
 									{% endif %}
 
-									<a href="{% url 'dashboard:user_edit' u.id %}" class="btn btn-outline-secondary" title="{% trans 'Modificar cuenta' %}">
-										<i data-feather="edit-2" style="width:14px;height:14px;"></i>
+									<a href="{% url 'dashboard:user_edit' u.id %}" class="btn btn-outline-secondary" title="{% trans 'Modificar cuenta' %}" aria-label="{% blocktrans with username=u.username %}Editar cuenta de {{ username }}{% endblocktrans %}">
+										<i data-feather="edit-2" style="width:14px;height:14px;" aria-hidden="true"></i>
 										<span class="d-none d-md-inline ms-1">{% trans "Editar" %}</span>
 									</a>
 
 									{% if is_global_admin and u.arcamitte_profile.is_totp_enabled %}
-										<form method="post" action="{% url 'dashboard:user_reset_2fa' u.id %}" class="d-inline" onsubmit="return confirm('{% trans '¿Confirma el reseteo del segundo factor (2FA) para este usuario? Perderá el acceso de su dispositivo móvil actual.' %}');">
-											{% csrf_token %}
-											<input type="hidden" name="next" value="{{ request.get_full_path }}">
-											<button type="submit" class="btn btn-outline-danger" title="{% trans 'Resetear segundo factor (2FA)' %}">
-												<i data-feather="refresh-cw" style="width:14px;height:14px;"></i>
-												<span class="d-none d-lg-inline ms-1">{% trans "Reset 2FA" %}</span>
-											</button>
-										</form>
+										<button type="button"
+										        class="btn btn-outline-danger"
+										        title="{% trans 'Resetear segundo factor (2FA)' %}"
+										        aria-label="{% blocktrans with username=u.username %}Resetear 2FA de {{ username }}{% endblocktrans %}"
+										        data-confirm-action="{% url 'dashboard:user_reset_2fa' u.id %}"
+										        data-confirm-next="{{ request.get_full_path }}"
+										        data-confirm-title="{% trans 'Reseteo Administrativo de Segundo Factor' %}"
+										        data-confirm-body="{% blocktrans with username=u.username %}¿Confirma el reseteo del autenticador 2FA para {{ username }}?{% endblocktrans %}"
+										        data-confirm-subtext="{% trans 'Perderá el acceso con su dispositivo móvil actual y se destruirán sus códigos de recuperación.' %}"
+										        data-confirm-reason="optional"
+										        data-confirm-reason-label="{% trans 'Motivo o registro del incidente (opcional)' %}"
+										        data-confirm-submit="{% trans 'Confirmar Reseteo' %}">
+											<i data-feather="refresh-cw" style="width:14px;height:14px;" aria-hidden="true"></i>
+											<span class="d-none d-lg-inline ms-1">{% trans "Reset 2FA" %}</span>
+										</button>
 									{% endif %}
 
-									<form method="post" action="{% url 'dashboard:user_reset_password' u.id %}" class="d-inline" onsubmit="return confirm('{% trans '¿Desea generar una nueva clave temporal y enviarla al correo de este usuario?' %}');">
-										{% csrf_token %}
-										<input type="hidden" name="next" value="{{ request.get_full_path }}">
-										<button type="submit" class="btn btn-outline-warning" title="{% trans 'Resetear y enviar clave temporal' %}">
-											<i data-feather="key" style="width:14px;height:14px;"></i>
-											<span class="d-none d-md-inline ms-1">{% trans "Reset" %}</span>
-										</button>
-									</form>
+									<button type="button"
+									        class="btn btn-outline-warning"
+									        title="{% trans 'Resetear y enviar clave temporal' %}"
+									        aria-label="{% blocktrans with username=u.username %}Resetear contraseña de {{ username }}{% endblocktrans %}"
+									        data-confirm-action="{% url 'dashboard:user_reset_password' u.id %}"
+									        data-confirm-next="{{ request.get_full_path }}"
+									        data-confirm-title="{% trans 'Generar Clave Temporal' %}"
+									        data-confirm-body="{% blocktrans with username=u.username %}¿Desea generar una nueva clave temporal y enviarla al correo de {{ username }}?{% endblocktrans %}"
+									        data-confirm-subtext="{% trans 'El usuario deberá establecer una nueva contraseña en su próximo inicio de sesión.' %}"
+									        data-confirm-submit="{% trans 'Enviar Clave Temporal' %}">
+										<i data-feather="key" style="width:14px;height:14px;" aria-hidden="true"></i>
+										<span class="d-none d-md-inline ms-1">{% trans "Reset" %}</span>
+									</button>
 								</div>
 							{% endif %}
 						</td>
 					</tr>
 				{% empty %}
 					<tr>
-						<td colspan="7" class="text-center py-5 text-muted">
-							<i data-feather="users" style="width: 36px; height: 36px;" class="mb-2"></i>
+						<td colspan="8" class="text-center py-5 text-muted">
+							<i data-feather="users" style="width: 36px; height: 36px;" class="mb-2" aria-hidden="true"></i>
 							<h5>{% trans "No se encontraron usuarios administrables." %}</h5>
 						</td>
 					</tr>

@@ -1,34 +1,40 @@
 /**
- * ARCAMITTE - Motor Interactivo Tailwind / Shadcn UI + Tom Select + HTMX
+ * ARCAMITTE - Motor Interactivo Accesible (Native Dialogs, Tom Select, HTMX)
  */
 
-/**
- * Normaliza texto para comparación insensible a mayúsculas y tildes.
- */
-function arcaNormalizeText(str) {
-  return (str || "")
-    .toString()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim();
+function arcaAnnounce(message) {
+  const region = document.getElementById("arcaLiveRegion");
+  if (!region || !message) return;
+  region.textContent = "";
+  requestAnimationFrame(function () {
+    region.textContent = message;
+  });
 }
 
 /**
- * Controlador nativo de Modales, Dropdowns, Alertas y Collapse de Arcamitte (Design System)
+ * Controlador de Modales (compatibilidad + foco), <dialog> nativos, Dropdowns y Alertas
  */
 (function initArcamitteDialog() {
+  const FOCUSABLE_SELECTOR =
+    'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
   class ArcaModal {
     constructor(el) {
       this.el = el;
+      this.previousFocus = null;
     }
     show() {
       if (!this.el) return;
+      this.previousFocus = document.activeElement;
       this.el.classList.add("show");
       this.el.style.display = "flex";
       this.el.removeAttribute("aria-hidden");
       this.el.setAttribute("aria-modal", "true");
-      document.body.classList.add("modal-open");
+      this.el.setAttribute("role", "dialog");
+      const firstFocusable =
+        this.el.querySelector("[autofocus]") ||
+        this.el.querySelector(FOCUSABLE_SELECTOR);
+      if (firstFocusable) firstFocusable.focus();
       this.el.dispatchEvent(new CustomEvent("shown.arca.modal", { bubbles: true }));
     }
     hide() {
@@ -40,9 +46,9 @@ function arcaNormalizeText(str) {
       document.querySelectorAll(".modal-backdrop").forEach(function (bd) {
         bd.remove();
       });
-      document.body.classList.remove("modal-open");
-      document.body.style.removeProperty("overflow");
-      document.body.style.removeProperty("padding-right");
+      if (this.previousFocus && typeof this.previousFocus.focus === "function") {
+        this.previousFocus.focus();
+      }
       this.el.dispatchEvent(new CustomEvent("hidden.arca.modal", { bubbles: true }));
     }
     static getOrCreateInstance(el) {
@@ -57,13 +63,123 @@ function arcaNormalizeText(str) {
     }
   }
 
-  // Exponer API oficial de Arcamitte sin dependencias de librerías externas
   window.ArcaModal = ArcaModal;
   window.Arcamitte = Object.assign(window.Arcamitte || {}, { Modal: ArcaModal });
 
-  // Delegación global de clics para Modales, Dropdowns, Alertas y Collapse
+  function closeAllDropdowns() {
+    document.querySelectorAll(".dropdown-menu.show").forEach(function (menu) {
+      menu.classList.remove("show");
+      const btnId = menu.getAttribute("aria-labelledby");
+      const trigger = btnId ? document.getElementById(btnId) : null;
+      if (trigger) trigger.setAttribute("aria-expanded", "false");
+    });
+  }
+
+  function openConfirmDialog(trigger) {
+    const dialog = document.getElementById("arcaConfirmDialog");
+    if (!dialog || typeof dialog.showModal !== "function") return false;
+
+    const form = document.getElementById("arcaConfirmForm");
+    const nextInput = document.getElementById("arcaConfirmNext");
+    const header = document.getElementById("arcaConfirmHeader");
+    const title = document.getElementById("arcaConfirmTitle");
+    const body = document.getElementById("arcaConfirmBody");
+    const subtext = document.getElementById("arcaConfirmSubtext");
+    const reasonWrap = document.getElementById("arcaConfirmReasonWrap");
+    const reasonLabel = document.getElementById("arcaConfirmReasonLabel");
+    const reasonField = document.getElementById("arcaConfirmReason");
+    const submitBtn = document.getElementById("arcaConfirmSubmit");
+
+    form.action = trigger.dataset.confirmAction || "";
+    if (nextInput) nextInput.value = trigger.dataset.confirmNext || "";
+    title.textContent = trigger.dataset.confirmTitle || "";
+    body.textContent = trigger.dataset.confirmBody || "";
+
+    if (subtext) {
+      const sub = trigger.dataset.confirmSubtext || "";
+      subtext.textContent = sub;
+      subtext.hidden = !sub;
+    }
+
+    const reasonMode = trigger.dataset.confirmReason || "";
+    if (reasonWrap && reasonField) {
+      const showReason = reasonMode === "required" || reasonMode === "optional";
+      reasonWrap.hidden = !showReason;
+      reasonField.required = reasonMode === "required";
+      reasonField.value = "";
+      if (reasonLabel && trigger.dataset.confirmReasonLabel) {
+        reasonLabel.textContent = trigger.dataset.confirmReasonLabel;
+      }
+    }
+
+    const isPrimary = trigger.dataset.confirmVariant === "primary";
+    if (header) {
+      header.classList.toggle("bg-danger", !isPrimary);
+      header.classList.toggle("bg-primary", isPrimary);
+    }
+    if (submitBtn) {
+      submitBtn.classList.toggle("btn-danger", !isPrimary);
+      submitBtn.classList.toggle("btn-primary", isPrimary);
+      submitBtn.textContent = trigger.dataset.confirmSubmit || "Confirmar";
+    }
+
+    dialog.showModal();
+    return true;
+  }
+
   document.addEventListener("click", function (e) {
-    // 1. Abrir Modal: [data-arca-toggle="modal"] o [data-modal-target]
+    // 0. Diálogo nativo de confirmación destructiva
+    const confirmTrigger = e.target.closest("[data-confirm-action]");
+    if (confirmTrigger) {
+      e.preventDefault();
+      openConfirmDialog(confirmTrigger);
+      return;
+    }
+
+    // Cerrar <dialog> nativo
+    const dialogClose = e.target.closest("[data-dialog-close]");
+    if (dialogClose) {
+      e.preventDefault();
+      const dlg = dialogClose.closest("dialog");
+      if (dlg && dlg.open) dlg.close("cancel");
+      return;
+    }
+
+    // Botones mostrar/ocultar contraseña accesibles
+    const pwdToggle = e.target.closest("[data-toggle-pwd]");
+    if (pwdToggle) {
+      e.preventDefault();
+      const targetId = pwdToggle.getAttribute("data-toggle-pwd");
+      const input = targetId ? document.getElementById(targetId) : null;
+      if (!input) return;
+      const showing = input.type === "password";
+      input.type = showing ? "text" : "password";
+      pwdToggle.setAttribute("aria-pressed", showing ? "true" : "false");
+      const iconEl = pwdToggle.querySelector("svg, i");
+      if (iconEl && window.feather) {
+        const replacement = document.createElement("i");
+        replacement.setAttribute("data-feather", showing ? "eye-off" : "eye");
+        replacement.setAttribute("aria-hidden", "true");
+        replacement.style.width = "15px";
+        replacement.style.height = "15px";
+        iconEl.replaceWith(replacement);
+        window.feather.replace({ "aria-hidden": "true" });
+      }
+      return;
+    }
+
+    // Botones de copia declarativos [data-copy-target]
+    const copyBtn = e.target.closest("[data-copy-target]");
+    if (copyBtn) {
+      e.preventDefault();
+      window.arcaCopyToClipboard(
+        copyBtn.getAttribute("data-copy-target"),
+        copyBtn.getAttribute("data-copy-status")
+      );
+      return;
+    }
+
+    // 1. Abrir Modal: [data-arca-toggle="modal"]
     const modalTrigger = e.target.closest("[data-arca-toggle='modal'], [data-modal-target]");
     if (modalTrigger) {
       e.preventDefault();
@@ -72,59 +188,69 @@ function arcaNormalizeText(str) {
         modalTrigger.getAttribute("data-modal-target") ||
         modalTrigger.getAttribute("href");
       if (targetSel) {
-        const modalEl = targetSel.startsWith("#") ? document.querySelector(targetSel) : document.getElementById(targetSel);
+        const modalEl = targetSel.startsWith("#")
+          ? document.querySelector(targetSel)
+          : document.getElementById(targetSel);
         if (modalEl) ArcaModal.getOrCreateInstance(modalEl).show();
       }
       return;
     }
 
-    // 2. Cerrar Modal: [data-arca-dismiss="modal"] o [data-modal-hide] o clic en el fondo oscuro (.modal)
+    // 2. Cerrar Modal: [data-arca-dismiss="modal"] o clic en backdrop
     const modalDismiss = e.target.closest("[data-arca-dismiss='modal'], [data-modal-hide]");
     if (modalDismiss) {
       e.preventDefault();
       const modalTargetId = modalDismiss.getAttribute("data-modal-hide");
-      const modalEl = modalTargetId ? document.getElementById(modalTargetId) : modalDismiss.closest(".modal");
+      const modalEl = modalTargetId
+        ? document.getElementById(modalTargetId)
+        : modalDismiss.closest(".modal");
       if (modalEl) ArcaModal.getOrCreateInstance(modalEl).hide();
       return;
     }
-    if (e.target.classList && e.target.classList.contains("modal") && e.target.classList.contains("show")) {
+    if (
+      e.target.classList &&
+      e.target.classList.contains("modal") &&
+      e.target.classList.contains("show")
+    ) {
       ArcaModal.getOrCreateInstance(e.target).hide();
       return;
     }
 
-    // 3. Cerrar Alerta: [data-arca-dismiss="alert"] o [data-dismiss-target]
+    // 3. Cerrar Alerta: [data-arca-dismiss="alert"]
     const alertDismiss = e.target.closest("[data-arca-dismiss='alert'], [data-dismiss-target]");
     if (alertDismiss) {
       e.preventDefault();
       const alertTargetId = alertDismiss.getAttribute("data-dismiss-target");
-      const alertEl = alertTargetId ? document.querySelector(alertTargetId) : alertDismiss.closest(".alert");
+      const alertEl = alertTargetId
+        ? document.querySelector(alertTargetId)
+        : alertDismiss.closest(".alert");
       if (alertEl) alertEl.remove();
       return;
     }
 
-    // 4. Toggle Dropdown: [data-arca-toggle="dropdown"] o [data-dropdown-toggle]
+    // 4. Toggle Dropdown: [data-arca-toggle="dropdown"]
     const dropdownTrigger = e.target.closest("[data-arca-toggle='dropdown'], [data-dropdown-toggle]");
     if (dropdownTrigger) {
       e.preventDefault();
       e.stopPropagation();
       const dropdownTargetId = dropdownTrigger.getAttribute("data-dropdown-toggle");
       const parent = dropdownTrigger.closest(".dropdown") || dropdownTrigger.parentElement;
-      const menu = dropdownTargetId ? document.getElementById(dropdownTargetId) : (parent ? parent.querySelector(".dropdown-menu") : null);
-      const wasOpen = menu && menu.classList.contains("show");
-      document.querySelectorAll(".dropdown-menu.show").forEach(function (m) {
-        m.classList.remove("show");
-      });
+      const menu = dropdownTargetId
+        ? document.getElementById(dropdownTargetId)
+        : parent
+          ? parent.querySelector(".dropdown-menu")
+          : null;
+      const wasOpen = Boolean(menu && menu.classList.contains("show"));
+      closeAllDropdowns();
       if (menu && !wasOpen) {
         menu.classList.add("show");
+        dropdownTrigger.setAttribute("aria-expanded", "true");
       }
       return;
     }
 
-    // Cerrar dropdowns abiertos al hacer clic fuera
     if (!e.target.closest(".dropdown-menu")) {
-      document.querySelectorAll(".dropdown-menu.show").forEach(function (m) {
-        m.classList.remove("show");
-      });
+      closeAllDropdowns();
     }
 
     // 5. Toggle Collapse: [data-arca-toggle="collapse"]
@@ -137,22 +263,38 @@ function arcaNormalizeText(str) {
       if (targetSel) {
         const targetEl = document.querySelector(targetSel);
         if (targetEl) {
-          targetEl.classList.toggle("d-none");
+          const isHidden = targetEl.classList.toggle("d-none");
           targetEl.classList.toggle("show");
+          collapseTrigger.setAttribute("aria-expanded", isHidden ? "false" : "true");
         }
       }
     }
   });
 
-  // Cerrar modal activo con tecla Escape
+  // Teclado: Escape y trampa de foco para modales legacy .modal.show
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
       document.querySelectorAll(".modal.show").forEach(function (m) {
         ArcaModal.getOrCreateInstance(m).hide();
       });
-      document.querySelectorAll(".dropdown-menu.show").forEach(function (m) {
-        m.classList.remove("show");
-      });
+      closeAllDropdowns();
+      return;
+    }
+
+    if (e.key === "Tab") {
+      const openModal = document.querySelector(".modal.show");
+      if (!openModal) return;
+      const focusables = Array.from(openModal.querySelectorAll(FOCUSABLE_SELECTOR));
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   });
 })();
@@ -165,26 +307,19 @@ window.arcaSyncSearchableSelects = function () {
     if (select.tomselect) {
       const defaultVal = select.options.length > 0 ? select.options[0].value : "";
       select.tomselect.setValue(select.value || defaultVal, true);
-    } else if (typeof select._arcaSyncCombobox === "function") {
-      select._arcaSyncCombobox();
     }
   });
 };
 
-/**
- * Formatea visualmente una opción en Tom Select con Badges de UO o Avatar de Usuario.
- */
 function arcaFormatSelectEntry(select, data, escape, isItem) {
   const val = (data.value || "").toString();
   const rawText = (data.text || "").toString().trim();
 
-  // Opción por defecto ("-- Todos... --")
   if (!val || (val === "all" && rawText.startsWith("--"))) {
     const cleanDefault = rawText.replace(/^--\s*/, "").replace(/\s*--$/, "");
     return '<span class="text-muted">' + escape(cleanDefault) + "</span>";
   }
 
-  // Opción especial: Sin UO de origen (Asientos Personales)
   if (val === "NONE") {
     return (
       '<span class="d-inline-flex align-items-center gap-2">' +
@@ -196,7 +331,6 @@ function arcaFormatSelectEntry(select, data, escape, isItem) {
     );
   }
 
-  // Formato UO "ALIAS - Nombre" (ej. TECH - Tecnología e Infraestructura)
   const uoDashMatch = rawText.match(/^([A-Z0-9_-]{2,16})\s+-\s+(.+)$/);
   if (uoDashMatch) {
     return (
@@ -211,7 +345,6 @@ function arcaFormatSelectEntry(select, data, escape, isItem) {
     );
   }
 
-  // Formato Usuario "username (Nombre Completo)" en selector de usuario
   if (select && select.id === "userFilterSelect") {
     const userMatch = rawText.match(/^([^\s(]+)(?:\s*\((.+)\))?$/);
     if (userMatch) {
@@ -237,11 +370,8 @@ function arcaFormatSelectEntry(select, data, escape, isItem) {
   return "<span>" + escape(rawText) + "</span>";
 }
 
-/**
- * Inicializa Tom Select (con tema Tailwind / Shadcn UI) sobre todos los <select class="... arca-searchable-select">
- * permitiendo tanto seleccionar de la lista desplegable como escribir para buscar/filtrar opciones.
- */
 function arcaInitSearchableSelects() {
+  if (typeof TomSelect === "undefined") return;
   document.querySelectorAll("select.arca-searchable-select").forEach(function (select) {
     if (select.dataset.boundSearchableSelect === "1") return;
     select.dataset.boundSearchableSelect = "1";
@@ -254,73 +384,78 @@ function arcaInitSearchableSelects() {
       : "";
     const placeholderText = select.getAttribute("data-placeholder") || defaultLabel;
 
-    if (typeof TomSelect !== "undefined") {
-      const ts = new TomSelect(select, {
-        create: allowCustom
-          ? function (input) {
-              return { value: input.trim(), text: input.trim() };
-            }
-          : false,
-        createOnBlur: allowCustom,
-        persist: false,
-        allowEmptyOption: true,
-        maxOptions: 250,
-        placeholder: placeholderText,
-        plugins: ["clear_button"],
-        render: {
-          option: function (data, escape) {
-            return (
-              '<div class="option">' +
-              arcaFormatSelectEntry(select, data, escape, false) +
-              "</div>"
-            );
-          },
-          item: function (data, escape) {
-            return (
-              '<div class="item">' +
-              arcaFormatSelectEntry(select, data, escape, true) +
-              "</div>"
-            );
-          },
-          option_create: function (data, escape) {
-            return (
-              '<div class="create">Filtrar por: <strong>"' +
-              escape(data.input) +
-              '"</strong></div>'
-            );
-          },
-          no_results: function (data, escape) {
-            return (
-              '<div class="no-results">Sin coincidencias para "' +
-              escape(data.input) +
-              '"</div>'
-            );
-          },
-        },
-        onChange: function (val) {
-          if (val === "" && defaultVal !== "" && select.value !== defaultVal) {
-            ts.setValue(defaultVal, true);
-            select.value = defaultVal;
+    const ts = new TomSelect(select, {
+      create: allowCustom
+        ? function (input) {
+            return { value: input.trim(), text: input.trim() };
           }
-          select.dispatchEvent(new Event("change", { bubbles: true }));
+        : false,
+      createOnBlur: allowCustom,
+      persist: false,
+      allowEmptyOption: true,
+      maxOptions: 250,
+      placeholder: placeholderText,
+      plugins: ["clear_button"],
+      render: {
+        option: function (data, escape) {
+          return '<div class="option">' + arcaFormatSelectEntry(select, data, escape, false) + "</div>";
         },
-      });
-      return;
-    }
+        item: function (data, escape) {
+          return '<div class="item">' + arcaFormatSelectEntry(select, data, escape, true) + "</div>";
+        },
+        option_create: function (data, escape) {
+          return '<div class="create">Filtrar por: <strong>"' + escape(data.input) + '"</strong></div>';
+        },
+        no_results: function (data, escape) {
+          return '<div class="no-results">Sin coincidencias para "' + escape(data.input) + '"</div>';
+        },
+      },
+      onChange: function (val) {
+        if (val === "" && defaultVal !== "" && select.value !== defaultVal) {
+          ts.setValue(defaultVal, true);
+          select.value = defaultVal;
+        }
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+    });
+  });
+}
+
+function arcaBindLoadingForms() {
+  document.querySelectorAll("form[data-loading-form]").forEach(function (form) {
+    if (form.dataset.boundLoadingForm === "1") return;
+    form.dataset.boundLoadingForm = "1";
+
+    form.addEventListener("submit", function () {
+      if (!form.checkValidity()) return;
+      const submitBtn = form.querySelector('button[type="submit"]');
+      if (!submitBtn || submitBtn.disabled) return;
+      submitBtn.disabled = true;
+      submitBtn.setAttribute("aria-busy", "true");
+      const loadingText = submitBtn.getAttribute("data-loading-label");
+      if (loadingText) {
+        submitBtn.textContent = "";
+        const spinner = document.createElement("progress");
+        spinner.className = "loading-spinner";
+        spinner.setAttribute("aria-hidden", "true");
+        const span = document.createElement("span");
+        span.textContent = loadingText;
+        submitBtn.appendChild(spinner);
+        submitBtn.appendChild(span);
+      }
+    });
   });
 }
 
 function arcaInitInteractiveComponents() {
-  // 1. Inicializar Feather Icons si está disponible
   if (typeof feather !== "undefined") {
-    feather.replace();
+    feather.replace({ "aria-hidden": "true" });
   }
 
-  // 2. Inicializar Comboboxes seleccionables + búsqueda escrita (Tom Select Tailwind/Shadcn)
   arcaInitSearchableSelects();
+  arcaBindLoadingForms();
 
-  // 3. Formularios modales que disparan descargas forenses / certificadas
-  // Cierra automáticamente el modal, descarga el archivo y refresca la vista
+  // Formularios modales que disparan descargas forenses / certificadas
   document.querySelectorAll("form[data-download-modal-form]").forEach(function (form) {
     if (form.dataset.boundDownloadModal === "1") return;
     form.dataset.boundDownloadModal = "1";
@@ -330,10 +465,10 @@ function arcaInitInteractiveComponents() {
       const modalEl = form.closest(".modal");
       const formData = new FormData(form);
       const actionUrl = form.getAttribute("action") || window.location.href;
-
-      // Cerrar inmediatamente el modal
-      if (modalEl && window.ArcaModal) {
-        window.ArcaModal.getOrCreateInstance(modalEl).hide();
+      const submitBtn = form.querySelector('button[type="submit"]');
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.setAttribute("aria-busy", "true");
       }
 
       fetch(actionUrl, {
@@ -346,10 +481,11 @@ function arcaInitInteractiveComponents() {
           if (response.ok && disp.toLowerCase().includes("attachment")) {
             let filename = "arcamitte_certificado.bin";
             const match = disp.match(/filename="?([^";]+)"?/i);
-            if (match && match[1]) {
-              filename = match[1];
-            }
+            if (match && match[1]) filename = match[1];
             return response.blob().then(function (blob) {
+              if (modalEl && window.ArcaModal) {
+                window.ArcaModal.getOrCreateInstance(modalEl).hide();
+              }
               const blobUrl = URL.createObjectURL(blob);
               const a = document.createElement("a");
               a.href = blobUrl;
@@ -365,21 +501,23 @@ function arcaInitInteractiveComponents() {
                 window.location.reload();
               }, 350);
             });
-          } else {
-            window.location.reload();
           }
+          window.location.reload();
         })
         .catch(function () {
-          window.location.reload();
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.removeAttribute("aria-busy");
+          }
+          arcaAnnounce("No se pudo completar la descarga. Inténtelo de nuevo.");
         });
     });
   });
 
-  // 4. Enlaces de descarga reactiva (ej. Descarga de Auditoría Preservada)
+  // Enlaces de descarga reactiva
   document.querySelectorAll("a[data-reactive-download]").forEach(function (link) {
     if (link.dataset.boundReactiveDownload === "1") return;
     link.dataset.boundReactiveDownload = "1";
-
     link.addEventListener("click", function () {
       setTimeout(function () {
         window.location.reload();
@@ -387,7 +525,7 @@ function arcaInitInteractiveComponents() {
     });
   });
 
-  // 5. Filtro instantáneo reactivo en tablas locales (Usuarios / UOs)
+  // Filtro instantáneo reactivo en tablas locales (Usuarios / UOs)
   document.querySelectorAll("input[data-reactive-table-filter]").forEach(function (input) {
     if (input.dataset.boundTableFilter === "1") return;
     input.dataset.boundTableFilter = "1";
@@ -397,11 +535,15 @@ function arcaInitInteractiveComponents() {
       const term = (input.value || "").trim().toLowerCase();
       const tbody = document.querySelector(targetSelector);
       if (!tbody) return;
+      let visibleCount = 0;
       tbody.querySelectorAll("tr").forEach(function (row) {
         if (row.querySelector("td[colspan]")) return;
         const text = (row.textContent || "").toLowerCase();
-        row.style.display = !term || text.includes(term) ? "" : "none";
+        const match = !term || text.includes(term);
+        row.style.display = match ? "" : "none";
+        if (match) visibleCount++;
       });
+      arcaAnnounce(visibleCount + " resultados mostrados.");
     });
   });
 }
@@ -409,52 +551,112 @@ function arcaInitInteractiveComponents() {
 document.addEventListener("DOMContentLoaded", function () {
   arcaInitInteractiveComponents();
 
-  // Toggle del Sidebar
   const toggleBtn = document.getElementById("arcaSidebarToggle");
   const sidebar = document.getElementById("arcaSidebar");
   const overlay = document.getElementById("arcaSidebarOverlay");
+  const mainShell = document.getElementById("arcaMainShell");
+
+  function setMobileSidebarState(open) {
+    if (!sidebar) return;
+    sidebar.classList.toggle("show", open);
+    if (overlay) overlay.classList.toggle("show", open);
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (mainShell && window.innerWidth < 992) {
+      mainShell.inert = open;
+    }
+    if (!open && toggleBtn && window.innerWidth < 992) {
+      toggleBtn.focus();
+    }
+  }
 
   if (toggleBtn && sidebar) {
     toggleBtn.addEventListener("click", function (e) {
       e.preventDefault();
       if (window.innerWidth < 992) {
-        sidebar.classList.toggle("show");
-        if (overlay) overlay.classList.toggle("show");
+        setMobileSidebarState(!sidebar.classList.contains("show"));
       } else {
-        sidebar.classList.toggle("collapsed");
+        const collapsed = sidebar.classList.toggle("collapsed");
+        toggleBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
       }
     });
   }
 
   if (overlay) {
     overlay.addEventListener("click", function () {
-      if (sidebar) sidebar.classList.remove("show");
-      overlay.classList.remove("show");
+      setMobileSidebarState(false);
     });
   }
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && sidebar && sidebar.classList.contains("show") && window.innerWidth < 992) {
+      setMobileSidebarState(false);
+    }
+  });
 });
 
-// Re-inicializar iconos y manejadores tras cualquier intercambio HTMX
-document.addEventListener("htmx:afterSwap", function () {
+document.addEventListener("htmx:afterSwap", function (evt) {
   arcaInitInteractiveComponents();
+  const target = evt.detail && evt.detail.target;
+  if (target) {
+    const rows = target.querySelectorAll("tbody tr:not(:has(td[colspan]))").length;
+    arcaAnnounce("Listado actualizado: " + rows + " elementos.");
+  }
 });
 
 document.addEventListener("htmx:afterSettle", function () {
   arcaInitInteractiveComponents();
 });
 
-// Función de copiado al portapapeles para tokens y hashes
-function arcaCopyToClipboard(inputId, feedbackId) {
-  const input = document.getElementById(inputId);
-  if (!input) return;
-  input.select();
-  navigator.clipboard.writeText(input.value).then(() => {
-    const feedback = document.getElementById(feedbackId);
+// Copiado al portapapeles accesible (live region controlada por opacity + VoiceOver dedup)
+const arcaCopyTimers = new WeakMap();
+let arcaLastCopyMsg = "";
+
+window.arcaCopyToClipboard = function (targetId, feedbackId) {
+  const target = document.getElementById(targetId);
+  if (!target) return;
+  const text = target.matches("input, textarea")
+    ? target.value
+    : (target.innerText || target.textContent || "").trim();
+  if (!text) return;
+
+  const feedback = feedbackId ? document.getElementById(feedbackId) : null;
+
+  function showStatus(ok) {
+    let msg = ok ? "✓ Copiado al portapapeles" : "No se pudo copiar";
+    if (msg === arcaLastCopyMsg) msg += "\u00A0";
+    arcaLastCopyMsg = msg;
+
     if (feedback) {
-      feedback.style.display = "inline-block";
-      setTimeout(() => {
-        feedback.style.display = "none";
-      }, 3000);
+      clearTimeout(arcaCopyTimers.get(feedback));
+      feedback.classList.toggle("text-success", ok);
+      feedback.classList.toggle("text-danger", !ok);
+      feedback.textContent = "";
+      feedback.classList.add("is-visible");
+      requestAnimationFrame(function () {
+        feedback.textContent = msg;
+      });
+      arcaCopyTimers.set(
+        feedback,
+        setTimeout(function () {
+          feedback.classList.remove("is-visible");
+          feedback.textContent = "";
+        }, 2500)
+      );
+    } else {
+      arcaAnnounce(msg);
     }
-  });
-}
+  }
+
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    navigator.clipboard.writeText(text).then(
+      function () {
+        showStatus(true);
+      },
+      function () {
+        showStatus(false);
+      }
+    );
+  } else {
+    showStatus(false);
+  }
+};

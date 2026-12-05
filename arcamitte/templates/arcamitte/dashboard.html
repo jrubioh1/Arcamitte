@@ -56,7 +56,7 @@
 					<div class="text-muted small">{% trans "Destruidos en disco" %}</div>
 				</div>
 				<div class="arca-stat-icon warning">
-					<i data-feather="flame"></i>
+					<i data-feather="zap" aria-hidden="true"></i>
 				</div>
 			</div>
 		</div>
@@ -82,21 +82,22 @@
 	<div class="col-12 col-lg-8">
 		<div class="card h-100">
 			<div class="card-header d-flex justify-content-between align-items-center">
-				<h5 class="card-title mb-0">{% trans "Últimos Asientos Cifrados" %}</h5>
+				<h2 class="h5 card-title mb-0" id="recentDocsCaption">{% trans "Últimos Asientos Cifrados" %}</h2>
 				<a href="{% url 'dashboard:document_list' %}" class="btn btn-sm btn-outline-primary">
 					{% trans "Ver todos" %} &rarr;
 				</a>
 			</div>
-			<div class="table-responsive">
+			<div class="table-responsive" tabindex="0" role="region" aria-labelledby="recentDocsCaption">
 				<table class="table table-hover align-middle mb-0">
+					<caption class="visually-hidden">{% trans "Últimos Asientos Cifrados" %}</caption>
 					<thead>
 						<tr>
-							<th>{% trans "Archivo Original" %}</th>
-							<th class="d-none d-md-table-cell">{% trans "Hash SHA-256" %}</th>
-							<th>{% trans "UO Emisora" %}</th>
-							<th>{% trans "Estado" %}</th>
-							<th class="d-none d-md-table-cell">{% trans "Fecha" %}</th>
-							<th class="text-end">{% trans "Acciones" %}</th>
+							<th scope="col">{% trans "Archivo Original" %}</th>
+							<th scope="col" class="d-none d-md-table-cell">{% trans "Hash SHA-256" %}</th>
+							<th scope="col">{% trans "UO Emisora" %}</th>
+							<th scope="col">{% trans "Estado" %}</th>
+							<th scope="col" class="d-none d-md-table-cell">{% trans "Fecha" %}</th>
+							<th scope="col" class="text-end">{% trans "Acciones" %}</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -127,8 +128,8 @@
 									{{ doc.created_at|date:"d/m/Y H:i" }}
 								</td>
 								<td class="text-end">
-									<a href="{% url 'dashboard:document_detail' doc.file_hash %}" class="btn btn-sm btn-outline-secondary" title="{% trans 'Detalle y Auditoría' %}">
-										<i data-feather="eye" style="width:14px;height:14px;"></i>
+									<a href="{% url 'dashboard:document_detail' doc.file_hash %}" class="btn btn-sm btn-outline-secondary" title="{% trans 'Detalle y Auditoría' %}" aria-label="{% blocktrans with name=doc.original_filename %}Ver detalle y auditoría de {{ name }}{% endblocktrans %}">
+										<i data-feather="eye" style="width:14px;height:14px;" aria-hidden="true"></i>
 									</a>
 								</td>
 							</tr>
@@ -149,7 +150,7 @@
 	<div class="col-12 col-lg-4">
 		<div class="card h-100">
 			<div class="card-header d-flex justify-content-between align-items-center">
-				<h5 class="card-title mb-0">{% trans "Trazabilidad Reciente" %}</h5>
+				<h2 class="h5 card-title mb-0">{% trans "Trazabilidad Reciente" %}</h2>
 				<a href="{% url 'dashboard:audit_logs' %}" class="btn btn-sm btn-outline-primary">
 					{% trans "Auditoría" %}
 				</a>

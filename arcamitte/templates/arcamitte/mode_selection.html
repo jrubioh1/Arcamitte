@@ -4,60 +4,58 @@
 
 <head>
 	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>{% trans "Selección de Modo de Trabajo" %} | Arcamitte</title>
 
-	<link rel="preconnect" href="https://fonts.googleapis.com">
-	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-	<link rel="shortcut icon" href="{% static 'arcamitte/img/logo.jpg' %}" />
-
-	<script src="https://cdn.tailwindcss.com"></script>
-	<script>tailwind.config = { corePlugins: { preflight: false } };</script>
-	<link href="https://cdn.jsdelivr.net/npm/flowbite@2.5.2/dist/flowbite.min.css" rel="stylesheet" integrity="sha384-+Bl0lf5p8/ohqkq+KZo/rczUOIZfQpTE+zDHmmjdpnuuLiXwLaTmgCPIYAho9GqV" crossorigin="anonymous" />
-	<link href="{% static 'arcamitte/css/arcamitte.css' %}" rel="stylesheet">
+	{% include "arcamitte/includes/head_assets.html" %}
 	<style>
 		.arca-mode-card {
-			transition: transform 0.2s ease, box-shadow 0.2s ease;
-			cursor: pointer;
-			border: 2px solid transparent;
+			transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+			border: 2px solid var(--arca-border-color);
 		}
 		.arca-mode-card:hover {
-			transform: translateY(-4px);
-			box-shadow: 0 10px 25px rgba(0,0,0,0.08) !important;
+			transform: translateY(-3px);
+			box-shadow: var(--arca-shadow-md) !important;
 		}
 		.arca-mode-card.selected {
-			border-color: #2b6cb0;
+			border-color: var(--arca-primary);
 		}
 	</style>
 </head>
 
-<body class="bg-light">
-	<main class="d-flex w-100 min-vh-100 align-items-center justify-content-center py-5">
+<body>
+	<main id="main-content" tabindex="-1" class="d-flex w-100 min-vh-100 align-items-center justify-content-center py-5">
 		<div class="container" style="max-width: 900px;">
 
 			<!-- Barra superior: Idioma y Cerrar sesión -->
-			<div class="d-flex justify-content-between align-items-center mb-4">
+			<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
 				<div class="d-flex align-items-center gap-2">
-					<img src="{% static 'arcamitte/img/logo.jpg' %}" alt="Arcamitte Logo" class="rounded shadow-sm" style="width: 38px; height: 38px; object-fit: cover;">
+					<picture>
+						<source srcset="{% static 'arcamitte/img/logo.webp' %}" type="image/webp">
+						<img src="{% static 'arcamitte/img/logo.jpg' %}" alt="Arcamitte" width="38" height="38" class="rounded shadow-sm" style="width: 38px; height: 38px; object-fit: cover;">
+					</picture>
 					<span class="fw-bold fs-5 text-dark">Arcamitte</span>
 					<span class="badge bg-danger-subtle text-danger border border-danger-subtle ms-2">{% trans "Superadministrador" %}</span>
 				</div>
 				<div class="d-flex align-items-center gap-3">
 					<div class="btn-group btn-group-sm" role="group" aria-label="{% trans 'Idioma' %}">
-						<a href="{% url 'arcamitte:set-language' %}?lang=es&next={{ request.get_full_path|urlencode }}" 
-						   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'es' %}btn-primary text-white{% else %}btn-outline-secondary bg-white text-muted{% endif %} px-2 py-1 fw-semibold">
+						<a href="{% url 'arcamitte:set-language' %}?lang=es&next={{ request.get_full_path|urlencode }}"
+						   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'es' %}btn-primary text-white{% else %}btn-outline-secondary{% endif %} px-2 py-1 fw-semibold"
+						   {% if LANGUAGE_CODE|slice:':2' == 'es' %}aria-current="true"{% endif %}
+						   lang="es">
 							ES
 						</a>
-						<a href="{% url 'arcamitte:set-language' %}?lang=en&next={{ request.get_full_path|urlencode }}" 
-						   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'en' %}btn-primary text-white{% else %}btn-outline-secondary bg-white text-muted{% endif %} px-2 py-1 fw-semibold">
+						<a href="{% url 'arcamitte:set-language' %}?lang=en&next={{ request.get_full_path|urlencode }}"
+						   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'en' %}btn-primary text-white{% else %}btn-outline-secondary{% endif %} px-2 py-1 fw-semibold"
+						   {% if LANGUAGE_CODE|slice:':2' == 'en' %}aria-current="true"{% endif %}
+						   lang="en">
 							EN
 						</a>
 					</div>
 					<form action="{% url 'dashboard:logout' %}" method="post" class="d-inline">
 						{% csrf_token %}
 						<button type="submit" class="btn btn-sm btn-outline-danger">
-							<i data-feather="log-out" style="width:14px;height:14px;" class="me-1"></i> {% trans "Cerrar sesión" %}
+							<i data-feather="log-out" style="width:14px;height:14px;" class="me-1" aria-hidden="true"></i> {% trans "Cerrar sesión" %}
 						</button>
 					</form>
 				</div>
@@ -73,11 +71,11 @@
 			<div class="row g-4 justify-content-center">
 				<!-- Tarjeta 1: Modo Gobernanza Global -->
 				<div class="col-md-6">
-					<div class="card h-100 shadow-sm border-0 arca-mode-card {% if current_mode == 'governance' %}selected{% endif %}">
+					<div class="card h-100 shadow-sm arca-mode-card {% if current_mode == 'governance' %}selected{% endif %}">
 						<div class="card-body p-4 d-flex flex-column">
 							<div class="d-flex align-items-center gap-3 mb-3">
 								<div class="rounded-3 bg-danger-subtle text-danger p-3 d-inline-flex align-items-center justify-content-center">
-									<i data-feather="shield" style="width: 28px; height: 28px;"></i>
+									<i data-feather="shield" style="width: 28px; height: 28px;" aria-hidden="true"></i>
 								</div>
 								<div>
 									<h2 class="h5 fw-bold mb-1">{% trans "Gobernanza y Administración" %}</h2>
@@ -94,7 +92,7 @@
 								<input type="hidden" name="mode" value="governance">
 								<button type="submit" class="btn btn-outline-danger w-100 fw-semibold d-flex align-items-center justify-content-center gap-2">
 									<span>{% trans "Ingresar en Modo Gobernanza" %}</span>
-									<i data-feather="arrow-right" style="width:16px;height:16px;"></i>
+									<i data-feather="arrow-right" style="width:16px;height:16px;" aria-hidden="true"></i>
 								</button>
 							</form>
 						</div>
@@ -103,11 +101,11 @@
 
 				<!-- Tarjeta 2: Modo Operativa Documental -->
 				<div class="col-md-6">
-					<div class="card h-100 shadow-sm border-0 arca-mode-card {% if current_mode == 'operational' %}selected{% endif %}">
+					<div class="card h-100 shadow-sm arca-mode-card {% if current_mode == 'operational' %}selected{% endif %}">
 						<div class="card-body p-4 d-flex flex-column">
 							<div class="d-flex align-items-center gap-3 mb-3">
 								<div class="rounded-3 bg-primary-subtle text-primary p-3 d-inline-flex align-items-center justify-content-center">
-									<i data-feather="file-text" style="width: 28px; height: 28px;"></i>
+									<i data-feather="file-text" style="width: 28px; height: 28px;" aria-hidden="true"></i>
 								</div>
 								<div>
 									<h2 class="h5 fw-bold mb-1">{% trans "Operativa Documental" %}</h2>
@@ -124,7 +122,7 @@
 								<input type="hidden" name="mode" value="operational">
 								<button type="submit" class="btn btn-primary w-100 fw-semibold d-flex align-items-center justify-content-center gap-2">
 									<span>{% trans "Ingresar en Modo Operativa" %}</span>
-									<i data-feather="arrow-right" style="width:16px;height:16px;"></i>
+									<i data-feather="arrow-right" style="width:16px;height:16px;" aria-hidden="true"></i>
 								</button>
 							</form>
 						</div>
@@ -134,7 +132,7 @@
 
 			<div class="text-center mt-5">
 				<span class="text-muted small">
-					<i data-feather="info" style="width:14px;height:14px;" class="me-1"></i>
+					<i data-feather="info" style="width:14px;height:14px;" class="me-1" aria-hidden="true"></i>
 					{% trans "Podrá alternar entre estos dos modos en todo momento desde la barra superior de navegación." %}
 				</span>
 			</div>
@@ -142,14 +140,7 @@
 		</div>
 	</main>
 
-	<script src="https://cdn.jsdelivr.net/npm/flowbite@2.5.2/dist/flowbite.min.js" integrity="sha384-1kLJYX46ZnwQlslYwA2oUgv/EzbmdyB4kkcJ7y1lTUYKb8kIKDM0o8JAUE0iBnii" crossorigin="anonymous"></script>
-	<script src="https://cdn.jsdelivr.net/npm/feather-icons/dist/feather.min.js" integrity="sha384-qEqAs1VsN9WH2myXDbiP2wGGIttL9bMRZBKCl54ZnzpDlVqbYANP9vMaoT/wvQcf" crossorigin="anonymous"></script>
-	<script>
-		document.addEventListener("DOMContentLoaded", function () {
-			if (typeof feather !== "undefined") {
-				feather.replace();
-			}
-		});
-	</script>
+	<script defer src="https://cdn.jsdelivr.net/npm/feather-icons@4.29.2/dist/feather.min.js" integrity="sha384-qEqAs1VsN9WH2myXDbiP2wGGIttL9bMRZBKCl54ZnzpDlVqbYANP9vMaoT/wvQcf" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+	<script defer src="{% static 'arcamitte/js/arcamitte.js' %}?v=20261205"></script>
 </body>
 </html>

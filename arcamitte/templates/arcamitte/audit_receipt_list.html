@@ -25,38 +25,43 @@
 
 <div class="card shadow-sm border-0 mb-4">
 	<div class="card-body p-3">
-		<form method="get" class="row g-2 align-items-center"
-			  hx-get="{% url 'dashboard:audit_receipt_list' %}"
-			  hx-trigger="input changed delay:250ms from:#receiptSearchInput"
-			  hx-target="#auditReceiptsTableContainer"
-			  hx-select="#auditReceiptsTableContainer"
-			  hx-push-url="true">
-			<div class="col-md-11">
-				<div class="input-group">
-					<span class="input-group-text bg-white"><i data-feather="search" style="width:14px;height:14px;"></i></span>
-					<input type="text" id="receiptSearchInput" name="q" value="{{ query|default:'' }}" aria-label="{% trans 'Buscar recibos de auditoría' %}" class="form-control" placeholder="{% trans 'Buscar por código de recibo, hash SHA-256, operador o justificación legal...' %}" autocomplete="off">
+		<search>
+			<form method="get" class="row g-2 align-items-center"
+				  hx-get="{% url 'dashboard:audit_receipt_list' %}"
+				  hx-trigger="input changed delay:250ms from:#receiptSearchInput"
+				  hx-target="#auditReceiptsTableContainer"
+				  hx-select="#auditReceiptsTableContainer"
+				  hx-indicator="#receiptSearchSpinner"
+				  hx-push-url="true">
+				<div class="col-md-11">
+					<div class="input-group">
+						<span class="input-group-text bg-white"><i data-feather="search" style="width:14px;height:14px;" aria-hidden="true"></i></span>
+						<input type="search" id="receiptSearchInput" name="q" value="{{ query|default:'' }}" aria-label="{% trans 'Buscar recibos de auditoría' %}" class="form-control" placeholder="{% trans 'Buscar por código de recibo, hash SHA-256, operador o justificación legal...' %}" autocomplete="off">
+					</div>
 				</div>
-			</div>
-			<div class="col-md-1">
-				<a href="{% url 'dashboard:audit_receipt_list' %}" class="btn btn-outline-secondary w-100" title="{% trans 'Limpiar' %}">
-					<i data-feather="rotate-ccw" style="width:14px;height:14px;"></i>
-				</a>
-			</div>
-		</form>
+				<div class="col-md-1 d-flex align-items-center gap-2">
+					<a href="{% url 'dashboard:audit_receipt_list' %}" class="btn btn-outline-secondary w-100" title="{% trans 'Limpiar filtros' %}" aria-label="{% trans 'Limpiar filtros' %}">
+						<i data-feather="rotate-ccw" style="width:14px;height:14px;" aria-hidden="true"></i>
+					</a>
+					<progress id="receiptSearchSpinner" class="loading-spinner htmx-indicator" aria-label="{% trans 'Buscando recibos' %}"></progress>
+				</div>
+			</form>
+		</search>
 	</div>
 
 	<div id="auditReceiptsTableContainer">
-	<div class="table-responsive">
+	<div class="table-responsive" tabindex="0" role="region" aria-label="{% trans 'Recibos Oficiales de Exportación' %}">
 		<table class="table table-hover align-middle mb-0">
+			<caption class="visually-hidden">{% trans "Recibos oficiales de exportación forense" %}</caption>
 			<thead>
 				<tr>
-					<th>{% trans "Código de Recibo" %}</th>
-					<th>{% trans "Fecha y Hora (UTC)" %}</th>
-					<th>{% trans "Operador" %}</th>
-					<th>{% trans "Registros" %}</th>
-					<th>{% trans "Hash SHA-256 del Archivo Exportado" %}</th>
-					<th>{% trans "Justificación / Motivo Legal" %}</th>
-					<th class="text-end">{% trans "Acciones" %}</th>
+					<th scope="col">{% trans "Código de Recibo" %}</th>
+					<th scope="col">{% trans "Fecha y Hora (UTC)" %}</th>
+					<th scope="col">{% trans "Operador" %}</th>
+					<th scope="col">{% trans "Registros" %}</th>
+					<th scope="col">{% trans "Hash SHA-256 del Archivo Exportado" %}</th>
+					<th scope="col">{% trans "Justificación / Motivo Legal" %}</th>
+					<th scope="col" class="text-end">{% trans "Acciones" %}</th>
 				</tr>
 			</thead>
 			<tbody>

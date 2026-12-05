@@ -49,25 +49,25 @@
 	<div class="col-12 col-xl-6">
 		<div class="card h-100">
 			<div class="card-header">
-				<h5 class="card-title mb-0">{% trans "Metadatos Criptográficos" %}</h5>
+				<h2 class="h5 card-title mb-0">{% trans "Metadatos Criptográficos" %}</h2>
 			</div>
 			<div class="card-body">
 				<table class="table table-sm">
 					<tbody>
 						<tr>
-							<th style="width: 35%;">{% trans "Hash SHA-256:" %}</th>
+							<th scope="row" style="width: 35%;">{% trans "Hash SHA-256:" %}</th>
 							<td class="font-mono small text-break text-primary">{{ doc.file_hash }}</td>
 						</tr>
 						<tr>
-							<th>{% trans "Tamaño Original:" %}</th>
+							<th scope="row">{% trans "Tamaño Original:" %}</th>
 							<td>{{ doc.file_size|filesizeformat }} ({{ doc.file_size }} bytes)</td>
 						</tr>
 						<tr>
-							<th>{% trans "Tipo MIME:" %}</th>
+							<th scope="row">{% trans "Tipo MIME:" %}</th>
 							<td><code>{{ doc.mime_type|default:"application/octet-stream" }}</code></td>
 						</tr>
 						<tr>
-							<th>{% trans "UO Emisora:" %}</th>
+							<th scope="row">{% trans "UO Emisora:" %}</th>
 							<td>
 								{% if doc.origin_uo %}
 									<span class="badge bg-primary">{{ doc.origin_uo.alias }}</span> - {{ doc.origin_uo.name }}
@@ -77,7 +77,7 @@
 							</td>
 						</tr>
 						<tr>
-							<th>{% trans "UO Receptora:" %}</th>
+							<th scope="row">{% trans "UO Receptora:" %}</th>
 							<td>
 								{% if doc.target_uo %}
 									<span class="badge bg-info text-white">{{ doc.target_uo.alias }}</span> - {{ doc.target_uo.name }}
@@ -87,23 +87,23 @@
 							</td>
 						</tr>
 						<tr>
-							<th>{% trans "Política Destrucción:" %}</th>
+							<th scope="row">{% trans "Política Destrucción:" %}</th>
 							<td>
 								<strong>{{ doc.get_burn_policy_display }}</strong>
 							</td>
 						</tr>
 						<tr>
-							<th>{% trans "Fecha de Registro:" %}</th>
+							<th scope="row">{% trans "Fecha de Registro:" %}</th>
 							<td>{{ doc.created_at|date:"d/m/Y H:i:s" }}</td>
 						</tr>
 						<tr>
-							<th>{% trans "Fecha de Caducidad:" %}</th>
+							<th scope="row">{% trans "Fecha de Caducidad:" %}</th>
 							<td class="{% if doc.is_expired %}text-danger fw-bold{% endif %}">
 								{{ doc.expires_at|date:"d/m/Y H:i:s"|default:"-" }}
 							</td>
 						</tr>
 						<tr>
-							<th>{% trans "Fichero en Disco:" %}</th>
+							<th scope="row">{% trans "Fichero en Disco:" %}</th>
 							<td>
 								{% if file_exists_on_disk %}
 									<div class="d-flex align-items-center flex-wrap gap-2">
@@ -118,7 +118,7 @@
 									</div>
 								{% else %}
 									<span class="badge bg-secondary">
-										<i data-feather="flame" style="width:12px;height:12px;" class="me-1"></i> {% trans "Destruido" %}
+										<i data-feather="zap" style="width:12px;height:12px;" class="me-1" aria-hidden="true"></i> {% trans "Destruido" %}
 									</span>
 								{% endif %}
 							</td>
@@ -139,19 +139,20 @@
 	<div class="col-12 col-xl-6">
 		<div class="card h-100">
 			<div class="card-header">
-				<h5 class="card-title mb-0">{% trans "Destinatarios y Canjes" %}</h5>
+				<h2 class="h5 card-title mb-0" id="recipientsCaption">{% trans "Destinatarios y Canjes" %}</h2>
 			</div>
 			<div class="card-body">
 				<p class="small text-muted mb-3">
 					{% trans "Estado de entrega y canje por cada dirección autorizada:" %}
 				</p>
-				<div class="table-responsive">
+				<div class="table-responsive" tabindex="0" role="region" aria-labelledby="recipientsCaption">
 					<table class="table table-hover table-sm">
+						<caption class="visually-hidden">{% trans "Destinatarios y Canjes" %}</caption>
 						<thead>
 							<tr>
-								<th>{% trans "Correo Electrónico" %}</th>
-								<th>{% trans "Estado" %}</th>
-								<th class="d-none d-md-table-cell">{% trans "Detalles" %}</th>
+								<th scope="col">{% trans "Correo Electrónico" %}</th>
+								<th scope="col">{% trans "Estado" %}</th>
+								<th scope="col" class="d-none d-md-table-cell">{% trans "Detalles" %}</th>
 							</tr>
 						</thead>
 						<tbody>
@@ -187,13 +188,37 @@
 				</div>
 
 				<div class="mt-4 p-3 bg-light rounded-3 border">
-					<h6 class="fw-bold text-dark mb-2 d-flex align-items-center gap-2 small">
-						<i data-feather="external-link" style="width:14px;height:14px;" class="text-primary"></i>
+					<h3 class="fw-bold text-dark mb-2 d-flex align-items-center gap-2 small">
+						<i data-feather="external-link" style="width:14px;height:14px;" class="text-primary" aria-hidden="true"></i>
 						{% trans "Instrucciones de Descarga para el Destinatario" %}
-					</h6>
-					<div class="bg-white p-2 rounded border small">
-						<div><strong>{% trans "Portal:" %}</strong> <span class="text-primary">{{ public_request_url }}</span></div>
-						<div><strong>{% trans "Hash Identificador:" %}</strong> <code class="font-mono text-dark">{{ doc.file_hash }}</code></div>
+					</h3>
+					<div class="bg-white p-3 rounded border small d-flex flex-column gap-2">
+						<div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+							<div class="text-break">
+								<strong>{% trans "Portal:" %}</strong>
+								<span id="docPublicUrlText" class="text-primary">{{ public_request_url }}</span>
+							</div>
+							<div class="d-inline-flex align-items-center gap-2">
+								<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" data-copy-target="docPublicUrlText" data-copy-status="docPublicUrlCopyStatus" aria-label="{% trans 'Copiar enlace del portal público' %}">
+									<i data-feather="copy" style="width:13px;height:13px;" aria-hidden="true"></i>
+									<span>{% trans "Copiar URL" %}</span>
+								</button>
+								<span id="docPublicUrlCopyStatus" class="arca-copy-status text-success" role="status" aria-live="polite"></span>
+							</div>
+						</div>
+						<div class="d-flex align-items-center justify-content-between gap-2 flex-wrap pt-2 border-top">
+							<div class="text-break">
+								<strong>{% trans "Hash Identificador:" %}</strong>
+								<code id="docHashCopyText" class="font-mono text-dark user-select-all">{{ doc.file_hash }}</code>
+							</div>
+							<div class="d-inline-flex align-items-center gap-2">
+								<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" data-copy-target="docHashCopyText" data-copy-status="docHashCopyStatus" aria-label="{% trans 'Copiar hash SHA-256 del documento' %}">
+									<i data-feather="copy" style="width:13px;height:13px;" aria-hidden="true"></i>
+									<span>{% trans "Copiar Hash" %}</span>
+								</button>
+								<span id="docHashCopyStatus" class="arca-copy-status text-success" role="status" aria-live="polite"></span>
+							</div>
+						</div>
 					</div>
 				</div>
 			</div>
@@ -203,18 +228,19 @@
 
 <div class="card">
 	<div class="card-header d-flex justify-content-between align-items-center">
-		<h5 class="card-title mb-0">{% trans "Trazabilidad Forense e Historial de Auditoría" %}</h5>
+		<h2 class="h5 card-title mb-0" id="docAuditCaption">{% trans "Trazabilidad Forense e Historial de Auditoría" %}</h2>
 		<span class="badge bg-light text-dark border">{{ access_logs|length }} {% trans "eventos" %}</span>
 	</div>
-	<div class="table-responsive">
+	<div class="table-responsive" tabindex="0" role="region" aria-labelledby="docAuditCaption">
 		<table class="table table-hover align-middle mb-0">
+			<caption class="visually-hidden">{% trans "Trazabilidad Forense e Historial de Auditoría" %}</caption>
 			<thead>
 				<tr>
-					<th>{% trans "Fecha y Hora" %}</th>
-					<th>{% trans "Acción" %}</th>
-					<th>{% trans "Dirección IP" %}</th>
-					<th>{% trans "Solicitante / Actor" %}</th>
-					<th>{% trans "Detalles" %}</th>
+					<th scope="col">{% trans "Fecha y Hora" %}</th>
+					<th scope="col">{% trans "Acción" %}</th>
+					<th scope="col">{% trans "Dirección IP" %}</th>
+					<th scope="col">{% trans "Solicitante / Actor" %}</th>
+					<th scope="col">{% trans "Detalles" %}</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -255,7 +281,7 @@
 						<i data-feather="alert-octagon"></i>
 						{% trans "Consumo Destructivo: Descargar y Destruir Archivo" %}
 					</h5>
-					<button type="button" class="btn-close btn-close-white" data-arca-dismiss="modal" aria-label="Close"></button>
+					<button type="button" class="btn-close btn-close-white" data-arca-dismiss="modal" aria-label="{% trans 'Cerrar diálogo' %}"></button>
 				</div>
 				<div class="modal-body">
 					<div class="alert alert-warning border-0 small mb-3">

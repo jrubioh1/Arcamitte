@@ -18,47 +18,52 @@
 
 <div class="card mb-4">
 	<div class="card-body p-3">
-		<form method="get" class="row g-2 align-items-center"
-			  hx-get="{% url 'dashboard:document_list' %}"
-			  hx-trigger="input changed delay:250ms from:#docSearchInput, change from:#docStatusSelect"
-			  hx-target="#documentsTableContainer"
-			  hx-select="#documentsTableContainer"
-			  hx-push-url="true">
-			<div class="col-md-7">
-				<div class="input-group">
-					<span class="input-group-text bg-white"><i data-feather="search" style="width:14px;height:14px;"></i></span>
-					<input type="text" id="docSearchInput" name="q" value="{{ query|default:'' }}" aria-label="{% trans 'Buscar documentos' %}" class="form-control" placeholder="{% trans 'Buscar por nombre, hash SHA-256 o descripción...' %}" autocomplete="off">
+		<search>
+			<form method="get" class="row g-2 align-items-center"
+				  hx-get="{% url 'dashboard:document_list' %}"
+				  hx-trigger="input changed delay:250ms from:#docSearchInput, change from:#docStatusSelect"
+				  hx-target="#documentsTableContainer"
+				  hx-select="#documentsTableContainer"
+				  hx-indicator="#docSearchSpinner"
+				  hx-push-url="true">
+				<div class="col-md-7">
+					<div class="input-group">
+						<span class="input-group-text bg-white"><i data-feather="search" style="width:14px;height:14px;" aria-hidden="true"></i></span>
+						<input type="search" id="docSearchInput" name="q" value="{{ query|default:'' }}" aria-label="{% trans 'Buscar documentos' %}" class="form-control" placeholder="{% trans 'Buscar por nombre, hash SHA-256 o descripción...' %}" autocomplete="off">
+					</div>
 				</div>
-			</div>
-			<div class="col-md-4">
-				<select id="docStatusSelect" name="status" aria-label="{% trans 'Filtrar por estado del documento' %}" class="form-select arca-searchable-select" data-placeholder="{% trans 'Todos los estados' %}">
-					<option value="">-- {% trans "Todos los estados" %} --</option>
-					<option value="active" {% if status_filter == 'active' %}selected{% endif %}>{% trans "Activos (Pendientes de canje)" %}</option>
-					<option value="consumed" {% if status_filter == 'consumed' %}selected{% endif %}>{% trans "Consumidos (Destruidos en disco)" %}</option>
-					<option value="expired" {% if status_filter == 'expired' %}selected{% endif %}>{% trans "Caducados / Bloqueados" %}</option>
-				</select>
-			</div>
-			<div class="col-md-1">
-				<a href="{% url 'dashboard:document_list' %}" class="btn btn-outline-secondary w-100" title="{% trans 'Limpiar' %}">
-					<i data-feather="rotate-ccw" style="width:14px;height:14px;"></i>
-				</a>
-			</div>
-		</form>
+				<div class="col-md-4">
+					<select id="docStatusSelect" name="status" aria-label="{% trans 'Filtrar por estado del documento' %}" class="form-select arca-searchable-select" data-placeholder="{% trans 'Todos los estados' %}">
+						<option value="">-- {% trans "Todos los estados" %} --</option>
+						<option value="active" {% if status_filter == 'active' %}selected{% endif %}>{% trans "Activos (Pendientes de canje)" %}</option>
+						<option value="consumed" {% if status_filter == 'consumed' %}selected{% endif %}>{% trans "Consumidos (Destruidos en disco)" %}</option>
+						<option value="expired" {% if status_filter == 'expired' %}selected{% endif %}>{% trans "Caducados / Bloqueados" %}</option>
+					</select>
+				</div>
+				<div class="col-md-1 d-flex align-items-center gap-2">
+					<a href="{% url 'dashboard:document_list' %}" class="btn btn-outline-secondary w-100" title="{% trans 'Limpiar filtros' %}" aria-label="{% trans 'Limpiar filtros' %}">
+						<i data-feather="rotate-ccw" style="width:14px;height:14px;" aria-hidden="true"></i>
+					</a>
+					<progress id="docSearchSpinner" class="loading-spinner htmx-indicator" aria-label="{% trans 'Cargando documentos' %}"></progress>
+				</div>
+			</form>
+		</search>
 	</div>
 
 	<div id="documentsTableContainer">
-	<div class="table-responsive">
+	<div class="table-responsive" tabindex="0" role="region" aria-label="{% trans 'Listado de Documentos Cifrados' %}">
 		<table class="table table-hover align-middle mb-0">
+			<caption class="visually-hidden">{% trans "Documentos Cifrados en Custodia" %}</caption>
 			<thead>
 				<tr>
-					<th>{% trans "Documento" %}</th>
-					<th>{% trans "Hash SHA-256" %}</th>
-					<th>{% trans "UO Origen" %} &rarr; {% trans "Destino" %}</th>
-					<th>{% trans "Destinatarios" %}</th>
-					<th>{% trans "Política" %}</th>
-					<th>{% trans "Caducidad" %}</th>
-					<th>{% trans "Estado" %}</th>
-					<th class="text-end">{% trans "Acciones" %}</th>
+					<th scope="col">{% trans "Documento" %}</th>
+					<th scope="col">{% trans "Hash SHA-256" %}</th>
+					<th scope="col">{% trans "UO Origen" %} &rarr; {% trans "Destino" %}</th>
+					<th scope="col">{% trans "Destinatarios" %}</th>
+					<th scope="col">{% trans "Política" %}</th>
+					<th scope="col">{% trans "Caducidad" %}</th>
+					<th scope="col">{% trans "Estado" %}</th>
+					<th scope="col" class="text-end">{% trans "Acciones" %}</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -106,12 +111,12 @@
 							{% endif %}
 						</td>
 						<td class="text-end text-nowrap">
-							<a href="{% url 'dashboard:document_detail' doc.file_hash %}" class="btn btn-sm btn-outline-primary" title="{% trans 'Detalle y Auditoría' %}">
-								<i data-feather="eye" style="width:14px;height:14px;"></i>
+							<a href="{% url 'dashboard:document_detail' doc.file_hash %}" class="btn btn-sm btn-outline-primary" title="{% trans 'Detalle y Auditoría' %}" aria-label="{% blocktrans with name=doc.original_filename %}Detalle y auditoría de {{ name }}{% endblocktrans %}">
+								<i data-feather="eye" style="width:14px;height:14px;" aria-hidden="true"></i>
 							</a>
 							{% if doc.id in terminable_doc_ids and doc.is_active and not doc.is_consumed and not doc.is_expired %}
-								<a href="{% url 'dashboard:document_terminate' doc.file_hash %}" class="btn btn-sm btn-outline-danger ms-1" title="{% trans 'Terminar y Destruir' %}">
-									<i data-feather="trash-2" style="width:14px;height:14px;"></i>
+								<a href="{% url 'dashboard:document_terminate' doc.file_hash %}" class="btn btn-sm btn-outline-danger ms-1" title="{% trans 'Terminar y Destruir' %}" aria-label="{% blocktrans with name=doc.original_filename %}Terminar y destruir {{ name }}{% endblocktrans %}">
+									<i data-feather="trash-2" style="width:14px;height:14px;" aria-hidden="true"></i>
 								</a>
 							{% endif %}
 						</td>

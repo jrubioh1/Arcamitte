@@ -187,46 +187,51 @@
 		</ul>
 	</div>
 	<div class="card-body py-3">
-		<form method="get" class="row g-2 align-items-center"
-			  hx-get="{% url 'dashboard:2fa_governance' %}"
-			  hx-trigger="keyup changed delay:350ms from:#totpSearchInput"
-			  hx-target="#totpGovernanceTableContainer"
-			  hx-select="#totpGovernanceTableContainer">
-			{% if status_filter %}
-				<input type="hidden" name="status" value="{{ status_filter }}">
-			{% endif %}
-			<div class="col-12 col-md-6 col-lg-5">
-				<div class="input-group input-group-sm">
-					<span class="input-group-text bg-light text-muted border-end-0">
-						<i data-feather="search" style="width:14px;height:14px;"></i>
-					</span>
-					<input type="text"
-						   id="totpSearchInput"
-						   name="q"
-						   aria-label="{% trans 'Buscar usuario en gobernanza 2FA' %}"
-						   class="form-control border-start-0"
-						   placeholder="{% trans 'Buscar por usuario, correo o nombre...' %}"
-						   value="{{ search_query }}"
-						   autocomplete="off">
+		<search>
+			<form method="get" class="row g-2 align-items-center"
+				  hx-get="{% url 'dashboard:2fa_governance' %}"
+				  hx-trigger="input changed delay:300ms from:#totpSearchInput"
+				  hx-target="#totpGovernanceTableContainer"
+				  hx-select="#totpGovernanceTableContainer"
+				  hx-indicator="#totpSearchSpinner">
+				{% if status_filter %}
+					<input type="hidden" name="status" value="{{ status_filter }}">
+				{% endif %}
+				<div class="col-12 col-md-6 col-lg-5 d-flex align-items-center gap-2">
+					<div class="input-group input-group-sm">
+						<span class="input-group-text bg-light text-muted border-end-0">
+							<i data-feather="search" style="width:14px;height:14px;" aria-hidden="true"></i>
+						</span>
+						<input type="search"
+							   id="totpSearchInput"
+							   name="q"
+							   aria-label="{% trans 'Buscar usuario en gobernanza 2FA' %}"
+							   class="form-control border-start-0"
+							   placeholder="{% trans 'Buscar por usuario, correo o nombre...' %}"
+							   value="{{ search_query }}"
+							   autocomplete="off">
+					</div>
+					<progress id="totpSearchSpinner" class="loading-spinner htmx-indicator" aria-label="{% trans 'Buscando usuarios' %}"></progress>
 				</div>
-			</div>
-		</form>
+			</form>
+		</search>
 	</div>
 </div>
 
 <!-- Tabla de Gobernanza 2FA -->
 <div id="totpGovernanceTableContainer" class="card shadow-sm border">
-	<div class="table-responsive">
+	<div class="table-responsive" tabindex="0" role="region" aria-label="{% trans 'Tabla de Gobernanza 2FA' %}">
 		<table class="table table-hover align-middle mb-0">
+			<caption class="visually-hidden">{% trans "Estado de segundo factor por usuario" %}</caption>
 			<thead class="table-light">
 				<tr>
-					<th>{% trans "Usuario" %}</th>
-					<th>{% trans "Nombre / Correo" %}</th>
-					<th>{% trans "Unidades Organizativas (Roles)" %}</th>
-					<th>{% trans "Nivel de Privilegios" %}</th>
-					<th>{% trans "Estado 2FA" %}</th>
-					<th>{% trans "Exigencia Individual" %}</th>
-					<th class="text-end">{% trans "Acciones Administrativas" %}</th>
+					<th scope="col">{% trans "Usuario" %}</th>
+					<th scope="col">{% trans "Nombre / Correo" %}</th>
+					<th scope="col">{% trans "Unidades Organizativas (Roles)" %}</th>
+					<th scope="col">{% trans "Nivel de Privilegios" %}</th>
+					<th scope="col">{% trans "Estado 2FA" %}</th>
+					<th scope="col">{% trans "Exigencia Individual" %}</th>
+					<th scope="col" class="text-end">{% trans "Acciones Administrativas" %}</th>
 				</tr>
 			</thead>
 			<tbody>
@@ -302,51 +307,21 @@
 						</td>
 						<td class="text-end text-nowrap">
 							{% if item.is_enabled %}
-								<button type="button" class="btn btn-sm btn-outline-danger d-inline-flex align-items-center gap-1" data-arca-toggle="modal" data-arca-target="#reset2faModal{{ item.user.id }}" title="{% trans 'Resetear credenciales 2FA' %}">
-									<i data-feather="refresh-cw" style="width:13px;height:13px;"></i>
+								<button type="button"
+								        class="btn btn-sm btn-outline-danger d-inline-flex align-items-center gap-1"
+								        title="{% trans 'Resetear credenciales 2FA' %}"
+								        aria-label="{% blocktrans with username=item.user.username %}Resetear credenciales 2FA de {{ username }}{% endblocktrans %}"
+								        data-confirm-action="{% url 'dashboard:user_reset_2fa' item.user.id %}"
+								        data-confirm-next="{{ request.get_full_path }}"
+								        data-confirm-title="{% trans 'Reseteo Administrativo de Segundo Factor' %}"
+								        data-confirm-body="{% blocktrans with username=item.user.username %}¿Confirma el reseteo del autenticador 2FA para {{ username }}?{% endblocktrans %}"
+								        data-confirm-subtext="{% trans 'Se desvinculará de inmediato el dispositivo móvil actual y se destruirán sus códigos de recuperación. En su siguiente acceso, si el 2FA le es obligatorio, se le requerirá vincular un nuevo autenticador.' %}"
+								        data-confirm-reason="optional"
+								        data-confirm-reason-label="{% trans 'Motivo o Registro del Incidente' %}"
+								        data-confirm-submit="{% trans 'Confirmar Reseteo' %}">
+									<i data-feather="refresh-cw" style="width:13px;height:13px;" aria-hidden="true"></i>
 									<span>{% trans "Resetear 2FA" %}</span>
 								</button>
-
-								<!-- Modal de Reseteo 2FA -->
-								<div class="modal fade" id="reset2faModal{{ item.user.id }}" tabindex="-1" aria-labelledby="reset2faModalLabel{{ item.user.id }}" aria-hidden="true">
-									<div class="modal-dialog text-start">
-										<div class="modal-content border-0 shadow">
-											<form method="post" action="{% url 'dashboard:user_reset_2fa' item.user.id %}">
-												{% csrf_token %}
-												<input type="hidden" name="next" value="{{ request.get_full_path }}">
-												<div class="modal-header bg-danger text-white">
-													<h5 class="modal-title fs-6 fw-bold d-flex align-items-center gap-2" id="reset2faModalLabel{{ item.user.id }}">
-														<i data-feather="refresh-cw"></i>
-														{% trans "Reseteo Administrativo de Segundo Factor" %}
-													</h5>
-													<button type="button" class="btn-close btn-close-white" data-arca-dismiss="modal" aria-label="Close"></button>
-												</div>
-												<div class="modal-body">
-													<p class="mb-2">
-														{% trans "¿Confirma el reseteo del autenticador 2FA para" %}
-														<strong class="font-mono text-dark">{{ item.user.username }}</strong>?
-													</p>
-													<p class="small text-muted mb-3">
-														{% trans "Se desvinculará de inmediato el dispositivo móvil actual y se destruirán sus códigos de recuperación. En su siguiente acceso, si el 2FA le es obligatorio, se le requerirá vincular un nuevo autenticador." %}
-													</p>
-													<div class="mb-3">
-														<label for="resetReason{{ item.user.id }}" class="form-label fw-bold small">
-															{% trans "Motivo o Registro del Incidente" %}
-														</label>
-														<input type="text" name="reason" id="resetReason{{ item.user.id }}" class="form-control form-control-sm" placeholder="{% trans 'Ej: Dispositivo móvil extraviado o restaurado de fábrica...' %}">
-													</div>
-												</div>
-												<div class="modal-footer bg-light">
-													<button type="button" class="btn btn-light border" data-arca-dismiss="modal">{% trans "Cancelar" %}</button>
-													<button type="submit" class="btn btn-danger d-inline-flex align-items-center gap-1">
-														<i data-feather="refresh-cw" style="width:14px;height:14px;"></i>
-														<span>{% trans "Confirmar Reseteo" %}</span>
-													</button>
-												</div>
-											</form>
-										</div>
-									</div>
-								</div>
 							{% else %}
 								<span class="text-muted small">&mdash;</span>
 							{% endif %}

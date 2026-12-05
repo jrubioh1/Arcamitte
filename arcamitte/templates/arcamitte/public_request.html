@@ -4,12 +4,26 @@
 {% block title %}{% trans "Solicitar Documento" %} | Arcamitte{% endblock %}
 
 {% block content %}
+<nav aria-label="{% trans 'Progreso de descarga' %}">
+    <ol class="arca-stepper">
+        <li class="arca-stepper-item" aria-current="step">
+            <span class="arca-stepper-num" aria-hidden="true">1</span>
+            <span>{% trans "Solicitar código OTP" %}</span>
+        </li>
+        <li class="text-muted" aria-hidden="true">&rarr;</li>
+        <li class="arca-stepper-item">
+            <span class="arca-stepper-num" aria-hidden="true">2</span>
+            <span>{% trans "Verificar y descargar" %}</span>
+        </li>
+    </ol>
+</nav>
+
 <div class="card shadow-sm border-0 mb-4">
     <div class="card-header bg-transparent border-bottom p-4">
-        <div class="d-flex justify-content-between align-items-center">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
             <div class="d-flex align-items-center gap-3">
                 <div class="p-2 bg-primary-subtle rounded-3 text-primary d-flex align-items-center justify-content-center" style="width: 44px; height: 44px;">
-                    <i data-feather="file-text" style="width:22px;height:22px;"></i>
+                    <i data-feather="file-text" style="width:22px;height:22px;" aria-hidden="true"></i>
                 </div>
                 <div>
                     <h1 class="h5 fw-bold mb-0 text-dark">{% trans "Descarga Segura de Documentos" %}</h1>
@@ -17,7 +31,7 @@
                 </div>
             </div>
             <span class="badge bg-primary-subtle text-primary border border-primary-subtle px-3 py-2 rounded-pill">
-                <i data-feather="shield" style="width:12px;height:12px;" class="me-1"></i> {% trans "Acceso Seguro" %}
+                <i data-feather="shield" style="width:12px;height:12px;" class="me-1" aria-hidden="true"></i> {% trans "Acceso Seguro" %}
             </span>
         </div>
     </div>
@@ -29,47 +43,49 @@
 
         {% if form.non_field_errors %}
             <div class="alert alert-danger alert-dismissible fade show border-0 shadow-sm" role="alert">
-                {% for error in form.non_field_errors %}
-                    <div class="small">{{ error }}</div>
-                {% endfor %}
-                <button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="Close"></button>
+                <div>
+                    {% for error in form.non_field_errors %}
+                        <div class="small">{{ error }}</div>
+                    {% endfor %}
+                </div>
+                <button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="{% trans 'Cerrar aviso' %}"></button>
             </div>
         {% endif %}
 
-        <form method="POST" autocomplete="off">
+        <form method="POST" data-loading-form="1" id="publicRequestForm">
             {% csrf_token %}
 
             <div class="mb-3">
                 <label for="{{ form.file_hash.id_for_label }}" class="form-label fw-semibold small">
-                    <i data-feather="hash" style="width:14px;height:14px;" class="me-1 text-primary"></i>
-                    {{ form.file_hash.label }} <span class="text-danger">*</span>
+                    <i data-feather="hash" style="width:14px;height:14px;" class="me-1 text-primary" aria-hidden="true"></i>
+                    {{ form.file_hash.label }} <span class="text-danger" aria-hidden="true">*</span>
                 </label>
                 {{ form.file_hash }}
                 {% if form.file_hash.errors %}
-                    <div class="text-danger small mt-1">
+                    <div id="fileHashError" class="text-danger small mt-1" role="alert">
                         {{ form.file_hash.errors.0 }}
                     </div>
                 {% endif %}
-                <div class="form-text text-muted small">{{ form.file_hash.help_text }}</div>
+                <div id="fileHashHelp" class="form-text text-muted small">{{ form.file_hash.help_text }}</div>
             </div>
 
             <div class="mb-4">
                 <label for="{{ form.email.id_for_label }}" class="form-label fw-semibold small">
-                    <i data-feather="mail" style="width:14px;height:14px;" class="me-1 text-primary"></i>
-                    {{ form.email.label }} <span class="text-danger">*</span>
+                    <i data-feather="mail" style="width:14px;height:14px;" class="me-1 text-primary" aria-hidden="true"></i>
+                    {{ form.email.label }} <span class="text-danger" aria-hidden="true">*</span>
                 </label>
                 {{ form.email }}
                 {% if form.email.errors %}
-                    <div class="text-danger small mt-1">
+                    <div id="emailError" class="text-danger small mt-1" role="alert">
                         {{ form.email.errors.0 }}
                     </div>
                 {% endif %}
-                <div class="form-text text-muted small">{{ form.email.help_text }}</div>
+                <div id="emailHelp" class="form-text text-muted small">{{ form.email.help_text }}</div>
             </div>
 
             <div class="d-grid mt-4">
-                <button type="submit" class="btn btn-primary py-2 fw-semibold d-flex align-items-center justify-content-center gap-2">
-                    <i data-feather="send" style="width:16px;height:16px;"></i>
+                <button type="submit" class="btn btn-primary py-2 fw-semibold d-flex align-items-center justify-content-center gap-2" data-loading-label="{% trans 'Enviando código de verificación...' %}">
+                    <i data-feather="send" style="width:16px;height:16px;" aria-hidden="true"></i>
                     <span>{% trans "Solicitar código de verificación" %}</span>
                 </button>
             </div>
@@ -82,15 +98,33 @@ document.addEventListener("DOMContentLoaded", function() {
     try {
         localStorage.removeItem("arcamitte_remembered_email");
     } catch (e) {}
-    const form = document.querySelector("form");
-    if (form) {
-        form.reset();
+
+    const hashInput = document.getElementById("file_hash");
+    const emailInput = document.getElementById("email");
+
+    if (hashInput) {
+        const hasErr = Boolean(document.getElementById("fileHashError"));
+        hashInput.setAttribute("aria-describedby", hasErr ? "fileHashError fileHashHelp" : "fileHashHelp");
+        if (hasErr) hashInput.setAttribute("aria-invalid", "true");
+
+        // Evita truncamiento silencioso si el usuario pega un hash con espacios/saltos de línea
+        hashInput.addEventListener("paste", function(e) {
+            const pasted = (e.clipboardData || window.clipboardData)?.getData("text");
+            if (pasted) {
+                const cleaned = pasted.replace(/\s+/g, "").toLowerCase();
+                if (cleaned !== pasted) {
+                    e.preventDefault();
+                    hashInput.value = cleaned.slice(0, 64);
+                    hashInput.dispatchEvent(new Event("input", { bubbles: true }));
+                }
+            }
+        });
     }
-});
-window.addEventListener("pageshow", function(event) {
-    const form = document.querySelector("form");
-    if (form) {
-        form.reset();
+
+    if (emailInput) {
+        const hasErr = Boolean(document.getElementById("emailError"));
+        emailInput.setAttribute("aria-describedby", hasErr ? "emailError emailHelp" : "emailHelp");
+        if (hasErr) emailInput.setAttribute("aria-invalid", "true");
     }
 });
 </script>
