@@ -512,6 +512,9 @@ cp .env.example .env
 | `ARCAMITTE_RFC3161_TSA_URL` | Endpoint HTTP de la Autoridad de Sellado de Tiempo cualificada RFC 3161. | `https://timestamp.digicert.com` |
 | `ARCAMITTE_RFC3161_TIMEOUT` | Timeout en segundos para la conexión con el servidor TSA. | `10` |
 | `EMAIL_BACKEND` | Driver de correo. `console` para desarrollo, `smtp` para producción. | `django.core.mail.backends.console.EmailBackend` |
+| `ARCAMITTE_CACHE_BACKEND` | Backend de caché de Django (`locmem` en local/tests; `redis` recomendado en producción multi-worker y preconfigurado en Docker). | `locmem` |
+| `ARCAMITTE_REDIS_URL` | URI de conexión a Redis (obligatoria en modo fail-closed cuando `ARCAMITTE_CACHE_BACKEND=redis`). | `redis://:<REDIS_PASSWORD>@redis:6379/1` |
+| `ARCAMITTE_CACHE_KEY_PREFIX` | Prefijo de espacio de nombres para las claves almacenadas en caché. | `arcamitte` |
 
 ### 5.4 Inicialización de la Base de Datos y Creación de Superusuario
 
@@ -625,3 +628,8 @@ server {
 
 #### 3. Rotación de Claves KEK
 El sistema admite rotación de claves maestras sin pérdida de servicio configurando listas de claves separadas por coma en `ARCAMITTE_FERNET_KEYS`. La primera clave se utilizará para cifrar nuevas DEKs, mientras que las subsiguientes permitirán descifrar DEKs previamente generadas.
+
+#### 4. Caché Compartida Multi-Worker (Redis vs. `LocMemCache`)
+- **En desarrollo local y tests** no se necesita Redis: el sistema usa `ARCAMITTE_CACHE_BACKEND=locmem` por defecto.
+- **En Docker (`docker-compose.yml`)** Redis 7 ya viene integrado en red interna y configurado automáticamente (`ARCAMITTE_CACHE_BACKEND=redis` y `ARCAMITTE_REDIS_URL`) con el driver `redis==5.3.1` instalado en el `Dockerfile`.
+- **En producción sin Docker con múltiples workers Gunicorn** se recomienda igualmente activar Redis para compartir entre procesos el throttling de `APITokenRateThrottle`, el límite OTP por correo y la caché de `IPBanMiddleware`. Dado que `redis` no figura en `pyproject.toml`, debe instalarse en el entorno de producción (`pip install "redis==5.3.1"`) junto con `gunicorn` y `psycopg[binary]`, y configurar `ARCAMITTE_CACHE_BACKEND=redis` y `ARCAMITTE_REDIS_URL` (su omisión con `redis` bloquea el arranque con `ImproperlyConfigured`; mantener `locmem` con `DEBUG=False` registra un aviso de seguridad).

@@ -180,6 +180,8 @@ ARCAMITTE_EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend
 ARCAMITTE_FERNET_KEY=TU_CLAVE_GENERADA_AQUI=
 ```
 
+> **Nota sobre caché en local:** En desarrollo local y tests **no es necesario Redis**. Por defecto `ARCAMITTE_CACHE_BACKEND` utiliza `locmem` (`django.core.cache.backends.locmem.LocMemCache`), manteniendo la caché en memoria del proceso Django.
+
 ### Paso 4: Inicializar la Base de Datos y el Entorno Staging
 El microservicio incluye un comando idempotente de arranque que crea la base de datos, aplica migraciones, provisiona la malla inicial de UOs (Seguridad, RRHH, Finanzas, Legal), crea el usuario superadministrador y prepara documentos de prueba:
 
@@ -227,6 +229,20 @@ docker compose --profile s3 --profile av up -d --build
 - **API M2M Zero-Trust:** Validación estricta de `scopes`, IP allowlist CIDR opcional y `APITokenRateThrottle` compartido vía Redis.
 - **Hardening Perimetral y Fail-Secure:** `DEBUG=False` por defecto, validación obligatoria de `SECRET_KEY`, `ALLOWED_HOSTS`, `ARCAMITTE_FERNET_KEYS` y `ARCAMITTE_BASE_URL` HTTPS; cabeceras `CSP`, `Permissions-Policy`, `HSTS`, `CORP`; marca de agua PDF en modo fail-closed antes del burn; verificación criptográfica CMS/PKCS#7 en RFC 3161.
 - **Endurecimiento de Contenedores (CIS Docker Benchmark):** `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs` noexec/nosuid, límites de RAM/CPU/PIDs y red interna aislada (`arcamitte_internal`).
+
+### Caché Multi-Worker y Uso de Redis (Docker vs. Local / Sin Docker)
+
+La caché de Django (`config/settings.py` → `build_cache_config`) respalda el estado compartido de **`APITokenRateThrottle`**, el límite de solicitudes OTP por destinatario (`ARCAMITTE_OTP_EMAIL_LIMIT_PER_MINUTE`) y el caché perimetral de **`IPBanMiddleware`**:
+
+| Entorno | Backend (`ARCAMITTE_CACHE_BACKEND`) | Comportamiento y Requisitos |
+| :--- | :--- | :--- |
+| **Desarrollo local / Tests** | `locmem` *(por defecto)* | Usa `LocMemCache` en memoria del proceso. **No requiere Redis** ni instalar el paquete `redis`. |
+| **Docker (`docker-compose.yml`)** | `redis` *(preconfigurado)* | El `Dockerfile` instala `redis==5.3.1`, `docker-compose.yml` levanta `redis:7-alpine` autenticado con `REDIS_PASSWORD` en red interna y configura `ARCAMITTE_REDIS_URL` automáticamente. |
+| **Producción sin Docker (multi-worker)** | `redis` *(recomendado)* | Debe instalarse el cliente Python `redis` aparte (junto con `gunicorn`/`psycopg`, ya que solo se instalan en `Dockerfile` y no en `pyproject.toml`) y definir `ARCAMITTE_CACHE_BACKEND=redis`, `ARCAMITTE_REDIS_URL` y opcionalmente `ARCAMITTE_CACHE_KEY_PREFIX`. |
+
+- **Validación fail-secure al arranque:**
+  - Si `ARCAMITTE_CACHE_BACKEND=redis` y `ARCAMITTE_REDIS_URL` está vacío, o si se especifica un backend no soportado (distinto de `redis` o `locmem`), Django aborta el arranque con `ImproperlyConfigured`.
+  - Si se ejecuta con `DEBUG=False` y `ARCAMITTE_CACHE_BACKEND=locmem`, la aplicación arranca pero emite un aviso de seguridad (`[ARCAMITTE SECURITY WARNING]`) recordando configurar Redis en despliegues multi-worker.
 
 ---
 

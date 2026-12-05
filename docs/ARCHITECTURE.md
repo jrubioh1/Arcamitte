@@ -227,3 +227,22 @@ Para garantizar la no alteración visual del documento confidencial preservando 
   - `/ArcamitteDocHash`: Hash SHA-256 del documento confidencial.
   - `/Producer`: `"Arcamitte Cryptographic Microservice"`
 - **Hardening Anti-DoS:** Límite máximo acotado a 1.000 páginas (`MAX_PDF_PAGES_TO_WATERMARK = 1000`) y captura defensiva de `MemoryError`/`RecursionError`.
+
+---
+
+## 9. Subsistema de Caché (`LocMemCache` vs. Redis Multi-Worker)
+
+La capa de caché (`django.core.cache`, construida mediante `build_cache_config()` en `config/settings.py`) coordina tres controles de seguridad perimetral y anti-abuso:
+
+1. **Throttling de API M2M (`APITokenRateThrottle`):** Cuotas de peticiones por token en `/api/v1/...`.
+2. **Límite de emisión OTP por destinatario:** Control de inundación por correo electrónico (`ARCAMITTE_OTP_EMAIL_LIMIT_PER_MINUTE`).
+3. **Caché de baja latencia de `IPBanMiddleware`:** Respuesta inmediata `403 Forbidden` para IPs baneadas sin consultar la base de datos relacional en cada petición.
+
+### Modos de Operación
+- **Desarrollo local y pruebas (`ARCAMITTE_CACHE_BACKEND=locmem`, valor por defecto):** Utiliza `django.core.cache.backends.locmem.LocMemCache` en la RAM del proceso. No requiere instancia de Redis ni el paquete Python `redis` (que no figura en `pyproject.toml`).
+- **Despliegue Docker (`docker-compose.yml`):** El `Dockerfile` instala `redis==5.3.1` y el stack levanta `redis:7-alpine` aislado en la red interna `arcamitte_internal` (protegido con `REDIS_PASSWORD`, AOF activado y límite `maxmemory=128mb` con política `allkeys-lru`), forzando `ARCAMITTE_CACHE_BACKEND=redis` y `ARCAMITTE_REDIS_URL`.
+- **Producción sin Docker (Gunicorn multi-worker):** Aunque por defecto Redis solo viene cableado en Docker, el soporte es agnóstico del entorno. Para despliegues *bare-metal* o VM con varios workers basta instalar el paquete `redis` (`pip install "redis==5.3.1"`) y declarar `ARCAMITTE_CACHE_BACKEND=redis`, `ARCAMITTE_REDIS_URL` y opcionalmente `ARCAMITTE_CACHE_KEY_PREFIX` (por defecto `arcamitte`).
+
+### Salvaguardas Fail-Secure en Arranque
+- Si `ARCAMITTE_CACHE_BACKEND=redis` y `ARCAMITTE_REDIS_URL` está vacío, o si se indica un backend distinto de `redis`/`locmem`, Django bloquea el arranque lanzando `ImproperlyConfigured`.
+- Si `DEBUG=False` con `ARCAMITTE_CACHE_BACKEND=locmem`, el arranque continúa pero registra `[ARCAMITTE SECURITY WARNING]` advirtiendo que cada worker mantendrá su propia caché aislada.

@@ -392,7 +392,12 @@ Arcamitte aplica una estrategia de defensa en capas (*Defense in Depth*) contra 
 ### Capa 2: Baneo Perimetral de IP de Ultra-Baja Latencia
 - Si una dirección IP sospechosa acumula 10 fallos en 10 minutos (incluso probando nombres de usuario distintos), entra automáticamente en la lista negra (`BannedIP`).
 - **Aceleración en Caché (0 milisegundos de latencia):**  
-  Para evitar que miles de peticiones de un ataque DoS sobrecarguen la base de datos relacional, el middleware `IPBanMiddleware` consulta el estado de la IP en la memoria RAM (`django.core.cache`). Las peticiones bloqueadas reciben un `403 Forbidden` instantáneo sin tocar la base de datos ni consumir CPU.
+  Para evitar que miles de peticiones de un ataque DoS sobrecarguen la base de datos relacional, el middleware `IPBanMiddleware` consulta el estado de la IP en `django.core.cache`. Las peticiones bloqueadas reciben un `403 Forbidden` instantáneo sin tocar la base de datos ni consumir CPU.
+- **Selección de Backend de Caché (`locmem` vs. `redis`):**
+  - **Desarrollo local (`ARCAMITTE_CACHE_BACKEND=locmem`, por defecto):** Utiliza `LocMemCache` en la memoria RAM del proceso Django. No requiere Redis ni dependencias adicionales.
+  - **Docker y Producción Multi-Worker (`ARCAMITTE_CACHE_BACKEND=redis`):** En `docker-compose.yml` viene preconfigurado con `redis:7-alpine` (en red interna `arcamitte_internal`, con contraseña `REDIS_PASSWORD`) y el paquete `redis==5.3.1` instalado en el `Dockerfile`. Esto garantiza que todos los workers de Gunicorn compartan el estado de `IPBanMiddleware`, `APITokenRateThrottle` y el límite OTP por correo (`ARCAMITTE_OTP_EMAIL_LIMIT_PER_MINUTE`).
+  - **Producción sin Docker:** También es compatible fuera de Docker instalando el cliente Python `redis` (no incluido en `pyproject.toml`) y configurando `ARCAMITTE_CACHE_BACKEND=redis`, `ARCAMITTE_REDIS_URL` y opcionalmente `ARCAMITTE_CACHE_KEY_PREFIX`.
+  - **Validación fail-secure (`config/settings.py`):** Si `ARCAMITTE_CACHE_BACKEND=redis` sin `ARCAMITTE_REDIS_URL` (o con un backend no soportado), el servicio detiene el arranque con `ImproperlyConfigured`. Si se usa `locmem` con `DEBUG=False`, se registra un `WARNING` indicando que el estado no se compartirá entre workers.
 
 ---
 
