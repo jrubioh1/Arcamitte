@@ -163,7 +163,9 @@ def validate_production_settings(
 
     parsed_base = urlparse(base_url or "")
     host = (parsed_base.hostname or "").lower()
-    if parsed_base.scheme != "https" or not host or host in ("localhost", "127.0.0.1", "0.0.0.0"):
+    if parsed_base.scheme != "https" or not host or host in (
+        "localhost", "127.0.0.1", "0.0.0.0"  # noqa: S104
+    ):
         raise ImproperlyConfigured(
             "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) ARCAMITTE_BASE_URL debe "
             "configurarse con esquema 'https://' y un dominio público/corporativo real (no localhost)."

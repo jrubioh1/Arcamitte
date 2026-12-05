@@ -111,7 +111,7 @@ class SecurityHardeningAndNonRepudiationTestCase(TestCase):
         login_url = reverse("dashboard:login")
 
         # 5 intentos con clave errónea
-        for i in range(5):
+        for _ in range(5):
             resp = self.client.post(
                 login_url, {"username": "analista_sec", "password": "WrongPassword123!"}
             )

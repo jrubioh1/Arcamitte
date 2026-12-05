@@ -51,8 +51,8 @@ class InternationalizationAndMigrationsCompletenessTests(SimpleTestCase):
                 mode = None
                 msgid_parts = []
                 msgstr_parts = []
-                for l in lines:
-                    l_strip = l.strip()
+                for line in lines:
+                    l_strip = line.strip()
                     if l_strip.startswith("#"):
                         continue
                     if l_strip.startswith("msgid "):

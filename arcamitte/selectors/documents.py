@@ -44,7 +44,7 @@ def get_scoped_documents_for_request(
         if is_global_admin(user):
             return _base_document_queryset().all()
 
-        user_uos = OrganizationalUnit.objects.filter(
+        user_uos = OrganizationalUnit.objects.filter(  # type: ignore[misc]
             memberships__user=user,
             memberships__is_active=True,
             is_active=True,
@@ -76,7 +76,7 @@ def get_active_documents_for_user(
     if is_global_admin(user):
         return qs
 
-    user_uos = OrganizationalUnit.objects.filter(
+    user_uos = OrganizationalUnit.objects.filter(  # type: ignore[misc]
         memberships__user=user,
         memberships__is_active=True,
         is_active=True,
@@ -100,7 +100,7 @@ def get_document_by_hash_for_user(
     if is_global_admin(user):
         return qs.first()
 
-    user_uos = OrganizationalUnit.objects.filter(
+    user_uos = OrganizationalUnit.objects.filter(  # type: ignore[misc]
         memberships__user=user,
         memberships__is_active=True,
         is_active=True,

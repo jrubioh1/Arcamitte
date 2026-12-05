@@ -8,8 +8,6 @@ from typing import Any
 from django.contrib import messages
 from django.contrib.auth import get_user_model, update_session_auth_hash
 from django.contrib.auth import views as auth_views
-
-logger = logging.getLogger(__name__)
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -48,6 +46,9 @@ from arcamitte.permissions import (
     is_global_admin,
     is_uo_admin,
 )
+from arcamitte.security_utils import (
+    redirect_to_next_or_default,
+)
 from arcamitte.services import (
     admin_download_and_burn_document,
     check_and_auto_close_if_file_missing,
@@ -62,12 +63,6 @@ from arcamitte.services import (
     terminate_document_manually,
     upload_and_encrypt_document,
 )
-
-User = get_user_model()
-
-from arcamitte.security_utils import (
-    redirect_to_next_or_default,
-)
 from arcamitte.utils import (
     apply_no_store_headers,
     get_client_ip,
@@ -77,6 +72,10 @@ from arcamitte.validators import (
     normalize_and_validate_email_list,
     validate_document_file,
 )
+
+logger = logging.getLogger(__name__)
+
+User = get_user_model()
 
 
 def get_user_accessible_uos(user: Any) -> models.QuerySet[OrganizationalUnit]:
@@ -2885,7 +2884,7 @@ class DashboardAnalyticsDrilldownView(LoginRequiredMixin, View):
             logs = logs_qs.filter(action__in=alert_actions).order_by("-created_at")[
                 :100
             ]
-            items = [self._format_log(l) for l in logs]
+            items = [self._format_log(log_entry) for log_entry in logs]
             return JsonResponse(
                 {
                     "mode": "logs",
@@ -2962,7 +2961,7 @@ class DashboardAnalyticsDrilldownView(LoginRequiredMixin, View):
                 ]
             else:
                 logs = logs_qs.order_by("-created_at")[:100]
-            items = [self._format_log(l) for l in logs]
+            items = [self._format_log(log_entry) for log_entry in logs]
             return JsonResponse(
                 {
                     "mode": "logs",

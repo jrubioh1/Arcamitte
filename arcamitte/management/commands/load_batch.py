@@ -21,7 +21,7 @@ class Command(BaseCommand):
             content = file_path.read_text(encoding="utf-8")
             data = json.loads(content)
         except Exception as exc:
-            raise CommandError(f"Error al leer o parsear el archivo JSON: {exc}")
+            raise CommandError(f"Error al leer o parsear el archivo JSON: {exc}") from None
 
         self.stdout.write(self.style.NOTICE(f"Iniciando procesamiento de carga masiva desde '{file_path.name}'..."))
         try:

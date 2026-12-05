@@ -155,7 +155,7 @@ def encrypt_stream_to_spooled_file(
         max_size=max_in_memory
     )
     try:
-        encrypt_stream(input_stream, spooled, dek=dek, chunk_size=chunk_size)
+        encrypt_stream(input_stream, spooled, dek=dek, chunk_size=chunk_size)  # type: ignore[arg-type]
         spooled.seek(0)
         return spooled
     except Exception:

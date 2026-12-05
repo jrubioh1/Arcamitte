@@ -22,7 +22,7 @@ def get_scoped_audit_logs_for_user(
     if is_global_admin(user):
         return base_qs.all()
 
-    user_uos = OrganizationalUnit.objects.filter(
+    user_uos = OrganizationalUnit.objects.filter(  # type: ignore[misc]
         memberships__user=user,
         memberships__is_active=True,
         is_active=True,

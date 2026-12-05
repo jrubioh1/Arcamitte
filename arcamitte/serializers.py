@@ -39,7 +39,7 @@ def validate_safe_serializer_email(value: str) -> str:
         )
     except Exception as exc:
         logger.error("Error inesperado validando email: %s", exc, exc_info=True)
-        raise serializers.ValidationError(_("Error al validar el correo electrónico."))
+        raise serializers.ValidationError(_("Error al validar el correo electrónico.")) from None
 
 
 @extend_schema_field(serializers.ListField(child=serializers.EmailField()))

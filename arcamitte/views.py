@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import logging
 import time
 from typing import Any, Optional, Tuple
@@ -48,7 +47,6 @@ from arcamitte.serializers import (
 )
 from arcamitte.services import (
     consume_document_stream_with_otp,
-    consume_document_with_otp,
     generate_corporate_email_text,
     get_scoped_documents_for_request,
     request_document_access,

@@ -1138,7 +1138,7 @@ def _apply_forensic_watermark_if_needed(
         watermarked = apply_pdf_watermark(
             pdf_content=decrypted_bytes,
             recipient_email=recipient_label,
-            client_ip=client_ip or "0.0.0.0",
+            client_ip=client_ip or "",
             doc_hash=document.file_hash,
         )
         return True, watermarked, True, ""
@@ -2120,7 +2120,7 @@ def process_batch_import_json(data: Any) -> tuple[int, int, list[str]]:
                         "El campo 'numeric_code' en UO '%(alias)s' debe ser un número entero válido: %(code)s"
                     )
                     % {"alias": alias, "code": code}
-                )
+                ) from None
 
             clean_email = validate_safe_email(email)
 
@@ -3326,13 +3326,13 @@ def dispatch_siem_event(
             if token:
                 headers["Authorization"] = f"Bearer {token}"
 
-            req = urllib.request.Request(
+            req = urllib.request.Request(  # noqa: S310
                 webhook_url,
                 data=json.dumps(payload).encode("utf-8"),
                 headers=headers,
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310
                 if resp.status not in (200, 201, 202, 204):
                     logger.warning(
                         f"[ARCAMITTE SIEM] Respuesta inusual del webhook SIEM ({resp.status})"
@@ -3367,7 +3367,7 @@ def rotate_master_keys(
     except Exception as exc:
         raise ValidationError(
             f"La clave maestra proporcionada no es una clave Fernet válida: {exc}"
-        )
+        ) from None
 
     existing_keys = getattr(
         settings, "ARCAMITTE_FERNET_KEYS", [settings.ARCAMITTE_FERNET_KEY]
@@ -3492,7 +3492,7 @@ def is_totp_required_for_user(user: Any) -> bool:
         if policy.mfa_enforced_for_operators and is_uo_operator(user):
             return True
     except Exception:
-        pass
+        logger.debug("No se pudo leer PlatformSecurityPolicy para verificar MFA", exc_info=True)
 
     return False
 

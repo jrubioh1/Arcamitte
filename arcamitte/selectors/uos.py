@@ -25,7 +25,7 @@ def get_user_active_uos(user: UserLike) -> models.QuerySet[OrganizationalUnit]:
     if is_global_admin(user):
         return get_active_uos()
     return (
-        OrganizationalUnit.objects.filter(
+        OrganizationalUnit.objects.filter(  # type: ignore[misc]
             memberships__user=user,
             memberships__is_active=True,
             is_active=True,

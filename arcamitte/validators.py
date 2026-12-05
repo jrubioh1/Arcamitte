@@ -7,10 +7,11 @@ import re
 import zipfile
 from typing import Any
 
-logger = logging.getLogger(__name__)
 from django.core.exceptions import ValidationError
 from django.core.validators import EmailValidator
 from django.utils.translation import gettext_lazy as _
+
+logger = logging.getLogger(__name__)
 
 # ==============================================================================
 # WHITELIST DE FORMATOS PERMITIDOS: PDF, LIBREOFFICE Y MICROSOFT OFFICE
@@ -267,7 +268,7 @@ def validate_document_file(file_obj):
         except zipfile.BadZipFile:
             raise ValidationError(
                 "El archivo ZIP del documento se encuentra corrupto o dañado."
-            )
+            ) from None
 
     # Restaurar puntero de lectura original
     if hasattr(file_obj, "seek"):

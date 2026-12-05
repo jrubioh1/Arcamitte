@@ -34,7 +34,7 @@ def _has_uo_role(
         return False
     if is_global_admin(user):
         return True
-    qs = UserUOMembership.objects.filter(user=user, is_active=True, role=role)
+    qs = UserUOMembership.objects.filter(user=user, is_active=True, role=role)  # type: ignore[misc]
     if uo is not None:
         qs = qs.filter(uo=uo)
     return qs.exists()
@@ -83,7 +83,7 @@ def can_view_document(user: UserLike, document: EncryptedDocument) -> bool:
     uo_ids = [uid for uid in (document.origin_uo_id, document.target_uo_id) if uid is not None]
     if not uo_ids:
         return False
-    return UserUOMembership.objects.filter(
+    return UserUOMembership.objects.filter(  # type: ignore[misc]
         user=user, uo_id__in=uo_ids, is_active=True
     ).exists()
 

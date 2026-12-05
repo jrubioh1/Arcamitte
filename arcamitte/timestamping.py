@@ -204,7 +204,7 @@ def request_rfc3161_timestamp(
         "Accept": "application/timestamp-reply",
     }
 
-    req = urllib.request.Request(
+    req = urllib.request.Request(  # noqa: S310
         url=effective_tsa_url,
         data=req_data,
         headers=headers,
@@ -212,7 +212,9 @@ def request_rfc3161_timestamp(
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=effective_timeout) as resp:
+        with urllib.request.urlopen(  # noqa: S310
+            req, timeout=effective_timeout
+        ) as resp:
             resp_bytes = resp.read()
     except urllib.error.HTTPError as exc:
         raise TimestampingError(f"Error HTTP del servidor TSA ({exc.code}): {exc.reason}") from exc

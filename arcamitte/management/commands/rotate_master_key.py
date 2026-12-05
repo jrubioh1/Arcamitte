@@ -59,7 +59,7 @@ class Command(BaseCommand):
         except Exception as exc:
             raise CommandError(
                 f"La clave maestra proporcionada no es una clave Fernet válida de 32 bytes base64 url-safe: {exc}"
-            )
+            ) from None
 
         doc_count = EncryptedDocument.objects.exclude(encrypted_dek="").count()
         totp_count = UserProfile.objects.exclude(totp_secret="").count()
@@ -88,7 +88,7 @@ class Command(BaseCommand):
             )
         except Exception as exc:
             logger.exception("Error crítico durante la rotación de clave maestra")
-            raise CommandError(f"Error al ejecutar la rotación de clave maestra: {exc}")
+            raise CommandError(f"Error al ejecutar la rotación de clave maestra: {exc}") from None
 
         current_keys = getattr(
             settings, "ARCAMITTE_FERNET_KEYS", [settings.ARCAMITTE_FERNET_KEY]

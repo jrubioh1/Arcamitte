@@ -18,6 +18,11 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+
+from arcamitte.tests.rfc3161_helpers import (
+    build_signed_tsr_bytes,
+    extract_hash_and_nonce_from_tsq,
+)
 import pypdf
 
 from arcamitte.antivirus import (
@@ -61,12 +66,6 @@ def _create_minimal_pdf_bytes(title: str = "Documento Confidencial", pages: int 
     out = io.BytesIO()
     writer.write(out)
     return out.getvalue()
-
-
-from arcamitte.tests.rfc3161_helpers import (
-    build_signed_tsr_bytes,
-    extract_hash_and_nonce_from_tsq,
-)
 
 
 def _create_mock_tsr_bytes(
