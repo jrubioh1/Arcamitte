@@ -839,9 +839,11 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
 
         return FormWithUser
 
-    def get_fieldsets(self, request: HttpRequest, obj: Optional[EncryptedDocument] = None) -> Any:
+    def get_fieldsets(
+        self, request: HttpRequest, obj: Optional[EncryptedDocument] = None
+    ) -> list[tuple[Any, dict[str, Any]]]:
         if obj is None:
-            return (
+            return [
                 (
                     _("Unidades Organizativas (Malla)"),
                     {
@@ -860,8 +862,8 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
                         ),
                     },
                 ),
-            )
-        return (
+            ]
+        return [
             (
                 _("Identificación del Documento"),
                 {
@@ -899,12 +901,14 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
                     "fields": ("allowed_emails",),
                 },
             ),
-        )
+        ]
 
-    def get_readonly_fields(self, request: HttpRequest, obj: Optional[EncryptedDocument] = None) -> tuple:
+    def get_readonly_fields(
+        self, request: HttpRequest, obj: Optional[EncryptedDocument] = None
+    ) -> list[str]:
         if obj is None:
-            return ()
-        return (
+            return []
+        return [
             "original_filename",
             "file_hash",
             "encrypted_file",
@@ -917,7 +921,7 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
             "consumed_at",
             "consumed_recipients",
             "created_at",
-        )
+        ]
 
     def save_model(self, request: HttpRequest, obj: EncryptedDocument, form: Any, change: bool) -> None:
         client_ip = get_client_ip(request)

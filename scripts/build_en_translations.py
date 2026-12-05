@@ -763,11 +763,10 @@ def extract_code_msgids(arcamitte_dir: Path) -> set[str]:
                         py_msgids.add(arg0.value)
 
     html_msgids = set()
-    trans_dq = re.compile(r'\{%\s*(?:trans|translate)\s+"((?:[^"\\]|\\.)*)"')
-    trans_sq = re.compile(r"\{%\s*(?:trans|translate)\s+'((?:[^'\\]|\\.)*)'")
-    blocktrans_re = re.compile(
-        r"\{%\s*blocktrans(?:\s+[^%]*)?%\}(.*?)\{%\s*endblocktrans\s*%\}", re.DOTALL
-    )
+    trans_dq = re.compile(r'\{%\s*(?:trans|translate)\s+"([^"\\]*(?:\\.[^"\\]*)*)"')
+    trans_sq = re.compile(r"\{%\s*(?:trans|translate)\s+'([^'\\]*(?:\\.[^'\\]*)*)'")
+    blocktrans_open_re = re.compile(r"\{%\s*blocktrans\b[^%]*%\}")
+    blocktrans_close_re = re.compile(r"\{%\s*endblocktrans\s*%\}")
 
     for html_file in sorted(arcamitte_dir.rglob("*.html")):
         text = html_file.read_text(encoding="utf-8")
@@ -775,8 +774,11 @@ def extract_code_msgids(arcamitte_dir: Path) -> set[str]:
             html_msgids.add(m.group(1).replace('\\"', '"').replace("\\'", "'"))
         for m in trans_sq.finditer(text):
             html_msgids.add(m.group(1).replace("\\'", "'").replace('\\"', '"'))
-        for m in blocktrans_re.finditer(text):
-            raw_block = m.group(1)
+        for m in blocktrans_open_re.finditer(text):
+            close_match = blocktrans_close_re.search(text, m.end())
+            if close_match is None:
+                continue
+            raw_block = text[m.end() : close_match.start()]
             conv = re.sub(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}", r"%(\1)s", raw_block)
             html_msgids.add(conv)
 

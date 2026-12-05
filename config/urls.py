@@ -3,6 +3,7 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.http import HttpRequest, HttpResponseBase
 from django.urls import include, path
+from django.views.decorators.http import require_http_methods
 from django.views.generic import RedirectView
 from drf_spectacular.views import (
     SpectacularAPIView,
@@ -29,6 +30,7 @@ from arcamitte.views import (
 _health_check_view = APIHealthCheckView.as_view()
 
 
+@require_http_methods(["GET", "HEAD"])
 def _health_check_noslash(request: HttpRequest) -> HttpResponseBase:
     """Alias directo sin barra final para sondas que consultan GET /health sin seguir redirecciones."""
     return _health_check_view(request)

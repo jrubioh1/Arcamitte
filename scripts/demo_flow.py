@@ -90,7 +90,7 @@ def main() -> None:
     success, msg = request_document_access(
         file_hash=doc.file_hash,
         email=allowed_emails[0],
-        client_ip="192.168.1.50",
+        client_ip="198.51.100.50",
         user_agent="Firefox/Client",
     )
     print(f"✓ Estado de solicitud: {success}")
@@ -121,7 +121,7 @@ def main() -> None:
         file_hash=doc.file_hash,
         email=allowed_emails[0],
         entered_otp=token.otp_code,
-        client_ip="192.168.1.50",
+        client_ip="198.51.100.50",
     )
 
     if not success_burn or decrypted_bytes != MINIMAL_VALID_PDF:
@@ -150,7 +150,7 @@ def main() -> None:
     _success_post, msg_post = request_document_access(
         file_hash=doc.file_hash,
         email=allowed_emails[1],
-        client_ip="192.168.1.51",
+        client_ip="198.51.100.51",
     )
     print(f"✓ Mensaje genérico recibido: {msg_post}")
 
@@ -167,7 +167,7 @@ def main() -> None:
     _success_unauth, msg_unauth = request_document_access(
         file_hash=doc.file_hash,
         email="atacante@infiltrado.org",
-        client_ip="192.168.1.99",
+        client_ip="198.51.100.99",
     )
     print(f"✓ Respuesta idéntica y neutra ante correo no autorizado: {msg_unauth}")
     print("✓ Ningún token generado ni filtración de metadatos.")
