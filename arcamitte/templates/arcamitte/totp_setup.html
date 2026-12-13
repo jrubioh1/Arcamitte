@@ -98,6 +98,7 @@
 		<div class="modal fade" id="regenerateScratchModal" tabindex="-1" aria-hidden="true">
 			<div class="modal-dialog">
 				<div class="modal-content">
+					<!-- nosemgrep: python.django.security.django-no-csrf-token.django-no-csrf-token -->
 					<form method="post">
 						{% csrf_token %}
 						<input type="hidden" name="action" value="regenerate_scratch">
@@ -127,6 +128,7 @@
 		<div class="modal fade" id="disableMfaModal" tabindex="-1" aria-hidden="true">
 			<div class="modal-dialog">
 				<div class="modal-content">
+					<!-- nosemgrep: python.django.security.django-no-csrf-token.django-no-csrf-token -->
 					<form method="post" action="{% url 'dashboard:totp_disable' %}">
 						{% csrf_token %}
 						<div class="modal-header">

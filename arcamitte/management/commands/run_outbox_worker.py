@@ -100,7 +100,7 @@ class Command(BaseCommand):
                 try:
                     call_command("purge_expired_tokens", days=30)
                 except Exception as exc:
-                    logger.error(
+                    logger.error(  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure
                         "[WORKER] Error en purge_expired_tokens: %s", exc, exc_info=True
                     )
                 last_purge_run = now_mono

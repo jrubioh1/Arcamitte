@@ -1,5 +1,4 @@
 import json
-import sys
 from pathlib import Path
 from typing import Any
 from django.core.management.base import BaseCommand, CommandError

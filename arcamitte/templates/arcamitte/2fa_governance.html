@@ -288,6 +288,7 @@
 								</span>
 							{% else %}
 								<!-- Formulario Toggle de Exigencia Individual -->
+								<!-- nosemgrep: python.django.security.django-no-csrf-token.django-no-csrf-token -->
 								<form method="post" action="{% url 'dashboard:2fa_governance' %}" class="d-inline">
 									{% csrf_token %}
 									<input type="hidden" name="user_id" value="{{ item.user.id }}">

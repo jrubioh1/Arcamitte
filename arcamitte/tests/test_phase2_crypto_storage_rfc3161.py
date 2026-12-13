@@ -29,7 +29,7 @@ from arcamitte.crypto import (
     encrypt_stream,
     generate_dek,
 )
-from arcamitte.models import AccessVerificationToken, EncryptedDocument, OrganizationalUnit
+from arcamitte.models import EncryptedDocument, OrganizationalUnit
 from arcamitte.services import (
     admin_download_and_burn_document,
     check_and_auto_close_if_file_missing,

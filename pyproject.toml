@@ -34,7 +34,7 @@ include = [
 
 [tool.poetry.dependencies]
 python = "^3.11"
-django = ">=5.2.19,<7.0"
+django = ">=5.2.20,<7.0"
 djangorestframework = ">=3.18.3"
 cryptography = ">=50.0.2"
 drf-spectacular = "^0.30.0"

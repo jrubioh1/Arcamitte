@@ -41,7 +41,7 @@ MAX_TSR_RESPONSE_BYTES = 1024 * 1024  # 1 MiB máximo de respuesta TSA
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Impide redirecciones HTTP 30x en peticiones salientes hacia la TSA (Anti-SSRF/Downgrade)."""
 
-    def redirect_request(  # type: ignore[override]
+    def redirect_request(
         self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
     ) -> None:
         raise TimestampingError(

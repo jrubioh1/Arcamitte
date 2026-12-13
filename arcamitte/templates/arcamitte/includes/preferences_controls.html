@@ -2,16 +2,16 @@
 {% get_current_language as CURRENT_LANG %}
 {% get_available_languages as AVAILABLE_LANGUAGES %}
 {% get_language_info_list for AVAILABLE_LANGUAGES as LANG_INFO_LIST %}
-<div class="arca-pref-row">
+<form method="get" action="{% url 'arcamitte:set-language' %}" class="arca-pref-row m-0">
+	<input type="hidden" name="next" value="{{ request.get_full_path }}">
 	<label class="arca-pref-label" for="{{ lang_select_id|default:'arcaLangSelect' }}">
 		<i data-feather="globe" style="width:13px;height:13px;" aria-hidden="true"></i>
 		<span>{% trans "Idioma" %}</span>
 	</label>
 	<select id="{{ lang_select_id|default:'arcaLangSelect' }}"
+			name="lang"
 			class="form-select form-select-sm arca-pref-select"
 			data-arca-lang-select="1"
-			data-lang-url="{% url 'arcamitte:set-language' %}"
-			data-lang-next="{{ request.get_full_path }}"
 			aria-label="{% trans 'Idioma' %}">
 		{% for lang in LANG_INFO_LIST %}
 			<option value="{{ lang.code }}" lang="{{ lang.code }}" {% if CURRENT_LANG|slice:':2' == lang.code|slice:':2' %}selected{% endif %}>
@@ -19,7 +19,7 @@
 			</option>
 		{% endfor %}
 	</select>
-</div>
+</form>
 <div class="arca-pref-row">
 	<span class="arca-pref-label">
 		<i data-feather="sun" style="width:13px;height:13px;" aria-hidden="true"></i>

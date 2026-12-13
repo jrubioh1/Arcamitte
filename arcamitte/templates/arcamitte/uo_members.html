@@ -84,6 +84,7 @@
 											{% trans "(Propio: no modificable)" %}
 										</small>
 									{% else %}
+										<!-- nosemgrep: python.django.security.django-no-csrf-token.django-no-csrf-token -->
 										<form method="post" action="{% url 'dashboard:uo_members' uo.id %}" class="d-flex align-items-center gap-1">
 											{% csrf_token %}
 											<input type="hidden" name="action" value="update_role">

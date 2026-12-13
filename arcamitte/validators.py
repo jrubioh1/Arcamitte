@@ -1,5 +1,4 @@
 import ast
-import io
 import json
 import logging
 import os

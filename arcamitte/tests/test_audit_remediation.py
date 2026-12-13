@@ -6,7 +6,7 @@ import io
 import os
 import struct
 import tempfile
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from cryptography import x509
 from cryptography.fernet import Fernet
@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from django.contrib.auth import get_user_model
 from django.core import mail
-from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.exceptions import PermissionDenied
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -26,7 +26,6 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from arcamitte.crypto import (
-    HEADER_STRUCT,
     ArcamitteCryptoError,
     decrypt_stream_to_bytes,
     encrypt_stream_to_spooled_file,
@@ -51,7 +50,7 @@ from arcamitte.services import (
     verify_user_totp_or_scratch,
 )
 from arcamitte.tests.pdf_helpers import make_valid_pdf_bytes
-from arcamitte.tests.rfc3161_helpers import build_signed_tsr_bytes, get_test_tsa_pki
+from arcamitte.tests.rfc3161_helpers import build_signed_tsr_bytes
 from arcamitte.timestamping import verify_rfc3161_timestamp
 from arcamitte.totp import generate_scratch_codes, generate_totp_code, generate_totp_secret
 from arcamitte.utils import get_client_ip

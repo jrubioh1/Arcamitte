@@ -60,7 +60,7 @@ class APITokenAuthentication(authentication.BaseAuthentication):
         # Comprobación perimetral de IP allowlist (CIDR) del token M2M
         client_ip = get_client_ip(request)
         if not token.is_ip_allowed(client_ip):
-            logger.warning(
+            logger.warning(  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure
                 "[ARCAMITTE SECURITY] Petición M2M rechazada: IP %s fuera de la allowlist del token id=%s ('%s').",
                 client_ip,
                 token.id,
@@ -73,7 +73,7 @@ class APITokenAuthentication(authentication.BaseAuthentication):
 
         # Rechazar tokens cuyo emisor fue desactivado/suspendido (evita persistencia de privilegios globales)
         if token.created_by and not token.created_by.is_active:
-            logger.warning(
+            logger.warning(  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure
                 "[ARCAMITTE SECURITY] Petición M2M rechazada: emisor desactivado para token id=%s ('%s').",
                 token.id,
                 token.name,

@@ -90,7 +90,9 @@ function arcaAnnounce(message) {
     const reasonField = document.getElementById("arcaConfirmReason");
     const submitBtn = document.getElementById("arcaConfirmSubmit");
 
-    form.action = trigger.dataset.confirmAction || "";
+    const rawAction = trigger.dataset.confirmAction || "";
+    if (!rawAction.startsWith("/") || rawAction.startsWith("//")) return false;
+    form.action = rawAction;
     if (nextInput) nextInput.value = trigger.dataset.confirmNext || "";
     title.textContent = trigger.dataset.confirmTitle || "";
     body.textContent = trigger.dataset.confirmBody || "";
@@ -726,13 +728,7 @@ document.addEventListener("submit", function (evt) {
   // Selector desplegable escalable de idiomas (<select data-arca-lang-select="1">)
   document.addEventListener("change", function (evt) {
     const sel = evt.target && evt.target.closest ? evt.target.closest("[data-arca-lang-select]") : null;
-    if (!sel || !sel.value) return;
-    const baseUrl = sel.getAttribute("data-lang-url");
-    const nextPath = sel.getAttribute("data-lang-next") || window.location.pathname + window.location.search;
-    if (baseUrl) {
-      window.location.assign(
-        baseUrl + "?lang=" + encodeURIComponent(sel.value) + "&next=" + encodeURIComponent(nextPath)
-      );
-    }
+    if (!sel || !sel.value || !sel.form) return;
+    sel.form.submit();
   });
 })();

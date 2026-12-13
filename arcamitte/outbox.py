@@ -34,7 +34,7 @@ logger = logging.getLogger("arcamitte.outbox")
 class _NoRedirectOpener(urllib.request.HTTPRedirectHandler):
     """Impide redirecciones 30x en webhooks SIEM salientes (Anti-SSRF / Anti-Downgrade)."""
 
-    def redirect_request(  # type: ignore[override]
+    def redirect_request(
         self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
     ) -> None:
         raise urllib.error.URLError(

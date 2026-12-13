@@ -28,7 +28,6 @@ from arcamitte.totp import (
     generate_totp_code,
     generate_totp_secret,
     get_totp_uri,
-    hash_scratch_code,
     verify_totp_code,
 )
 

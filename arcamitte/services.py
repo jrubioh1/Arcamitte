@@ -512,8 +512,11 @@ def reactivate_document(
             if saved_new_name:
                 try:
                     locked_doc.encrypted_file.storage.delete(saved_new_name)
-                except Exception:
-                    pass
+                except Exception as cleanup_exc:
+                    logger.warning(
+                        "[ARCAMITTE STORAGE] Fallo al limpiar blob tras error en reactivación: %s",
+                        cleanup_exc,
+                    )
             raise
 
         # Invalidar tokens pendientes previos de este documento
@@ -540,7 +543,7 @@ def reactivate_document(
         from django.db.models.fields.files import FieldFile
 
         old_field_file = FieldFile(
-            None,
+            EncryptedDocument(),
             EncryptedDocument._meta.get_field("encrypted_file"),
             old_file_name,
         )
@@ -999,8 +1002,11 @@ def upload_and_encrypt_document(
         if saved_blob_name:
             try:
                 document.encrypted_file.storage.delete(saved_blob_name)
-            except Exception:
-                pass
+            except Exception as cleanup_exc:
+                logger.warning(
+                    "[ARCAMITTE STORAGE] Fallo al limpiar blob huérfano tras error de subida: %s",
+                    cleanup_exc,
+                )
         raise
 
     logger.info(
@@ -3249,7 +3255,6 @@ def create_certified_audit_export(
     """
     import csv
     import hashlib
-    import io
     import uuid
     from arcamitte.models import AuditExportReceipt, DocumentAccessLog, OrganizationalUnit
     from arcamitte.validators import sanitize_csv_cell, sanitize_csv_header_value

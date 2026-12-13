@@ -221,8 +221,6 @@ class DashboardLoginView(auth_views.LoginView):
         client_ip = get_client_ip(self.request)
         user = form.get_user()
 
-        from arcamitte.services import is_totp_required_for_user
-
         if is_totp_required_for_user(user):
             self.request.session.cycle_key()
             self.request.session["_totp_preauth_user_id"] = user.pk
@@ -1275,7 +1273,7 @@ class DashboardApiTokenRevokeView(LoginRequiredMixin, View):
             actor=request.user.username,
             ip=client_ip,
         )
-        logger.info(
+        logger.info(  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure
             "[ARCAMITTE AUDIT] API Token revocado: id=%s ('%s') por %s (IP: %s)",
             token.id,
             token.name,
@@ -2329,8 +2327,8 @@ class DashboardPasswordResetConfirmView(View):
             )
             return redirect("dashboard:password_reset_request")
 
-        new_password = request.POST.get("new_password", "")
-        confirm_password = request.POST.get("confirm_password", "")
+        new_password = request.POST.get("new_password", None)
+        confirm_password = request.POST.get("confirm_password", None)
         errors: list[str] = []
         if not new_password or new_password != confirm_password:
             errors.append(str(_("Las contraseñas no coinciden.")))
@@ -4138,8 +4136,6 @@ class DashboardAuditVerifyChainView(LoginRequiredMixin, View):
 
 def _get_scoped_audit_receipts_for_user(user: Any) -> Any:
     """Restringe el acceso a AuditExportReceipt al perímetro autorizado del usuario."""
-    from arcamitte.models import AuditExportReceipt
-
     if not (is_global_admin(user) or is_uo_admin(user) or is_uo_auditor(user)):
         raise PermissionDenied(
             _(

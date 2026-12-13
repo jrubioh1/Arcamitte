@@ -27,6 +27,7 @@
 				</h5>
 			</div>
 			<div class="card-body p-4">
+				<!-- nosemgrep: python.django.security.django-no-csrf-token.django-no-csrf-token -->
 				<form method="post" enctype="multipart/form-data" action="{% url 'dashboard:audit_verify_receipt' %}">
 					{% csrf_token %}
 					<div class="mb-3">

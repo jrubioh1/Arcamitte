@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
-from typing import Any
+from typing import Any, Optional
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
@@ -362,10 +362,10 @@ class UserProfile(models.Model):
         try:
             return engine.decrypt(self.totp_secret.encode("utf-8")).decode("utf-8")
         except Exception as exc:
-            logger.error(
+            logger.error(  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure
                 "[ARCAMITTE SECURITY] Error al descifrar secreto TOTP del usuario pk=%s: %s",
                 self.user_id,
-                exc,
+                type(exc).__name__,
             )
             return ""
 
@@ -1595,7 +1595,7 @@ class APIToken(models.Model):
                 if addr in ipaddress.ip_network(str(entry), strict=False):
                     return True
             except ValueError:
-                logger.warning(
+                logger.warning(  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure
                     "[ARCAMITTE SECURITY] Entrada CIDR malformada ignorada en APIToken #%s: %s",
                     self.pk,
                     entry,

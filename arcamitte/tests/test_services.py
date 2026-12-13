@@ -714,12 +714,26 @@ class ArcamitteSecurityAndServicesTestCase(TestCase):
     def test_setup_staging_command(self):
         """El comando setup_staging inicializa el sandbox desatendido con UOs, superusuario y documentos."""
         from io import StringIO
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import patch
         from django.core.management import call_command
+        from django.core.management.base import CommandError
         from arcamitte.models import OrganizationalUnit, EncryptedDocument
 
-        out = StringIO()
-        call_command("setup_staging", stdout=out)
-        output = out.getvalue()
+        with override_settings(DEBUG=False), patch.dict(os.environ, {"ARCAMITTE_ALLOW_STAGING_SETUP": ""}, clear=False):
+            with self.assertRaises(CommandError):
+                call_command("setup_staging", stdout=StringIO())
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            with (
+                override_settings(BASE_DIR=tmp_path, MEDIA_ROOT=str(tmp_path / "media")),
+                patch.dict(os.environ, {"ARCAMITTE_ALLOW_STAGING_SETUP": "true"}, clear=False),
+            ):
+                out = StringIO()
+                call_command("setup_staging", stdout=out)
+                output = out.getvalue()
 
         self.assertIn("ENTORNO DE STAGING SANDBOX MONTADO EXITOSAMENTE", output)
         self.assertTrue(OrganizationalUnit.objects.filter(alias="RRHH").exists())
