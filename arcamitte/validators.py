@@ -7,6 +7,7 @@ import re
 import zipfile
 from typing import Any
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import EmailValidator
 from django.utils.translation import gettext_lazy as _
@@ -150,6 +151,12 @@ def normalize_and_validate_email_list(
     if not normalized:
         raise ValidationError("Debe indicar al menos una dirección de correo válida.")
 
+    max_recipients = int(getattr(settings, "ARCAMITTE_MAX_RECIPIENTS", 200) or 200)
+    if len(normalized) > max_recipients:
+        raise ValidationError(
+            f"El número máximo de destinatarios permitidos por documento es {max_recipients}."
+        )
+
     return sorted(list(normalized))
 
 
@@ -175,6 +182,15 @@ def validate_document_file(file_obj: Any) -> None:
             f"Tipo de archivo no permitido ('{ext}'). Solo se autorizan formatos "
             f"PDF, LibreOffice (.odt, .ods, .odp, .odg) y Microsoft Office (.docx, .xlsx, .pptx, .doc, .xls, .ppt). "
             f"Formatos permitidos: {allowed_list_str}"
+        )
+
+    # 1b. Validación temprana de tamaño máximo antes de leer el flujo completo en RAM
+    max_file_size = int(getattr(settings, "ARCAMITTE_MAX_FILE_SIZE", 50 * 1024 * 1024))
+    declared_size = getattr(file_obj, "size", None)
+    if isinstance(declared_size, int) and declared_size > max_file_size:
+        max_mb = max_file_size / (1024 * 1024)
+        raise ValidationError(
+            f"El archivo excede el tamaño máximo permitido de {max_mb:.0f} MB."
         )
 
     # 2. Guardar cursor del archivo
@@ -219,14 +235,20 @@ def validate_document_file(file_obj: Any) -> None:
                 f"El archivo debe corresponder a un contenedor OpenXML u ODF legítimo."
             )
 
-        # Inspección estructural profunda del ZIP (Anti-Zip Bomb & Anti-Spoofing)
+        # Inspección estructural profunda del ZIP (Anti-Zip Bomb & Anti-Spoofing) sin volcar a RAM
         try:
-            # Leer el archivo a memoria para validación ZIP sin extraer al disco
             file_obj.seek(0)
-            zip_buffer = io.BytesIO(file_obj.read())
-            file_obj.seek(0)
+            if hasattr(file_obj, "seek") and hasattr(file_obj, "tell"):
+                file_obj.seek(0, os.SEEK_END)
+                actual_size = file_obj.tell()
+                file_obj.seek(0)
+                if actual_size > max_file_size:
+                    max_mb = max_file_size / (1024 * 1024)
+                    raise ValidationError(
+                        f"El archivo excede el tamaño máximo permitido de {max_mb:.0f} MB."
+                    )
 
-            with zipfile.ZipFile(zip_buffer, "r") as zf:
+            with zipfile.ZipFile(file_obj, "r") as zf:
                 # Comprobación de límites (Anti-Zip Bomb)
                 entries = zf.infolist()
                 if len(entries) > MAX_ZIP_ENTRIES:
@@ -250,9 +272,14 @@ def validate_document_file(file_obj: Any) -> None:
                             "Estructura ODF inválida: falta el descriptor 'mimetype'."
                         )
 
-                    mimetype_content = (
-                        zf.read("mimetype").decode("ascii", errors="ignore").strip()
-                    )
+                    # Lectura estrictamente acotada (Anti-Zip Bomb con cabecera falsificada)
+                    with zf.open("mimetype", "r") as mf:
+                        raw_mimetype = mf.read(257)
+                    if len(raw_mimetype) > 256:
+                        raise ValidationError(
+                            "El descriptor 'mimetype' ODF excede el tamaño seguro permitido."
+                        )
+                    mimetype_content = raw_mimetype.decode("ascii", errors="ignore").strip()
                     if not mimetype_content.startswith(
                         "application/vnd.oasis.opendocument"
                     ):
@@ -392,16 +419,37 @@ class PasswordHistoryValidator:
         )
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
 def sanitize_csv_cell(value: Any) -> str:
     """
     Sanitiza un valor antes de volcarlo a una celda de archivo CSV / Excel.
-    Mitiga ataques de Inyección de Fórmulas CSV (CWE-1236 / OWASP CSV Injection).
-    Si el valor de texto comienza con '=', '+', '-', '@', '\\t' o '\\r',
-    se antepone un apóstrofo simple (') para neutralizar la ejecución de macros/fórmulas.
+    Mitiga ataques de Inyección de Fórmulas CSV (CWE-1236 / OWASP CSV Injection),
+    incluyendo espacios iniciales y fórmulas tras saltos de línea embebidos.
     """
     if value is None:
         return ""
-    str_val = str(value)
-    if str_val and str_val[0] in ("=", "+", "-", "@", "\t", "\r"):
+    str_val = str(value).replace("\x00", "")
+    # Proteger también líneas internas tras saltos de línea
+    lines = str_val.splitlines()
+    if len(lines) > 1:
+        sanitized_lines = [
+            f"'{ln}" if ln and (ln[0] in _CSV_FORMULA_PREFIXES or ln.lstrip(" \t").startswith(("=", "+", "-", "@"))) else ln
+            for ln in lines
+        ]
+        str_val = " ".join(sanitized_lines)
+    if str_val and (
+        str_val[0] in _CSV_FORMULA_PREFIXES
+        or str_val.lstrip(" \t\r\n").startswith(("=", "+", "-", "@"))
+    ):
         return f"'{str_val}"
     return str_val
+
+
+def sanitize_csv_header_value(value: Any) -> str:
+    """Sanitiza metadatos de cabecera comentada CSV eliminando saltos de línea y caracteres de control."""
+    if value is None:
+        return ""
+    clean = re.sub(r"[\r\n\x00]+", " ", str(value)).strip()
+    return sanitize_csv_cell(clean)

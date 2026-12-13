@@ -11,63 +11,67 @@
     {% include "arcamitte/includes/head_assets.html" %}
     {% block extra_head %}{% endblock %}
 </head>
-<body class="d-flex flex-column min-vh-100">
+<body class="arca-public-shell">
     <a href="#main-content" class="skip-link">{% trans "Saltar al contenido principal" %}</a>
 
-    <!-- Navbar Superior Pública Compacta -->
-    <header class="sticky-top shadow-sm border-bottom" style="background-color: var(--arca-sidebar-bg) !important; border-color: rgba(255,255,255,0.1) !important;">
-        <div class="container d-flex flex-wrap align-items-center justify-content-between gap-2 py-2" style="min-height: 58px;">
+    <!-- Navbar Superior Pública Fija -->
+    <header class="arca-public-header shadow-sm border-bottom" style="background-color: var(--arca-sidebar-bg) !important; border-color: rgba(244,241,235,0.1) !important;">
+        <div class="container d-flex flex-wrap align-items-center justify-content-between gap-2 py-2" style="min-height: 56px;">
             <a class="d-flex align-items-center gap-2 text-decoration-none" href="{% url 'arcamitte:request-access' %}">
                 <picture>
                     <source srcset="{% static 'arcamitte/img/logo.webp' %}" type="image/webp">
-                    <img src="{% static 'arcamitte/img/logo.jpg' %}" alt="Arcamitte" width="36" height="36" class="rounded-2 shadow-sm" style="width: 36px; height: 36px; object-fit: cover; border: 1px solid rgba(255,255,255,0.18);">
+                    <img src="{% static 'arcamitte/img/logo.jpg' %}" alt="Arcamitte" width="34" height="34" class="rounded-2 shadow-sm" style="width: 34px; height: 34px; object-fit: cover; border: 1px solid rgba(255,255,255,0.18);">
                 </picture>
-                <span class="text-white fw-bold" style="font-size: 1.25rem; letter-spacing: -0.02em;">Arcamitte</span>
+                <span class="text-white fw-bold" style="font-size: 1.15rem; letter-spacing: -0.02em;">Arcamitte</span>
             </a>
 
-            <nav class="d-flex flex-wrap align-items-center gap-2 ms-auto" id="publicNav" aria-label="{% trans 'Navegación pública' %}">
-                <div class="d-inline-flex align-items-center p-1 rounded-3" style="background-color: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); gap: 4px;">
+            <nav class="d-flex flex-wrap align-items-center justify-content-end gap-2 flex-grow-1" id="publicNav" aria-label="{% trans 'Navegación pública' %}">
+                <div class="arca-public-nav-tabs d-inline-flex align-items-center p-1 rounded-pill" style="background-color: rgba(243,239,230,0.08); border: 1px solid rgba(243,239,230,0.14); gap: 4px;">
                     <a href="{% url 'arcamitte:request-access' %}"
-                       class="px-3 py-1 rounded-2 text-decoration-none small d-inline-flex align-items-center gap-1 {% if active_public_tab == 'request' or request.resolver_match.url_name == 'request-access' or request.resolver_match.url_name == 'index' %}bg-primary text-white fw-bold shadow-sm{% else %}text-white-50{% endif %}"
+                       class="px-3 py-1 rounded-pill text-decoration-none small d-inline-flex align-items-center gap-1 {% if active_public_tab == 'request' or request.resolver_match.url_name == 'request-access' or request.resolver_match.url_name == 'index' %}bg-primary text-white fw-bold shadow-sm{% else %}text-white-50{% endif %}"
                        {% if active_public_tab == 'request' or request.resolver_match.url_name == 'request-access' or request.resolver_match.url_name == 'index' %}aria-current="page"{% endif %}>
                         <i data-feather="key" style="width:14px;height:14px;" aria-hidden="true"></i>
                         <span>{% trans "Solicitar Acceso" %}</span>
                     </a>
                     <a href="{% url 'arcamitte:redeem-otp' %}"
-                       class="px-3 py-1 rounded-2 text-decoration-none small d-inline-flex align-items-center gap-1 {% if active_public_tab == 'redeem' or request.resolver_match.url_name == 'redeem-otp' %}bg-success text-white fw-bold shadow-sm{% else %}text-white-50{% endif %}"
+                       class="px-3 py-1 rounded-pill text-decoration-none small d-inline-flex align-items-center gap-1 {% if active_public_tab == 'redeem' or request.resolver_match.url_name == 'redeem-otp' %}bg-success text-white fw-bold shadow-sm{% else %}text-white-50{% endif %}"
                        {% if active_public_tab == 'redeem' or request.resolver_match.url_name == 'redeem-otp' %}aria-current="page"{% endif %}>
                         <i data-feather="download" style="width:14px;height:14px;" aria-hidden="true"></i>
                         <span>{% trans "Descargar Documento" %}</span>
                     </a>
                 </div>
 
-                <!-- Selector de Idioma -->
-                <div class="btn-group btn-group-sm ms-1" role="group" aria-label="{% trans 'Idioma' %}" style="background-color: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.14);">
-                    <a href="{% url 'arcamitte:set-language' %}?lang=es&next={{ request.get_full_path|urlencode }}"
-                       class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'es' %}btn-primary text-white{% else %}text-white-50{% endif %} px-2 py-1 fw-semibold"
-                       {% if LANGUAGE_CODE|slice:':2' == 'es' %}aria-current="true"{% endif %}
-                       lang="es">
-                        ES
-                    </a>
-                    <a href="{% url 'arcamitte:set-language' %}?lang=en&next={{ request.get_full_path|urlencode }}"
-                       class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'en' %}btn-primary text-white{% else %}text-white-50{% endif %} px-2 py-1 fw-semibold"
-                       {% if LANGUAGE_CODE|slice:':2' == 'en' %}aria-current="true"{% endif %}
-                       lang="en">
-                        EN
-                    </a>
-                </div>
-
                 <!-- Enlace al Dashboard Operativo -->
-                <a href="{% url 'dashboard:home' %}" class="btn btn-sm btn-outline-light d-inline-flex align-items-center gap-1 px-3 ms-1">
+                <a href="{% url 'dashboard:home' %}" class="btn btn-sm btn-outline-light rounded-pill d-inline-flex align-items-center gap-1 px-2 px-sm-3 ms-auto ms-md-1">
                     <i data-feather="lock" style="width:14px;height:14px;" aria-hidden="true"></i>
-                    <span>{% trans "Panel Privado" %}</span>
+                    <span class="d-none d-sm-inline">{% trans "Panel Privado" %}</span>
                 </a>
+
+                <!-- Menú de Preferencias (Idioma + Modo de Color) -->
+                <div class="dropdown ms-1">
+                    <button class="btn btn-sm btn-outline-light rounded-pill dropdown-toggle d-inline-flex align-items-center gap-1 px-2 py-1"
+                            type="button"
+                            id="publicPrefsBtn"
+                            data-arca-toggle="dropdown"
+                            aria-expanded="false"
+                            aria-haspopup="menu"
+                            aria-label="{% trans 'Preferencias' %}"
+                            title="{% trans 'Preferencias' %}">
+                        <i data-feather="sliders" style="width:14px;height:14px;" aria-hidden="true"></i>
+                        <span class="small fw-semibold">{{ LANGUAGE_CODE|default:'es'|slice:':2'|upper }}</span>
+                    </button>
+                    <div class="dropdown-menu dropdown-menu-end shadow arca-dropdown-prefs"
+                         aria-labelledby="publicPrefsBtn"
+                         style="z-index: 1060; min-width: 268px;">
+                        {% include "arcamitte/includes/preferences_controls.html" with lang_select_id="publicLangSelect" %}
+                    </div>
+                </div>
             </nav>
         </div>
     </header>
 
-    <!-- Contenido Principal -->
-    <main id="main-content" class="flex-grow-1 py-5" tabindex="-1">
+    <!-- Contenido Principal (única área con scroll) -->
+    <main id="main-content" class="arca-public-scroll py-3 py-md-5" tabindex="-1">
         <div class="container">
             <div class="row justify-content-center">
                 <div class="col-12 col-md-10 col-lg-7 col-xl-6">
@@ -91,13 +95,13 @@
         </div>
     </main>
 
-    <!-- Footer Corporativo Arcamitte -->
-    <footer class="arca-footer py-3 border-top mt-auto">
+    <!-- Footer Corporativo Fijo Arcamitte -->
+    <footer class="arca-footer py-3 border-top">
         <div class="container d-flex flex-column flex-sm-row justify-content-between align-items-center gap-2 text-center text-sm-start">
             <div class="small">
                 <strong>Arcamitte</strong> &copy; {% now "Y" %} &bull; {% trans "Microservicio Criptográfico de Entrega Segura" %}
             </div>
-            <div class="text-muted small">
+            <div class="text-muted small arca-footer-tagline">
                 {% trans "Pasarela de Custodia y Canje Criptográfico" %}
             </div>
         </div>

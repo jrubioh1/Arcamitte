@@ -71,14 +71,25 @@ class APITokenAuthentication(authentication.BaseAuthentication):
                 code="ip_not_allowed",
             )
 
+        # Rechazar tokens cuyo emisor fue desactivado/suspendido (evita persistencia de privilegios globales)
+        if token.created_by and not token.created_by.is_active:
+            logger.warning(
+                "[ARCAMITTE SECURITY] Petición M2M rechazada: emisor desactivado para token id=%s ('%s').",
+                token.id,
+                token.name,
+            )
+            raise exceptions.AuthenticationFailed(
+                _("El usuario emisor de este token de API se encuentra desactivado."),
+                code="token_creator_inactive",
+            )
+
         # Registro de uso (trazabilidad legal y de seguridad)
         try:
             token.record_usage(ip_address=client_ip)
         except Exception as exc:
             logger.warning("Fallo al registrar traza de auditoria de peticion API: %s", exc)
 
-        # Si el token fue emitido por un usuario registrado, lo asociamos; si no, usuario anónimo autenticado por token
-        user = token.created_by if token.created_by and token.created_by.is_active else AnonymousUser()
+        user = token.created_by if token.created_by else AnonymousUser()
         return user, token
 
     def authenticate_header(self, request: Any) -> str:

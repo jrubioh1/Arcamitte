@@ -260,13 +260,16 @@ class Phase1SecurityHardeningTestCase(TestCase):
             allowed_emails=["victim@arcamitte.local"],
             origin_uo=self.uo_origin,
         )
+        from arcamitte.tests.test_helpers import extract_latest_otp
+
         request_document_access(doc.file_hash, "victim@arcamitte.local")
+        plain_otp = extract_latest_otp()
         token = AccessVerificationToken.objects.get(document=doc, email="victim@arcamitte.local")
         physical_path = doc.encrypted_file.path
 
-        with patch("arcamitte.watermark.apply_pdf_watermark", side_effect=WatermarkError("PDF corrupto")):
+        with patch("arcamitte.watermark.apply_watermark_to_pdf_stream", side_effect=WatermarkError("PDF corrupto")):
             ok, content, _, msg = consume_document_with_otp(
-                doc.file_hash, "victim@arcamitte.local", token.otp_code
+                doc.file_hash, "victim@arcamitte.local", plain_otp
             )
 
         self.assertFalse(ok)
@@ -288,12 +291,14 @@ class Phase1SecurityHardeningTestCase(TestCase):
             allowed_emails=["open@arcamitte.local"],
             origin_uo=self.uo_origin,
         )
-        request_document_access(doc.file_hash, "open@arcamitte.local")
-        token = AccessVerificationToken.objects.get(document=doc, email="open@arcamitte.local")
+        from arcamitte.tests.test_helpers import extract_latest_otp
 
-        with patch("arcamitte.watermark.apply_pdf_watermark", side_effect=WatermarkError("PDF corrupto")):
+        request_document_access(doc.file_hash, "open@arcamitte.local")
+        plain_otp = extract_latest_otp()
+
+        with patch("arcamitte.watermark.apply_watermark_to_pdf_stream", side_effect=WatermarkError("PDF corrupto")):
             ok, content, _, _ = consume_document_with_otp(
-                doc.file_hash, "open@arcamitte.local", token.otp_code
+                doc.file_hash, "open@arcamitte.local", plain_otp
             )
 
         self.assertTrue(ok)

@@ -4,7 +4,7 @@
 {% block title %}{% trans "Asientos Cifrados" %}{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
 	<div>
 		<h1 class="h3 fw-bold mb-1">{% trans "Documentos Cifrados" %}</h1>
 		<p class="text-muted small mb-0">{% trans "Gestión y custodia criptográfica de archivos confidenciales." %}</p>
@@ -76,14 +76,14 @@
 							</span>
 						</td>
 						<td>
-							<code class="font-mono text-primary small" title="{{ doc.file_hash }}">
+							<code class="arca-hash-chip" title="{{ doc.file_hash }}">
 								{{ doc.file_hash|slice:":12" }}...
 							</code>
 						</td>
 						<td>
-							<span class="badge bg-light text-dark border">{{ doc.origin_uo.alias|default:_("Personal") }}</span>
+							<span class="arca-uo-pill">{{ doc.origin_uo.alias|default:_("Personal") }}</span>
 							{% if doc.target_uo %}
-								&rarr; <span class="badge bg-info text-white">{{ doc.target_uo.alias }}</span>
+								&rarr; <span class="badge bg-info-subtle text-info border border-info-subtle">{{ doc.target_uo.alias }}</span>
 							{% endif %}
 						</td>
 						<td>
@@ -101,13 +101,13 @@
 						</td>
 						<td>
 							{% if doc.is_consumed %}
-								<span class="badge bg-secondary">{% trans "Consumido" %}</span>
+								<span class="arca-status-pill is-consumed"><span class="arca-status-dot" aria-hidden="true"></span>{% trans "Consumido" %}</span>
 							{% elif doc.is_expired %}
-								<span class="badge bg-danger">{% trans "Caducado" %}</span>
+								<span class="arca-status-pill is-expired"><span class="arca-status-dot" aria-hidden="true"></span>{% trans "Caducado" %}</span>
 							{% elif doc.is_active %}
-								<span class="badge bg-success">{% trans "Activo" %}</span>
+								<span class="arca-status-pill is-active"><span class="arca-status-dot" aria-hidden="true"></span>{% trans "Activo" %}</span>
 							{% else %}
-								<span class="badge bg-warning text-dark">{% trans "Inactivo" %}</span>
+								<span class="arca-status-pill is-inactive"><span class="arca-status-dot" aria-hidden="true"></span>{% trans "Inactivo" %}</span>
 							{% endif %}
 						</td>
 						<td class="text-end text-nowrap">

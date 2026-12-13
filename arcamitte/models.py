@@ -142,7 +142,21 @@ class UserUOMembership(models.Model):
     class Meta:
         verbose_name = _("Membresía de Usuario en UO")
         verbose_name_plural = _("Membresías de Usuarios en UOs")
-        unique_together = ("user", "uo")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "uo"], name="arca_uniq_user_uo_membership"
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["user", "is_active", "role"],
+                name="arca_mem_user_act_role_idx",
+            ),
+            models.Index(
+                fields=["uo", "is_active"],
+                name="arca_mem_uo_act_idx",
+            ),
+        ]
         ordering = ["uo", "user"]
 
     def __str__(self) -> str:
@@ -222,7 +236,15 @@ class UserProfile(models.Model):
         default=list,
         blank=True,
         verbose_name=_("Hashes de códigos de rescate"),
-        help_text=_("Hashes SHA-256 de los códigos de recuperación de emergencia."),
+        help_text=_("Hashes salteados de los códigos de recuperación de emergencia."),
+    )
+    last_totp_step = models.BigIntegerField(
+        null=True,
+        blank=True,
+        verbose_name=_("Último paso TOTP aceptado"),
+        help_text=_(
+            "Último intervalo temporal TOTP aceptado para impedir ataques de repetición (RFC 6238 §5.2)."
+        ),
     )
     current_session_key = models.CharField(
         max_length=40,
@@ -300,9 +322,16 @@ class UserProfile(models.Model):
         self.save(update_fields=["locked_until", "failed_login_attempts", "updated_at"])
 
     def register_failed_login(self) -> int:
-        """Incrementa el contador de fallos y retorna el nuevo valor."""
-        self.failed_login_attempts += 1
-        self.save(update_fields=["failed_login_attempts", "updated_at"])
+        """Incrementa el contador de fallos de forma atómica con bloqueo de fila y retorna el nuevo valor."""
+        from django.db import transaction
+
+        with transaction.atomic():
+            UserProfile.objects.select_for_update().filter(pk=self.pk).first()
+            UserProfile.objects.filter(pk=self.pk).update(
+                failed_login_attempts=models.F("failed_login_attempts") + 1,
+                updated_at=timezone.now(),
+            )
+            self.refresh_from_db(fields=["failed_login_attempts", "updated_at"])
         return self.failed_login_attempts
 
     def reset_failed_logins(self) -> None:
@@ -315,34 +344,29 @@ class UserProfile(models.Model):
             )
 
     def set_totp_secret(self, plain_secret: str) -> None:
-        """Cifra el secreto TOTP con el motor Fernet maestro del servidor."""
-        from cryptography.fernet import MultiFernet, Fernet
+        """Cifra el secreto TOTP con el motor MultiFernet unificado del servidor."""
+        from arcamitte.services import get_fernet_engine
 
-        keys = getattr(
-            settings, "ARCAMITTE_FERNET_KEYS", [settings.ARCAMITTE_FERNET_KEY]
-        )
-        engine = MultiFernet(
-            [Fernet(k.encode("utf-8") if isinstance(k, str) else k) for k in keys]
-        )
+        engine = get_fernet_engine()
         self.totp_secret = engine.encrypt(plain_secret.strip().encode("utf-8")).decode(
             "utf-8"
         )
 
     def get_totp_secret(self) -> str:
-        """Descifra y retorna el secreto TOTP en claro utilizando el llavero maestro."""
+        """Descifra y retorna el secreto TOTP en claro utilizando el llavero maestro unificado."""
         if not self.totp_secret:
             return ""
-        from cryptography.fernet import MultiFernet, Fernet
+        from arcamitte.services import get_fernet_engine
 
-        keys = getattr(
-            settings, "ARCAMITTE_FERNET_KEYS", [settings.ARCAMITTE_FERNET_KEY]
-        )
-        engine = MultiFernet(
-            [Fernet(k.encode("utf-8") if isinstance(k, str) else k) for k in keys]
-        )
+        engine = get_fernet_engine()
         try:
             return engine.decrypt(self.totp_secret.encode("utf-8")).decode("utf-8")
-        except Exception:
+        except Exception as exc:
+            logger.error(
+                "[ARCAMITTE SECURITY] Error al descifrar secreto TOTP del usuario pk=%s: %s",
+                self.user_id,
+                exc,
+            )
             return ""
 
     def enable_totp(self, secret: str, scratch_hashes: list[str]) -> None:
@@ -350,11 +374,13 @@ class UserProfile(models.Model):
         self.set_totp_secret(secret)
         self.totp_scratch_codes = scratch_hashes
         self.is_totp_enabled = True
+        self.last_totp_step = None
         self.save(
             update_fields=[
                 "totp_secret",
                 "totp_scratch_codes",
                 "is_totp_enabled",
+                "last_totp_step",
                 "updated_at",
             ]
         )
@@ -364,29 +390,43 @@ class UserProfile(models.Model):
         self.is_totp_enabled = False
         self.totp_secret = ""
         self.totp_scratch_codes = []
+        self.last_totp_step = None
         self.save(
             update_fields=[
                 "is_totp_enabled",
                 "totp_secret",
                 "totp_scratch_codes",
+                "last_totp_step",
                 "updated_at",
             ]
         )
 
     def consume_scratch_code(self, candidate_code: str) -> bool:
         """
-        Valida si el código de rescate es válido, lo consume eliminándolo de la lista y persiste.
+        Valida si el código de rescate es válido y lo consume atómicamente bajo select_for_update()
+        para impedir la reutilización concurrente.
         """
-        from .totp import hash_scratch_code
+        from django.db import transaction
 
-        candidate_hash = hash_scratch_code(candidate_code)
-        current_hashes: list[str] = list(self.totp_scratch_codes or [])
-        if candidate_hash in current_hashes:
-            current_hashes.remove(candidate_hash)
+        from .totp import verify_scratch_code
+
+        with transaction.atomic():
+            locked = UserProfile.objects.select_for_update().filter(pk=self.pk).first()
+            if not locked:
+                return False
+            current_hashes: list[str] = list(locked.totp_scratch_codes or [])
+            matched_idx: Optional[int] = None
+            for idx, stored_hash in enumerate(current_hashes):
+                if verify_scratch_code(candidate_code, stored_hash):
+                    matched_idx = idx
+                    break
+            if matched_idx is None:
+                return False
+            current_hashes.pop(matched_idx)
+            locked.totp_scratch_codes = current_hashes
+            locked.save(update_fields=["totp_scratch_codes", "updated_at"])
             self.totp_scratch_codes = current_hashes
-            self.save(update_fields=["totp_scratch_codes", "updated_at"])
             return True
-        return False
 
 
 class PasswordHistory(models.Model):
@@ -690,6 +730,11 @@ class EncryptedDocument(models.Model):
             models.Index(
                 fields=["file_hash", "is_consumed"], name="arca_doc_hash_cons_idx"
             ),
+            models.Index(
+                fields=["is_consumed", "expires_at"], name="arca_doc_cons_exp_idx"
+            ),
+            models.Index(fields=["created_at"], name="arca_doc_created_idx"),
+            models.Index(fields=["burn_policy"], name="arca_doc_burn_pol_idx"),
         ]
 
     def __str__(self) -> str:
@@ -786,9 +831,11 @@ class AccessVerificationToken(models.Model):
         verbose_name=_("Correo oficial del solicitante"),
     )
     otp_code = models.CharField(
-        max_length=6,
-        verbose_name=_("Código OTP"),
-        help_text=_("Código numérico de 6 dígitos generado criptográficamente."),
+        max_length=128,
+        verbose_name=_("Código OTP (hash en reposo)"),
+        help_text=_(
+            "Hash criptográfico HMAC-SHA256 salteado del código OTP de 6 dígitos."
+        ),
     )
     created_at = models.DateTimeField(
         auto_now_add=True,
@@ -803,6 +850,14 @@ class AccessVerificationToken(models.Model):
         verbose_name=_("¿Utilizado?"),
         help_text=_("Indica si el token ya fue consumido o revocado."),
     )
+    claimed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("Fecha de reserva atómica"),
+        help_text=_(
+            "Marca de bloqueo temporal durante la Fase B de descifrado para impedir carreras Burn-After-Read."
+        ),
+    )
     failed_attempts = models.PositiveSmallIntegerField(
         default=0,
         verbose_name=_("Intentos fallidos"),
@@ -815,12 +870,51 @@ class AccessVerificationToken(models.Model):
         ordering = ["-created_at"]
         indexes = [
             models.Index(
-                fields=["document", "email", "is_used"], name="arca_tok_doc_em_used_idx"
+                fields=["document", "email", "is_used", "-created_at"],
+                name="arca_tok_doc_em_used_idx",
             ),
             models.Index(
                 fields=["expires_at", "is_used"], name="arca_tok_exp_used_idx"
             ),
         ]
+
+    @staticmethod
+    def hash_otp_code(plain_otp: str, salt: Optional[str] = None) -> str:
+        """Calcula un hash HMAC-SHA256 salteado con SECRET_KEY para almacenar el OTP en reposo."""
+        import hashlib
+        import hmac
+        import secrets as _secrets
+
+        clean = (plain_otp or "").strip()
+        used_salt = salt or _secrets.token_hex(16)
+        key = str(getattr(settings, "SECRET_KEY", "arcamitte-otp-key")).encode("utf-8")
+        digest = hmac.new(
+            key,
+            f"{used_salt}:{clean}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        return f"hmac_sha256${used_salt}${digest}"
+
+    def set_otp_code(self, plain_otp: str) -> None:
+        self.otp_code = self.hash_otp_code(plain_otp)
+
+    def verify_otp_code(self, candidate_otp: str) -> bool:
+        """Verifica en tiempo constante un código OTP contra el hash almacenado (o formato heredado)."""
+        import hmac
+
+        clean = (candidate_otp or "").strip()
+        stored = (self.otp_code or "").strip()
+        if not clean or not stored:
+            return False
+        if stored.startswith("hmac_sha256$"):
+            parts = stored.split("$")
+            if len(parts) != 3:
+                return False
+            _, salt, _ = parts
+            expected = self.hash_otp_code(clean, salt=salt)
+            return hmac.compare_digest(stored, expected)
+        # Compatibilidad con tokens heredados en vuelo durante despliegues sin downtime
+        return hmac.compare_digest(stored, clean)
 
     def __str__(self) -> str:
         status = (
@@ -960,14 +1054,32 @@ class DocumentAccessLog(models.Model):
         )
         TOKEN_API_CREADO = "token_api_creado", _("Token API M2M generado")
         TOKEN_API_REVOCADO = "token_api_revocado", _("Token API M2M revocado")
+        GOBERNANZA_MODIFICADA = "gobernanza_modificada", _(
+            "Directiva de gobernanza/seguridad modificada"
+        )
+        USUARIO_MODIFICADO = "usuario_modificado", _(
+            "Cuenta o permisos de usuario modificados"
+        )
+        UO_MODIFICADA = "uo_modificada", _(
+            "Unidad Organizativa o membresías modificadas"
+        )
 
     document = models.ForeignKey(
         EncryptedDocument,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="access_logs",
         verbose_name=_("Documento"),
+    )
+    document_file_hash = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        verbose_name=_("Hash SHA-256 inmutable del documento"),
+        help_text=_(
+            "Instantánea inmutable del hash del documento al registrar el evento para preservar la cadena."
+        ),
     )
     email = models.CharField(
         max_length=254,
@@ -1048,6 +1160,11 @@ class DocumentAccessLog(models.Model):
             models.Index(
                 fields=["origin_uo", "created_at"], name="arca_log_orig_created_idx"
             ),
+            models.Index(
+                fields=["target_uo", "created_at"], name="arca_log_targ_created_idx"
+            ),
+            models.Index(fields=["created_at"], name="arca_log_created_idx"),
+            models.Index(fields=["action"], name="arca_log_action_idx"),
             models.Index(fields=["log_hash"], name="arca_log_hash_idx"),
             models.Index(fields=["previous_hash"], name="arca_log_prev_hash_idx"),
         ]
@@ -1062,7 +1179,7 @@ class DocumentAccessLog(models.Model):
         """Calcula el hash criptográfico SHA-256 del registro enlazado al bloque anterior."""
         import hashlib
 
-        doc_hash = self.document.file_hash if self.document else ""
+        doc_hash = self.document_file_hash or (self.document.file_hash if self.document else "")
         dt_str = (
             self.created_at.isoformat()
             if self.created_at
@@ -1073,10 +1190,22 @@ class DocumentAccessLog(models.Model):
 
     def save(self, *args: Any, **kwargs: Any) -> None:
         """
-        Garantiza el encadenamiento criptográfico lineal y atómico bajo concurrencia.
-        Adquiere un bloqueo exclusivo sobre AuditChainHead(pk=1) dentro de transaction.atomic()
-        antes de leer el último registro e insertar el nuevo bloque.
+        Garantiza la inmutabilidad (append-only) y el encadenamiento criptográfico lineal
+        y atómico bajo concurrencia mediante select_for_update() sobre AuditChainHead(pk=1).
         """
+        allow_system_update = kwargs.pop("allow_system_update", False)
+        if self.pk is not None and not allow_system_update:
+            raise PermissionDenied(
+                _(
+                    "Los registros de auditoría legal son estrictamente inmutables y no pueden modificarse."
+                )
+            )
+
+        if not self.created_at:
+            self.created_at = timezone.now()
+        if not self.document_file_hash and self.document_id and self.document:
+            self.document_file_hash = self.document.file_hash
+
         if self.log_hash:
             super().save(*args, **kwargs)
             return
@@ -1148,6 +1277,17 @@ class AuditExportReceipt(models.Model):
         on_delete=models.PROTECT,
         related_name="audit_exports",
         verbose_name=_("Exportado por"),
+    )
+    scope_uo = models.ForeignKey(
+        OrganizationalUnit,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="audit_export_receipts",
+        verbose_name=_("UO de alcance"),
+        help_text=_(
+            "Unidad Organizativa de alcance para aislamiento multi-tenant de recibos (null = alcance global)."
+        ),
     )
     records_count = models.PositiveIntegerField(
         verbose_name=_("Total de registros volcados"),
@@ -1257,7 +1397,7 @@ class APIToken(models.Model):
     )
     uo = models.ForeignKey(
         OrganizationalUnit,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="api_tokens",
@@ -1348,6 +1488,12 @@ class APIToken(models.Model):
     class Meta:
         verbose_name = _("Token de API")
         verbose_name_plural = _("Tokens de API")
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(rate_limit__gte=1),
+                name="arca_apitoken_rate_limit_gte_1",
+            ),
+        ]
         ordering = ["-created_at"]
 
     def __str__(self) -> str:
@@ -1485,18 +1631,27 @@ def auto_delete_physical_file_on_delete(
     sender: Any, instance: EncryptedDocument, **kwargs: Any
 ) -> None:
     """
-    Elimina físicamente el archivo del disco con borrado seguro cuando
-    se elimina el registro del documento de la base de datos.
+    Programa el borrado físico seguro del archivo tras el commit de la transacción
+    cuando se elimina el registro del documento de la base de datos.
     """
     if instance.encrypted_file:
-        try:
-            from arcamitte.services import shred_and_delete_file
+        from django.db import transaction
 
-            shred_and_delete_file(instance.encrypted_file)
-        except Exception as exc:
-            logger.warning(
-                f"[ARCAMITTE] No se pudo ejecutar borrado seguro de {instance.encrypted_file}: {exc}"
-            )
+        file_field = instance.encrypted_file
+
+        def _do_shred() -> None:
+            try:
+                from arcamitte.services import shred_and_delete_file
+
+                shred_and_delete_file(file_field)
+            except Exception as exc:
+                logger.warning(
+                    "[ARCAMITTE] No se pudo ejecutar borrado seguro de %s: %s",
+                    file_field,
+                    exc,
+                )
+
+        transaction.on_commit(_do_shred)
 
 
 class PlatformSecurityPolicy(models.Model):
@@ -1544,3 +1699,147 @@ class PlatformSecurityPolicy(models.Model):
         """Retorna la instancia única de configuración de seguridad o la crea si no existe."""
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
+
+
+class OutboundJob(models.Model):
+    """
+    Cola Transactional Outbox cifrada en PostgreSQL para el despacho fiable y aislado
+    de correos electrónicos (OTP, alertas de seguridad) y webhooks SIEM.
+    - El payload JSON se cifra en reposo con el llavero MultiFernet y se purga al completarse.
+    - Los workers consumen trabajos con select_for_update(skip_locked=True) ordenados por prioridad.
+    """
+
+    class JobType(models.TextChoices):
+        EMAIL = "EMAIL", _("Correo electrónico SMTP")
+        SIEM_WEBHOOK = "SIEM_WEBHOOK", _("Webhook de telemetría SIEM")
+
+    class Priority(models.IntegerChoices):
+        HIGH = 10, _("Alta (OTP / Seguridad)")
+        NORMAL = 30, _("Normal (Notificaciones)")
+        LOW = 50, _("Baja (Webhooks SIEM)")
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", _("Pendiente")
+        PROCESSING = "PROCESSING", _("En proceso")
+        SENT = "SENT", _("Enviado")
+        FAILED = "FAILED", _("Fallido (DLQ)")
+
+    job_type = models.CharField(
+        max_length=20,
+        choices=JobType.choices,
+        verbose_name=_("Tipo de trabajo"),
+    )
+    priority = models.PositiveSmallIntegerField(
+        choices=Priority.choices,
+        default=Priority.NORMAL,
+        verbose_name=_("Prioridad"),
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.PENDING,
+        verbose_name=_("Estado"),
+    )
+    encrypted_payload = models.TextField(
+        blank=True,
+        default="",
+        verbose_name=_("Carga útil cifrada (MultiFernet)"),
+    )
+    attempts = models.PositiveSmallIntegerField(
+        default=0,
+        verbose_name=_("Intentos realizados"),
+    )
+    max_attempts = models.PositiveSmallIntegerField(
+        default=5,
+        verbose_name=_("Máximo de intentos"),
+    )
+    next_attempt_at = models.DateTimeField(
+        default=timezone.now,
+        verbose_name=_("Próximo intento"),
+    )
+    locked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("Bloqueado en"),
+    )
+    last_error = models.TextField(
+        blank=True,
+        default="",
+        verbose_name=_("Último error"),
+    )
+    audit_action = models.CharField(
+        max_length=50,
+        blank=True,
+        default="",
+        verbose_name=_("Acción de auditoría post-entrega"),
+    )
+    audit_document = models.ForeignKey(
+        EncryptedDocument,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="outbound_jobs",
+        verbose_name=_("Documento asociado"),
+    )
+    audit_email = models.CharField(
+        max_length=254,
+        blank=True,
+        default="",
+        verbose_name=_("Correo de auditoría"),
+    )
+    audit_ip = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+        verbose_name=_("IP de auditoría"),
+    )
+    audit_user_agent = models.TextField(
+        blank=True,
+        default="",
+        verbose_name=_("User-Agent de auditoría"),
+    )
+    created_at = models.DateTimeField(
+        auto_now_add=True,
+        verbose_name=_("Fecha de creación"),
+    )
+    sent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("Fecha de entrega"),
+    )
+
+    class Meta:
+        verbose_name = _("Trabajo Outbox Saliente")
+        verbose_name_plural = _("Trabajos Outbox Salientes")
+        ordering = ["priority", "next_attempt_at", "id"]
+        indexes = [
+            models.Index(
+                fields=["status", "priority", "next_attempt_at"],
+                name="arca_outbox_poll_idx",
+            ),
+            models.Index(
+                fields=["created_at"],
+                name="arca_outbox_created_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"OutboundJob#{self.pk} [{self.job_type}/{self.status}] p={self.priority}"
+
+    def set_payload(self, payload: dict[str, Any]) -> None:
+        import json as _json
+
+        from arcamitte.services import get_fernet_engine
+
+        raw_bytes = _json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.encrypted_payload = get_fernet_engine().encrypt(raw_bytes).decode("utf-8")
+
+    def get_payload(self) -> dict[str, Any]:
+        import json as _json
+
+        from arcamitte.services import get_fernet_engine
+
+        if not self.encrypted_payload:
+            return {}
+        raw_bytes = get_fernet_engine().decrypt(self.encrypted_payload.encode("utf-8"))
+        data = _json.loads(raw_bytes.decode("utf-8"))
+        return data if isinstance(data, dict) else {}

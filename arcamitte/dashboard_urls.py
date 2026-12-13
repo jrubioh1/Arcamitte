@@ -21,6 +21,11 @@ urlpatterns = [
         name="password_reset_request",
     ),
     path(
+        "restablecer-password/<str:uidb64>/<str:token>/",
+        dashboard_views.DashboardPasswordResetConfirmView.as_view(),
+        name="password_reset_confirm",
+    ),
+    path(
         "cambiar-password/",
         dashboard_views.DashboardPasswordChangeView.as_view(),
         name="password_change",

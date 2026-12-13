@@ -153,21 +153,24 @@ def _otp_email_rate_cache_key(email: str) -> str:
 
 def _allow_sliding_window_request(cache_key: str, limit: int, window_seconds: int = 60) -> Tuple[bool, float]:
     """
-    Evalúa y registra una petición dentro de una ventana deslizante en django.core.cache.
+    Evalúa y registra una petición dentro de una ventana de tasa atómica en django.core.cache.
+    Enforcea un mínimo de 1 para impedir que limit <= 0 desactive el throttling.
     Retorna (permitido, segundos_espera).
     """
-    if limit <= 0:
-        return True, 0.0
-    now = time.time()
-    history: list[float] = cache.get(cache_key, [])
-    cutoff = now - window_seconds
-    history = [ts for ts in history if ts > cutoff]
-    if len(history) >= limit:
-        wait_seconds = max(1.0, window_seconds - (now - history[0]))
-        cache.set(cache_key, history, timeout=window_seconds)
-        return False, wait_seconds
-    history.append(now)
-    cache.set(cache_key, history, timeout=window_seconds)
+    effective_limit = max(1, int(limit))
+    bucket = int(time.time() // window_seconds)
+    bucket_key = f"{cache_key}_b{bucket}"
+    if cache.add(bucket_key, 1, timeout=window_seconds + 5):
+        current = 1
+    else:
+        try:
+            current = int(cache.incr(bucket_key))
+        except ValueError:
+            cache.set(bucket_key, 1, timeout=window_seconds + 5)
+            current = 1
+    if current > effective_limit:
+        remaining = max(1.0, window_seconds - (time.time() % window_seconds))
+        return False, remaining
     return True, 0.0
 
 
@@ -581,7 +584,6 @@ class PublicConsumeView(APIView):
             filename=safe_name,
             content_type="application/octet-stream",
         )
-        response["Content-Disposition"] = f'attachment; filename="{safe_name}"'
         return apply_no_store_headers(response)
 
 
@@ -661,6 +663,8 @@ class APIDocumentRootView(APIView):
             origin_uo = token.uo
 
         uploader_user = request.user if request.user.is_authenticated else None
+        client_ip = get_client_ip(request)
+        user_agent = request.META.get("HTTP_USER_AGENT", "")
 
         try:
             document = upload_and_encrypt_document(
@@ -672,12 +676,21 @@ class APIDocumentRootView(APIView):
                 origin_uo=origin_uo,
                 target_uo=data.get("target_uo"),
                 uploaded_by=uploader_user,
+                client_ip=client_ip,
+                user_agent=user_agent,
             )
         except Exception as exc:
+            from django.core.exceptions import ValidationError as DjangoValidationError
+
+            err_status = (
+                status.HTTP_400_BAD_REQUEST
+                if isinstance(exc, DjangoValidationError)
+                else status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
             return handle_api_exception(
                 exc,
                 log_message="[ARCAMITTE API ERROR] Fallo al procesar subida de documento",
-                status_code=status.HTTP_400_BAD_REQUEST,
+                status_code=err_status,
                 user_message=_("Ha ocurrido un error al procesar y cifrar el documento."),
             )
 
@@ -718,11 +731,6 @@ class APIDocumentStatusView(APIView):
         scoped_qs = get_scoped_documents_for_request(request)
         doc = scoped_qs.filter(file_hash=clean_hash).first()
         if not doc:
-            if EncryptedDocument.objects.filter(file_hash=clean_hash).exists():
-                return Response(
-                    {"error": _("No tiene permisos para acceder a documentos de otra Unidad Organizativa.")},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
             return Response(
                 {"error": _("No se encontró ningún documento con el hash especificado.")},
                 status=status.HTTP_404_NOT_FOUND,
@@ -768,18 +776,6 @@ class APIDocumentCheckHashView(APIView):
 
         clean_hash = serializer.validated_data["file_hash"]
         scoped_doc = get_scoped_documents_for_request(request).filter(file_hash=clean_hash).first()
-        exists_globally = EncryptedDocument.objects.filter(file_hash=clean_hash).exists()
-
-        if exists_globally and not scoped_doc:
-            return Response(
-                {
-                    "file_hash": clean_hash,
-                    "exists": True,
-                    "accessible": False,
-                    "message": _("El documento existe pero pertenece a otra Unidad Organizativa fuera de su perímetro."),
-                },
-                status=status.HTTP_200_OK,
-            )
 
         if scoped_doc:
             return Response(
@@ -798,12 +794,13 @@ class APIDocumentCheckHashView(APIView):
                 status=status.HTTP_200_OK,
             )
 
+        # Anti-oráculo cross-UO: nunca revelar si un hash pertenece a otra UO fuera de perímetro
         return Response(
             {
                 "file_hash": clean_hash,
                 "exists": False,
-                "accessible": True,
-                "message": _("Huella SHA-256 no registrada. Asiento documental libre para su alta."),
+                "accessible": False,
+                "message": _("Huella SHA-256 no disponible en su perímetro autorizado."),
             },
             status=status.HTTP_200_OK,
         )
@@ -831,11 +828,6 @@ class APIDocumentDetailView(APIView):
             serializer = APIDocumentDetailSerializer(doc)
             return Response(serializer.data, status=status.HTTP_200_OK)
 
-        if EncryptedDocument.objects.filter(file_hash=clean_hash).exists():
-            return Response(
-                {"error": _("No tiene permisos para acceder a documentos de otra Unidad Organizativa.")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
         return Response(
             {"error": _("No se encontró ningún documento con el hash especificado.")},
             status=status.HTTP_404_NOT_FOUND,
@@ -863,11 +855,6 @@ class APIDocumentEmailTemplateView(APIView):
         scoped_qs = get_scoped_documents_for_request(request)
         doc = scoped_qs.filter(file_hash=clean_hash).first()
         if not doc:
-            if EncryptedDocument.objects.filter(file_hash=clean_hash).exists():
-                return Response(
-                    {"error": _("No tiene permisos para acceder a documentos de otra Unidad Organizativa.")},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
             return Response(
                 {"error": _("No se encontró ningún documento con el hash especificado.")},
                 status=status.HTTP_404_NOT_FOUND,
@@ -923,10 +910,10 @@ class APIOURecipientsView(APIView):
     )
     def get(self, request: HttpRequest, identifier: str, *args: Any, **kwargs: Any) -> Response:
         val_str = str(identifier).strip()
-        uo = OrganizationalUnit.objects.filter(alias__iexact=val_str, is_active=True).first()
+        uo = OrganizationalUnit.objects.filter(alias=val_str.upper(), is_active=True).first()
         if not uo and val_str.isdigit():
             uo = OrganizationalUnit.objects.filter(
-                models.Q(numeric_code=int(val_str)) | models.Q(id=int(val_str)),
+                numeric_code=int(val_str),
                 is_active=True,
             ).first()
 
@@ -979,7 +966,7 @@ class APIHealthCheckView(APIView):
         health_status = "healthy"
         details: dict[str, Any] = {}
 
-        # 1. Base de datos
+        # 1. Base de datos (sin exponer excepciones crudas en el endpoint público)
         try:
             from django.db import connection
             with connection.cursor() as cursor:
@@ -987,7 +974,8 @@ class APIHealthCheckView(APIView):
             details["database"] = "ok"
         except Exception as exc:
             health_status = "unhealthy"
-            details["database"] = f"error: {exc}"
+            logger.error("Fallo de salud en base de datos: %s", exc, exc_info=True)
+            details["database"] = "error"
 
         # 2. Motor de Cifrado Fernet
         try:
@@ -1002,18 +990,39 @@ class APIHealthCheckView(APIView):
             logger.error("Fallo de salud en motor de cifrado: %s", exc, exc_info=True)
             details["cryptography_fernet"] = "error"
 
-        # 3. Almacenamiento multimedia (local o S3/remoto)
+        # 3. Caché distribuida (Redis en producción)
+        cache_backend = getattr(settings, "ARCAMITTE_CACHE_BACKEND", "locmem")
+        if cache_backend == "redis":
+            try:
+                cache.set("arcamitte_health_ping", "1", timeout=5)
+                if cache.get("arcamitte_health_ping") == "1":
+                    details["cache"] = "ok"
+                else:
+                    health_status = "unhealthy"
+                    details["cache"] = "error"
+            except Exception as exc:
+                health_status = "unhealthy"
+                logger.error("Fallo de salud en caché Redis: %s", exc, exc_info=True)
+                details["cache"] = "error"
+
+        # 4. Almacenamiento multimedia (local o S3/remoto)
         try:
             import os
             storage_backend = getattr(settings, "ARCAMITTE_STORAGE_BACKEND", "local")
-            details["storage_backend"] = storage_backend
             if storage_backend == "local":
                 media_path = settings.MEDIA_ROOT
-                details["media_storage_writable"] = os.access(media_path, os.W_OK)
+                writable = os.access(media_path, os.W_OK)
+                details["media_storage_writable"] = writable
+                if not writable:
+                    health_status = "unhealthy"
             else:
                 from django.core.files.storage import default_storage
-                details["media_storage_writable"] = default_storage is not None
+                writable = default_storage is not None
+                details["media_storage_writable"] = writable
+                if not writable:
+                    health_status = "unhealthy"
         except Exception as exc:
+            health_status = "unhealthy"
             logger.error("Fallo comprobando almacenamiento multimedia: %s", exc, exc_info=True)
             details["media_storage_writable"] = False
 

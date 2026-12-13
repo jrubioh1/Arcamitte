@@ -16,6 +16,7 @@ cuando se configura un bundle de confianza (rfc3161_ca_bundle), la cadena de CA.
 from __future__ import annotations
 
 import base64
+import datetime
 import hashlib
 import hmac
 import logging
@@ -25,13 +26,27 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
+from cryptography.x509.oid import ExtendedKeyUsageOID
 from django.conf import settings
+
+MAX_TSR_RESPONSE_BYTES = 1024 * 1024  # 1 MiB máximo de respuesta TSA
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Impide redirecciones HTTP 30x en peticiones salientes hacia la TSA (Anti-SSRF/Downgrade)."""
+
+    def redirect_request(  # type: ignore[override]
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> None:
+        raise TimestampingError(
+            f"La TSA respondió con una redirección HTTP no permitida ({code})."
+        )
 
 logger = logging.getLogger("arcamitte.security")
 
@@ -197,9 +212,10 @@ def request_rfc3161_timestamp(
         raise TimestampingError("No hay una URL de TSA configurada para el sellado de tiempo.")
 
     parsed_tsa = urllib.parse.urlparse(effective_tsa_url)
-    if parsed_tsa.scheme not in ("http", "https") or not parsed_tsa.netloc:
+    allowed_schemes = ("http", "https") if getattr(settings, "DEBUG", False) else ("https",)
+    if parsed_tsa.scheme not in allowed_schemes or not parsed_tsa.netloc:
         raise TimestampingError(
-            "La URL de la TSA debe usar un esquema HTTP/HTTPS válido."
+            "La URL de la TSA debe usar un esquema HTTPS válido (o HTTP únicamente en modo DEBUG)."
         )
 
     nonce = secrets.randbits(63)
@@ -218,11 +234,16 @@ def request_rfc3161_timestamp(
         method="POST",
     )
 
+    opener = urllib.request.build_opener(_NoRedirectHandler())
     try:
-        with urllib.request.urlopen(  # noqa: S310  # nosec B310
-            req, timeout=effective_timeout
-        ) as resp:
-            resp_bytes = resp.read()
+        with opener.open(req, timeout=effective_timeout) as resp:  # noqa: S310  # nosec B310
+            resp_bytes = resp.read(MAX_TSR_RESPONSE_BYTES + 1)
+            if len(resp_bytes) > MAX_TSR_RESPONSE_BYTES:
+                raise TimestampingError(
+                    "La respuesta de la TSA excede el tamaño máximo permitido (1 MiB)."
+                )
+    except TimestampingError:
+        raise
     except urllib.error.HTTPError as exc:
         raise TimestampingError(f"Error HTTP del servidor TSA ({exc.code}): {exc.reason}") from exc
     except urllib.error.URLError as exc:
@@ -371,27 +392,103 @@ def _verify_public_key_signature(
     return False
 
 
+def _is_cert_valid_at(cert: x509.Certificate, reference_time: datetime.datetime) -> bool:
+    not_before = getattr(cert, "not_valid_before_utc", None)
+    not_after = getattr(cert, "not_valid_after_utc", None)
+    if not_before is None:
+        not_before = cert.not_valid_before.replace(tzinfo=datetime.timezone.utc)
+    if not_after is None:
+        not_after = cert.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+    return not_before <= reference_time <= not_after
+
+
+def _is_ca_certificate(cert: x509.Certificate) -> bool:
+    try:
+        bc = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+        return bool(bc.ca)
+    except x509.ExtensionNotFound:
+        return False
+
+
+def _has_timestamping_eku(cert: x509.Certificate) -> bool:
+    try:
+        eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+        return ExtendedKeyUsageOID.TIME_STAMPING in eku
+    except x509.ExtensionNotFound:
+        return False
+
+
 def _verify_cert_against_trusted_cas(
     signer_cert: x509.Certificate,
     embedded_certs: list[x509.Certificate],
     trusted_ca_pem: bytes,
 ) -> Tuple[bool, str]:
-    """Valida que el certificado firmante (o su emisor embebido) esté respaldado por el CA bundle."""
+    """
+    Valida estrictamente la cadena X.509 partiendo desde signer_cert hasta un
+    ancla de confianza en trusted_ca_pem (RFC 3161 §2.3 + RFC 5280):
+    - Vigencia temporal de cada certificado de la cadena.
+    - BasicConstraints(ca=True) en cada emisor/CA.
+    - ExtendedKeyUsage id-kp-timeStamping en signer_cert.
+    - Verificación criptográfica eslabón por eslabón hasta la raíz de confianza.
+    """
     trusted_cas = x509.load_pem_x509_certificates(trusted_ca_pem)
     if not trusted_cas:
         return False, "El bundle de CAs confiables para RFC 3161 está vacío."
 
-    candidates = [signer_cert] + [c for c in embedded_certs if c != signer_cert]
-    for ca_cert in trusted_cas:
-        if signer_cert == ca_cert:
-            return True, "OK"
-        for cert in candidates:
-            if cert.issuer == ca_cert.subject:
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if not _is_cert_valid_at(signer_cert, now):
+        return False, "El certificado firmante de la TSA está caducado o aún no es válido."
+
+    if not _has_timestamping_eku(signer_cert):
+        return (
+            False,
+            "El certificado firmante de la TSA carece de la extensión ExtendedKeyUsage id-kp-timeStamping (RFC 3161 §2.3).",
+        )
+
+    intermediates = [
+        c
+        for c in embedded_certs
+        if c != signer_cert and _is_ca_certificate(c) and _is_cert_valid_at(c, now)
+    ]
+    valid_trusted_cas = [
+        ca for ca in trusted_cas if _is_ca_certificate(ca) and _is_cert_valid_at(ca, now)
+    ]
+    if not valid_trusted_cas:
+        return False, "No hay CAs de confianza vigentes con BasicConstraints(ca=True) en el bundle RFC 3161."
+
+    # Recorrido de cadena estricto desde signer_cert hacia arriba (máximo 6 saltos)
+    visited: set[bytes] = set()
+    stack: list[Tuple[x509.Certificate, int]] = [(signer_cert, 0)]
+    max_depth = 6
+
+    while stack:
+        current_cert, depth = stack.pop()
+        fp = current_cert.fingerprint(hashes.SHA256())
+        if fp in visited:
+            continue
+        visited.add(fp)
+
+        for ca_cert in valid_trusted_cas:
+            if current_cert == ca_cert:
+                return True, "OK"
+            if current_cert.issuer == ca_cert.subject:
                 try:
-                    cert.verify_directly_issued_by(ca_cert)
+                    current_cert.verify_directly_issued_by(ca_cert)
                     return True, "OK"
                 except (ValueError, TypeError, InvalidSignature):
                     continue
+
+        if depth >= max_depth:
+            continue
+
+        for inter in intermediates:
+            if current_cert.issuer == inter.subject:
+                try:
+                    current_cert.verify_directly_issued_by(inter)
+                    stack.append((inter, depth + 1))
+                except (ValueError, TypeError, InvalidSignature):
+                    continue
+
     return False, "El certificado firmante de la TSA no está emitido por ninguna CA de confianza configurada."
 
 
@@ -403,10 +500,12 @@ def _find_matching_signer_cert(
     if sid_node.tag == 0x30:
         sid_parts = _parse_der_children(sid_node.value)
         if len(sid_parts) == 2 and sid_parts[1].tag == 0x02:
+            expected_issuer_der = sid_parts[0].raw
             serial = _decode_der_integer(sid_parts[1])
             for cert in certs:
-                if cert.serial_number == serial:
+                if cert.serial_number == serial and cert.issuer.public_bytes() == expected_issuer_der:
                     return cert
+        return None
     elif sid_node.tag == 0x80:
         for cert in certs:
             try:
@@ -415,7 +514,8 @@ def _find_matching_signer_cert(
                     return cert
             except x509.ExtensionNotFound:
                 continue
-    return certs[0] if len(certs) == 1 else None
+        return None
+    return None
 
 
 def _verify_cms_signer_info(
@@ -470,6 +570,12 @@ def _verify_cms_signer_info(
 
     if trusted_ca_pem:
         return _verify_cert_against_trusted_cas(signer_cert, certs, trusted_ca_pem)
+
+    if not getattr(settings, "DEBUG", False):
+        return (
+            False,
+            "ARCAMITTE_RFC3161_CA_BUNDLE es obligatorio en producción para verificar la cadena de confianza de la TSA.",
+        )
 
     return True, "OK"
 

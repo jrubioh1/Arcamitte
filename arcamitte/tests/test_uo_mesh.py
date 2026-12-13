@@ -95,7 +95,10 @@ class OrganizationalUnitModelTestCase(TestCase):
             )
 
 
-@override_settings(ARCAMITTE_FERNET_KEY=TEST_FERNET_KEY)
+@override_settings(
+    ARCAMITTE_FERNET_KEY=TEST_FERNET_KEY,
+    ROOT_URLCONF="arcamitte.tests.test_helpers",
+)
 class UOMeshDataIsolationTestCase(TestCase):
     """
     Pruebas de aislamiento estricto de datos en la Malla Organizativa (Anti-IDOR / OWASP A01).
@@ -373,7 +376,10 @@ class UOMeshAuditDownloadSecurityTestCase(TestCase):
         self.assertIn("permisos de auditoría", msg)
 
 
-@override_settings(ARCAMITTE_FERNET_KEY=TEST_FERNET_KEY)
+@override_settings(
+    ARCAMITTE_FERNET_KEY=TEST_FERNET_KEY,
+    ROOT_URLCONF="arcamitte.tests.test_helpers",
+)
 class UORecipientsHelperTestCase(TestCase):
     """Pruebas de la función de resolución y endpoint AJAX de destinatarios por UO."""
 
@@ -423,7 +429,10 @@ class UORecipientsHelperTestCase(TestCase):
         self.assertEqual(ana_member["role"], UserUOMembership.Role.OPERATOR)
 
 
-@override_settings(ARCAMITTE_FERNET_KEY=TEST_FERNET_KEY)
+@override_settings(
+    ARCAMITTE_FERNET_KEY=TEST_FERNET_KEY,
+    ROOT_URLCONF="arcamitte.tests.test_helpers",
+)
 class BatchImportProvisioningTestCase(TestCase):
     """
     Pruebas completas del módulo de aprovisionamiento masivo JSON:

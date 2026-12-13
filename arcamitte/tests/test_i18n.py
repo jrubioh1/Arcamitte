@@ -22,8 +22,8 @@ class InternationalizationAndMigrationsCompletenessTests(SimpleTestCase):
         )
         self.assertEqual(
             migration_files,
-            ["0001_initial.py"],
-            f"Se esperaba únicamente ['0001_initial.py'], pero se encontraron: {migration_files}",
+            ["0001_initial.py", "0002_security_hardening_and_outbox.py"],
+            f"Se esperaban migraciones ordenadas limpias, pero se encontraron: {migration_files}",
         )
 
     def test_po_catalogs_have_zero_missing_empty_or_fuzzy_entries(self):

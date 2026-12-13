@@ -121,7 +121,7 @@
 						<td class="text-end text-nowrap">
 							<!-- Desbloqueo 1-Clic -->
 							{% if u.arcamitte_profile.is_locked or u.arcamitte_profile.failed_login_attempts > 0 %}
-								<form method="post" action="{% url 'dashboard:user_unlock' u.id %}" class="d-inline" onsubmit="return confirm('{% trans '¿Desea desbloquear inmediatamente y restaurar a 0 los contadores de seguridad de este usuario?' %}');">
+								<form method="post" action="{% url 'dashboard:user_unlock' u.id %}" class="d-inline" data-confirm-form="{% trans '¿Desea desbloquear inmediatamente y restaurar a 0 los contadores de seguridad de este usuario?' %}">
 									{% csrf_token %}
 									<input type="hidden" name="next" value="{{ request.get_full_path }}">
 									<button type="submit" class="btn btn-sm btn-success d-inline-flex align-items-center gap-1 shadow-sm" title="{% trans 'Desbloquear inmediatamente (1-clic)' %}">
@@ -141,7 +141,7 @@
 								<!-- Modal de Suspensión para este usuario -->
 								<div class="modal fade" id="suspendUserModal{{ u.id }}" tabindex="-1" aria-labelledby="suspendModalLabel{{ u.id }}" aria-hidden="true">
 									<div class="modal-dialog text-start">
-										<div class="modal-content border-0 shadow">
+										<div class="modal-content shadow">
 											<form method="post" action="{% url 'dashboard:user_suspend' u.id %}">
 												{% csrf_token %}
 												<div class="modal-header bg-danger text-white">

@@ -95,13 +95,16 @@ class TOTPCryptographicEngineTests(TestCase):
         self.assertEqual(len(plains), 8)
         self.assertEqual(len(hashes), 8)
 
-        # Cada código tiene formato XXXX-XXXX
+        # Cada código tiene formato XXXX-XXXX-XXXX-XXXX (80 bits)
         for p in plains:
-            self.assertEqual(len(p), 9)
-            self.assertEqual(p[4], "-")
+            self.assertEqual(len(p), 19)
+            self.assertEqual(p.count("-"), 3)
 
-        # El hash coincide
-        self.assertEqual(hash_scratch_code(plains[0]), hashes[0])
+        # El hash salted PBKDF2 verifica correctamente
+        from arcamitte.totp import verify_scratch_code
+
+        self.assertTrue(verify_scratch_code(plains[0], hashes[0]))
+        self.assertFalse(verify_scratch_code("AAAA-BBBB-CCCC-DDDD", hashes[0]))
 
         user = User.objects.create_user(
             username="rescatado", password="Corporate#Pass2026"
@@ -306,11 +309,12 @@ class SessionSecurityMiddlewareTests(TestCase):
         key2 = self.profile.current_session_key
         self.assertNotEqual(key1, key2)
 
-        # 3. Cliente 1 intenta navegar de nuevo: su sesión debe ser revocada
+        # 3. Cliente 1 intenta navegar de nuevo: su sesión ya fue purgada en el login de Cliente 2
         resp_terminated = client1.get(
             reverse("dashboard:home"), REMOTE_ADDR="192.168.1.10"
         )
-        self.assertRedirects(resp_terminated, reverse("dashboard:login"))
+        self.assertEqual(resp_terminated.status_code, 302)
+        self.assertTrue(resp_terminated.url.startswith(reverse("dashboard:login")))
 
         # Cliente 2 sigue activo y autorizado
         self.assertEqual(
@@ -379,8 +383,9 @@ class MasterKeyRotationTests(TestCase):
             decrypted = decrypt_stream_to_bytes(enc_stream, dek_bytes)
         self.assertIn(b"%PDF-1.4", decrypted)
 
+    @override_settings(DEBUG=True)
     def test_rotate_master_key_management_command(self) -> None:
-        """Verifica la ejecución del comando de gestión 'rotate_master_key --generate'."""
+        """Verifica la ejecución del comando de gestión 'rotate_master_key --generate' en entorno DEBUG."""
         call_command("rotate_master_key", generate=True)
         # Comprobar que se ha registrado en auditoría
         audit = DocumentAccessLog.objects.filter(
@@ -397,15 +402,18 @@ class SIEMWebhookConnectorTests(TestCase):
         ARCAMITTE_SIEM_WEBHOOK_URL="https://siem.arcamitte.local/api/alerts",
         ARCAMITTE_SIEM_WEBHOOK_TOKEN="secret-siem-bearer-token",
         ARCAMITTE_SIEM_WEBHOOK_EVENTS=["ip_ban", "user_lockout", "audit_export"],
+        ARCAMITTE_OUTBOX_IMMEDIATE_DELIVERY=True,
     )
-    @patch("urllib.request.urlopen")
+    @patch("arcamitte.outbox.urllib.request.build_opener")
     def test_dispatch_siem_event_sends_structured_json(
-        self, mock_urlopen: MagicMock
+        self, mock_build_opener: MagicMock
     ) -> None:
-        """Verifica que el conector SIEM formatea y envía el JSON estructurado con cabecera Bearer."""
+        """Verifica que el conector SIEM encola en Outbox y envía el JSON estructurado con cabecera Bearer."""
         mock_resp = MagicMock()
         mock_resp.status = 200
-        mock_urlopen.return_value.__enter__.return_value = mock_resp
+        mock_opener = MagicMock()
+        mock_opener.open.return_value.__enter__.return_value = mock_resp
+        mock_build_opener.return_value = mock_opener
 
         dispatch_siem_event(
             event_type="ip_ban",
@@ -414,12 +422,8 @@ class SIEMWebhookConnectorTests(TestCase):
             ip="198.51.100.55",
         )
 
-        import time
-
-        time.sleep(0.3)  # Pequeño margen para el hilo del executor
-
-        self.assertTrue(mock_urlopen.called)
-        req = mock_urlopen.call_args[0][0]
+        self.assertTrue(mock_opener.open.called)
+        req = mock_opener.open.call_args[0][0]
         self.assertEqual(
             req.get_header("Authorization"), "Bearer secret-siem-bearer-token"
         )

@@ -34,13 +34,16 @@ def get_scoped_documents_for_request(
                 .filter(models.Q(origin_uo=token.uo) | models.Q(target_uo=token.uo))
                 .distinct()
             )
-        if token.created_by and is_global_admin(token.created_by):
+        if token.created_by and token.created_by.is_active and is_global_admin(token.created_by):
             return _base_document_queryset().all()
-        if token.created_by:
-            return _base_document_queryset().filter(uploaded_by=token.created_by)
+        if token.created_by and token.created_by.is_active:
+            return _base_document_queryset().filter(
+                origin_uo__isnull=True, uploaded_by=token.created_by
+            )
+        return EncryptedDocument.objects.none()
 
     user: UserLike = getattr(request, "user", None)
-    if user is not None and user.is_authenticated:
+    if user is not None and user.is_authenticated and getattr(user, "is_active", False):
         if is_global_admin(user):
             return _base_document_queryset().all()
 
@@ -54,7 +57,7 @@ def get_scoped_documents_for_request(
             .filter(
                 models.Q(origin_uo__in=user_uos)
                 | models.Q(target_uo__in=user_uos)
-                | models.Q(uploaded_by=user)
+                | models.Q(origin_uo__isnull=True, uploaded_by=user)
             )
             .distinct()
         )
@@ -84,7 +87,7 @@ def get_active_documents_for_user(
     return qs.filter(
         models.Q(origin_uo__in=user_uos)
         | models.Q(target_uo__in=user_uos)
-        | models.Q(uploaded_by=user)
+        | models.Q(origin_uo__isnull=True, uploaded_by=user)
     ).distinct()
 
 
@@ -93,7 +96,7 @@ def get_document_by_hash_for_user(
 ) -> Optional[EncryptedDocument]:
     """Busca un documento por SHA-256 estrictamente dentro del perímetro del usuario."""
     clean_hash = (file_hash or "").strip().lower()
-    if not clean_hash or user is None or not user.is_authenticated:
+    if not clean_hash or user is None or not user.is_authenticated or not getattr(user, "is_active", False):
         return None
 
     qs = _base_document_queryset().filter(file_hash=clean_hash)
@@ -108,5 +111,5 @@ def get_document_by_hash_for_user(
     return qs.filter(
         models.Q(origin_uo__in=user_uos)
         | models.Q(target_uo__in=user_uos)
-        | models.Q(uploaded_by=user)
+        | models.Q(origin_uo__isnull=True, uploaded_by=user)
     ).first()

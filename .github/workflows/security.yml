@@ -55,13 +55,20 @@ jobs:
           poetry config virtualenvs.create true
           poetry config virtualenvs.in-project true
 
-      - name: Install locked main dependencies
-        run: poetry install --only main --no-interaction --no-root # NOSONAR(githubactions:S8541)
+      - name: Install locked main & container runtime dependencies
+        run: |
+          poetry install --only main --no-interaction --no-root # NOSONAR(githubactions:S8541)
+          .venv/bin/pip install --no-cache-dir --only-binary :all: \
+            "gunicorn==23.0.0" \
+            "psycopg[binary]==3.3.9" \
+            "redis==5.3.1" \
+            "django-storages[s3]==1.14.6" \
+            "whitenoise==6.11.0"
 
       - name: Install MyPy & Django/DRF stubs
         run: ".venv/bin/pip install --no-cache-dir --only-binary :all: mypy==2.4.1 django-stubs==6.1.2 djangorestframework-stubs==3.18.2"
 
-      - name: Run MyPy on core security and selector modules
+      - name: Run MyPy on core security, outbox and selector modules
         env:
           ARCAMITTE_DEBUG: "true"
           ARCAMITTE_ALLOW_EPHEMERAL_DEV_KEY: "true"
@@ -69,9 +76,13 @@ jobs:
           poetry run mypy
           arcamitte/crypto.py
           arcamitte/exceptions.py
+          arcamitte/outbox.py
           arcamitte/permissions.py
           arcamitte/selectors/
           arcamitte/timestamping.py
+          arcamitte/totp.py
+          arcamitte/utils.py
+          arcamitte/validators.py
 
   sast-bandit:
     name: SAST — Bandit
@@ -95,7 +106,7 @@ jobs:
     name: SAST — Semgrep (OWASP + Arcamitte Custom Rules)
     runs-on: ubuntu-latest
     container:
-      image: semgrep/semgrep:latest
+      image: semgrep/semgrep:1.119.0
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -107,6 +118,7 @@ jobs:
             --config p/django \
             --config p/owasp-top-ten \
             --config .semgrep/arcamitte-rules.yml \
+            --severity WARNING \
             --severity ERROR \
             --error \
             arcamitte config
@@ -132,8 +144,15 @@ jobs:
           poetry config virtualenvs.in-project true
           python -m pip install --no-cache-dir --only-binary :all: pip-audit==2.10.1
 
-      - name: Install locked main dependencies
-        run: poetry install --only main --no-interaction --no-root # NOSONAR(githubactions:S8541)
+      - name: Install locked main & container runtime dependencies
+        run: |
+          poetry install --only main --no-interaction --no-root # NOSONAR(githubactions:S8541)
+          .venv/bin/pip install --no-cache-dir --only-binary :all: \
+            "gunicorn==23.0.0" \
+            "psycopg[binary]==3.3.9" \
+            "redis==5.3.1" \
+            "django-storages[s3]==1.14.6" \
+            "whitenoise==6.11.0"
 
       - name: Audit Python packages for known CVEs
         run: |
@@ -159,6 +178,7 @@ jobs:
     name: Container Security — Hadolint & Trivy
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       security-events: write
     steps:
       - name: Checkout repository
@@ -174,6 +194,7 @@ jobs:
         env:
           POSTGRES_PASSWORD: ci-validation-placeholder
           REDIS_PASSWORD: ci-validation-placeholder
+          ARCAMITTE_S3_SECRET_ACCESS_KEY: ci-validation-placeholder
         run: docker compose config -q
 
       - name: Build production image

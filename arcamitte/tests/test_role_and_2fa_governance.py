@@ -100,10 +100,9 @@ class RoleAnd2FAGovernanceTestCase(TestCase):
         policy.save()
 
     def test_admin_url_redirects_unauthenticated(self) -> None:
-        """Verifica que el endpoint /admin/ redirija de forma segura si no está autenticado."""
+        """Verifica que el panel nativo /admin/ esté deshabilitado por defecto (404 Not Found)."""
         response = self.client.get("/admin/", follow=False)
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("/login/", response.url)
+        self.assertEqual(response.status_code, 404)
 
     def test_domain_permissions_helpers(self) -> None:
         """Verifica las funciones de autorización de dominio desacopladas."""

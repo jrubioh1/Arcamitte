@@ -101,13 +101,15 @@ urlpatterns = [
         name="api-v1-request-access",
     ),
     path("api/v1/consume/", PublicConsumeView.as_view(), name="api-v1-consume"),
-    # Panel de administración tradicional de Django (con salvaguardas e inmutabilidad de ModelAdmin)
-    path("admin/", admin.site.urls),
-    # Panel de administración Arcamitte (Vistas Django con Tailwind CSS + Flowbite para la administración del microservicio)
+    # Panel de administración Arcamitte (Dashboard operacional y de gobernanza)
     path("dashboard/", include("arcamitte.dashboard_urls", namespace="dashboard")),
     # Espacio de nombres arcamitte
     path("arcamitte/", include("arcamitte.urls", namespace="arcamitte")),
 ]
+
+# Panel nativo de Django Admin deshabilitado por seguridad por defecto
+if getattr(settings, "ARCAMITTE_ENABLE_DJANGO_ADMIN", False):
+    urlpatterns.append(path("admin/", admin.site.urls))
 
 # Servir archivos cifrados en desarrollo / staging
 if settings.DEBUG:

@@ -6862,3 +6862,284 @@ msgstr "Do you want to immediately unlock the account for %(username)s?"
 
 msgid "¿Desea generar una nueva clave temporal y enviarla al correo de %(username)s?"
 msgstr "Do you want to generate a new temporary password and email it to %(username)s?"
+
+
+msgid "Abra su aplicación autenticadora compatible con TOTP HMAC-SHA256 (Aegis, 2FAS, FreeOTP+, Proton Authenticator, KeePassXC, Bitwarden o 1Password) y escanee el código QR que se muestra a continuación."
+msgstr "Open your TOTP HMAC-SHA256 compatible authenticator app (Aegis, 2FAS, FreeOTP+, Proton Authenticator, KeePassXC, Bitwarden or 1Password) and scan the QR code shown below."
+
+msgid "Acción de auditoría post-entrega"
+msgstr "Post-delivery audit action"
+
+msgid "Alta (OTP / Seguridad)"
+msgstr "High (OTP / Security)"
+
+#, python-format
+msgid "Amenaza de malware detectada por el motor antivirus: %(threat)s. La reactivación ha sido bloqueada."
+msgstr "Malware threat detected by antivirus engine: %(threat)s. Reactivation has been blocked."
+
+msgid "Baja (Webhooks SIEM)"
+msgstr "Low (SIEM Webhooks)"
+
+msgid "Bloqueado en"
+msgstr "Locked at"
+
+msgid "Carga útil cifrada (MultiFernet)"
+msgstr "Encrypted payload (MultiFernet)"
+
+msgid "Confirmar nueva contraseña"
+msgstr "Confirm new password"
+
+msgid "Correo de auditoría"
+msgstr "Audit email"
+
+msgid "Correo electrónico SMTP"
+msgstr "SMTP Email"
+
+msgid "Cuenta o permisos de usuario modificados"
+msgstr "User account or permissions modified"
+
+msgid "Código OTP (hash en reposo)"
+msgstr "OTP code (hashed at rest)"
+
+msgid "Debe confirmar la regeneración introduciendo un código TOTP vigente (o código de rescate)."
+msgstr "You must confirm regeneration by entering an active TOTP code (or recovery code)."
+
+msgid "Debe proporcionar un código TOTP vigente (o código de rescate) para desactivar 2FA."
+msgstr "You must provide an active TOTP code (or recovery code) to disable 2FA."
+
+#, python-format
+msgid "Defina una nueva contraseña corporativa para la cuenta <strong>%(uname)s</strong>."
+msgstr "Set a new corporate password for account <strong>%(uname)s</strong>."
+
+msgid "Directiva de gobernanza/seguridad modificada"
+msgstr "Governance/security policy modified"
+
+msgid "Documento asociado"
+msgstr "Associated document"
+
+msgid "El archivo CSV supera el tamaño máximo permitido para verificación (25 MB)."
+msgstr "The CSV file exceeds the maximum allowed size for verification (25 MB)."
+
+msgid "El archivo JSON excede el tamaño máximo permitido de 5 MB."
+msgstr "The JSON file exceeds the maximum allowed size of 5 MB."
+
+#, python-format
+msgid "El archivo excede el tamaño máximo permitido de %(max_mb).0f MB."
+msgstr "The file exceeds the maximum allowed size of %(max_mb).0f MB."
+
+msgid "El documento a reactivar ya no existe."
+msgstr "The document to reactivate no longer exists."
+
+msgid "El enlace de recuperación no es válido o ha caducado."
+msgstr "The recovery link is invalid or has expired."
+
+msgid "El rol inicial seleccionado no es válido."
+msgstr "The selected initial role is not valid."
+
+#, python-format
+msgid "El usuario %(username)s ya se encuentra asignado a otra Unidad Organizativa activa. Debe ser desvinculado previamente antes de reasignarlo."
+msgstr "User %(username)s is already assigned to another active Organizational Unit. They must be unlinked first before reassigning."
+
+msgid "El usuario emisor de este token de API se encuentra desactivado."
+msgstr "The user who issued this API token is deactivated."
+
+msgid "El usuario pertenece o perteneció a otra Unidad Organizativa. Solicite la transferencia a un Administrador Global."
+msgstr "The user belongs or belonged to another Organizational Unit. Request a transfer from a Global Administrator."
+
+msgid "En proceso"
+msgstr "Processing"
+
+msgid "Enviado"
+msgstr "Sent"
+
+msgid "Establecer Nueva Contraseña"
+msgstr "Set New Password"
+
+msgid "Existe una descarga en curso para este código de verificación. Espere unos segundos."
+msgstr "A download is already in progress for this verification code. Please wait a few seconds."
+
+msgid "Fallido (DLQ)"
+msgstr "Failed (DLQ)"
+
+msgid "Fecha de entrega"
+msgstr "Delivery date"
+
+msgid "Fecha de reserva atómica"
+msgstr "Atomic claim timestamp"
+
+msgid "Guardar nueva contraseña"
+msgstr "Save new password"
+
+msgid "Guardar rol"
+msgstr "Save role"
+
+msgid "Hash SHA-256 inmutable del documento"
+msgstr "Immutable document SHA-256 hash"
+
+msgid "Hash criptográfico HMAC-SHA256 salteado del código OTP de 6 dígitos."
+msgstr "Salted HMAC-SHA256 cryptographic hash of the 6-digit OTP code."
+
+msgid "Hashes salteados de los códigos de recuperación de emergencia."
+msgstr "Salted hashes of emergency recovery codes."
+
+msgid "Huella SHA-256 no disponible en su perímetro autorizado."
+msgstr "SHA-256 fingerprint not available within your authorized scope."
+
+msgid "IP de auditoría"
+msgstr "Audit IP"
+
+msgid "Instantánea inmutable del hash del documento al registrar el evento para preservar la cadena."
+msgstr "Immutable snapshot of the document hash at event creation to preserve chain integrity."
+
+msgid "Intentos realizados"
+msgstr "Attempts made"
+
+msgid "Las contraseñas no coinciden."
+msgstr "Passwords do not match."
+
+msgid "Los registros de auditoría legal son estrictamente inmutables y no pueden modificarse."
+msgstr "Legal audit logs are strictly immutable and cannot be modified."
+
+msgid "Marca de bloqueo temporal durante la Fase B de descifrado para impedir carreras Burn-After-Read."
+msgstr "Temporary lock timestamp during Phase B decryption to prevent Burn-After-Read race conditions."
+
+msgid "Máximo de intentos"
+msgstr "Maximum attempts"
+
+msgid "No puede administrar usuarios con membresía activa en otra Unidad Organizativa."
+msgstr "You cannot manage users with active membership in another Organizational Unit."
+
+msgid "No se encontró ningún recibo oficial autorizado con el identificador o hash indicado."
+msgstr "No authorized official receipt was found with the specified identifier or hash."
+
+msgid "No se pudo aplicar la marca de agua forense obligatoria al PDF. Por política de seguridad Fail-Closed el documento no ha sido destruido."
+msgstr "Mandatory forensic watermark could not be applied to the PDF. Under Fail-Closed security policy the document was not destroyed."
+
+msgid "No se puede reactivar la membresía: el usuario pertenece actualmente a otra Unidad Organizativa activa."
+msgstr "Cannot reactivate membership: the user currently belongs to another active Organizational Unit."
+
+msgid "No tiene autorización para consultar el directorio de Unidades Organizativas."
+msgstr "You are not authorized to view the Organizational Units directory."
+
+msgid "No tiene permisos de auditoría sobre este documento."
+msgstr "You do not have audit permissions for this document."
+
+msgid "No tiene permisos para asignar usuarios a la Unidad Organizativa indicada."
+msgstr "You do not have permission to assign users to the specified Organizational Unit."
+
+msgid "No tiene permisos para consultar documentos."
+msgstr "You do not have permission to view documents."
+
+msgid "No tiene permisos para consultar métricas de esta Unidad Organizativa."
+msgstr "You do not have permission to view metrics for this Organizational Unit."
+
+msgid "No tiene privilegios para incorporar un Administrador Global a una UO."
+msgstr "You do not have privileges to add a Global Administrator to an OU."
+
+msgid "No tiene privilegios suficientes para desbloquear a un Administrador Global."
+msgstr "You do not have sufficient privileges to unlock a Global Administrator."
+
+msgid "Normal (Notificaciones)"
+msgstr "Normal (Notifications)"
+
+msgid "Nueva contraseña"
+msgstr "New password"
+
+msgid "Prioridad"
+msgstr "Priority"
+
+msgid "Próximo intento"
+msgstr "Next attempt"
+
+msgid "RFC 6238 TOTP (HMAC-SHA256 / 30s)"
+msgstr "RFC 6238 TOTP (HMAC-SHA256 / 30s)"
+
+msgid "Restablecimiento de contraseña - Arcamitte"
+msgstr "Password reset - Arcamitte"
+
+msgid "Rol de Unidad Organizativa inválido."
+msgstr "Invalid Organizational Unit role."
+
+msgid "Se especificaron scopes de API no válidos."
+msgstr "Invalid API scopes were specified."
+
+msgid "Se ha superado el número máximo de intentos de verificación 2FA. Inicie sesión nuevamente."
+msgstr "Maximum number of 2FA verification attempts exceeded. Please sign in again."
+
+msgid "Se requieren privilegios de Administrador o Auditor para consultar los registros de auditoría."
+msgstr "Administrator or Auditor privileges are required to view audit logs."
+
+msgid "Se requieren privilegios de Administrador o Auditor para consultar recibos de auditoría."
+msgstr "Administrator or Auditor privileges are required to view audit receipts."
+
+msgid "Se requieren privilegios de Administrador o Auditor para exportar auditorías certificadas."
+msgstr "Administrator or Auditor privileges are required to export certified audits."
+
+msgid "Seleccione un archivo con extensión .json (máx. 5 MB) estructurado conforme al esquema oficial (organizational_units y users)."
+msgstr "Select a .json file (max 5 MB) structured according to the official schema (organizational_units and users)."
+
+msgid "Si la cuenta indicada existe y dispone de un correo configurado, se ha enviado un enlace firmado de recuperación."
+msgstr "If the specified account exists and has an email configured, a signed recovery link has been sent."
+
+msgid "Solo el Administrador Global de Seguridad puede verificar la cadena criptográfica global de auditoría."
+msgstr "Only the Global Security Administrator can verify the global audit cryptographic chain."
+
+msgid "Solo un Administrador de la Unidad Organizativa emisora puede reactivar o sobrescribir un asiento documental ya existente."
+msgstr "Only an Administrator of the issuing Organizational Unit can reactivate or overwrite an existing document record."
+
+msgid "Su contraseña ha sido restablecida con éxito. Ya puede iniciar sesión."
+msgstr "Your password has been successfully reset. You can now sign in."
+
+msgid "Su cuenta ha sido desactivada por un administrador y su sesión ha sido cerrada."
+msgstr "Your account has been deactivated by an administrator and your session has been closed."
+
+msgid "Su cuenta requiere verificación en dos pasos (2FA). Inicie sesión nuevamente para completar la verificación."
+msgstr "Your account requires two-factor authentication (2FA). Please sign in again to complete verification."
+
+msgid "Tipo de trabajo"
+msgstr "Job type"
+
+msgid "Trabajo Outbox Saliente"
+msgstr "Outbound Outbox Job"
+
+msgid "Trabajos Outbox Salientes"
+msgstr "Outbound Outbox Jobs"
+
+msgid "UO de alcance"
+msgstr "Scope OU"
+
+msgid "Unidad Organizativa de alcance para aislamiento multi-tenant de recibos (null = alcance global)."
+msgstr "Scope Organizational Unit for multi-tenant receipt isolation (null = global scope)."
+
+msgid "Unidad Organizativa o membresías modificadas"
+msgstr "Organizational Unit or memberships modified"
+
+msgid "User-Agent de auditoría"
+msgstr "Audit User-Agent"
+
+msgid "Webhook de telemetría SIEM"
+msgstr "SIEM Telemetry Webhook"
+
+msgid "Ya existe un documento registrado con este mismo hash pero pertenece a otra Unidad Organizativa. No tiene autorización para reactivarlo."
+msgstr "A document with this same hash already exists but belongs to another Organizational Unit. You are not authorized to reactivate it."
+
+msgid "Último error"
+msgstr "Last error"
+
+msgid "Último intervalo temporal TOTP aceptado para impedir ataques de repetición (RFC 6238 §5.2)."
+msgstr "Last accepted TOTP time step to prevent replay attacks (RFC 6238 §5.2)."
+
+msgid "Último paso TOTP aceptado"
+msgstr "Last accepted TOTP step"
+
+msgid "Tema"
+msgstr "Theme"
+
+msgid "Claro"
+msgstr "Light"
+
+msgid "Oscuro"
+msgstr "Dark"
+
+msgid "Preferencias"
+msgstr "Preferences"

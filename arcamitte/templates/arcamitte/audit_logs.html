@@ -141,8 +141,8 @@
 								<span class="text-muted small">{% trans "Sin asiento vinculado" %}</span>
 							{% endif %}
 						</td>
-						<td class="font-mono small">
-							{{ log.ip_address|default:"-" }}
+						<td>
+							<code class="arca-ip-chip">{{ log.ip_address|default:"-" }}</code>
 						</td>
 						<td class="small">
 							<strong>{% if log.email %}{{ log.email }}{% else %}{% trans "Sistema" %}{% endif %}</strong>
@@ -196,7 +196,7 @@
 	{% endif %}
 	</div>
 </div>
-<script>
+<script nonce="{{ csp_nonce }}">
 document.addEventListener("DOMContentLoaded", function() {
 	const filterForm = document.getElementById("auditFilterForm");
 	const searchInp = document.getElementById("auditSearchInput");

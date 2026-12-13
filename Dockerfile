@@ -65,9 +65,9 @@ COPY --chown=root:root config/ ./config/
 COPY --chown=root:root arcamitte/ ./arcamitte/
 COPY --chown=root:root --chmod=0555 scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
-# Preparar directorios de media/staticfiles y compilar estáticos en tiempo de build
+# Preparar directorios de media/staticfiles y compilar estáticos con manifiesto en tiempo de build
 RUN mkdir -p /app/media /app/staticfiles \
-    && ARCAMITTE_DEBUG=true ARCAMITTE_ALLOW_EPHEMERAL_DEV_KEY=true \
+    && ARCAMITTE_DEBUG=true ARCAMITTE_ALLOW_EPHEMERAL_DEV_KEY=true ARCAMITTE_COLLECTSTATIC_MANIFEST=true \
        /opt/venv/bin/python manage.py collectstatic --noinput --clear \
     && chown -R root:root /app \
     && chmod -R a-w /app \

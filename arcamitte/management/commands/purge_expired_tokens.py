@@ -45,6 +45,15 @@ class Command(BaseCommand):
         only_expired: bool = options["only_expired"]
         only_used: bool = options["only_used"]
 
+        if days < 0:
+            from django.core.management.base import CommandError
+
+            raise CommandError("El parámetro '--days' debe ser mayor o igual que 0.")
+        if only_expired and only_used:
+            from django.core.management.base import CommandError
+
+            raise CommandError("No se pueden combinar '--only-expired' y '--only-used'.")
+
         now = timezone.now()
         cutoff_date = now - timezone.timedelta(days=days) if days > 0 else now
 
@@ -55,7 +64,12 @@ class Command(BaseCommand):
             if days > 0:
                 filter_query &= Q(created_at__lt=cutoff_date)
         else:
-            filter_query = Q(expires_at__lt=cutoff_date) | Q(is_used=True)
+            if days > 0:
+                filter_query = Q(expires_at__lt=cutoff_date) | (
+                    Q(is_used=True) & Q(created_at__lt=cutoff_date)
+                )
+            else:
+                filter_query = Q(expires_at__lt=cutoff_date) | Q(is_used=True)
 
         tokens_qs = AccessVerificationToken.objects.filter(filter_query)
         total_count = tokens_qs.count()
@@ -73,7 +87,13 @@ class Command(BaseCommand):
             )
             return
 
-        deleted_count, _ = tokens_qs.delete()
+        deleted_count = 0
+        while True:
+            batch_ids = list(tokens_qs.values_list("pk", flat=True)[:1000])
+            if not batch_ids:
+                break
+            batch_deleted, _ = AccessVerificationToken.objects.filter(pk__in=batch_ids).delete()
+            deleted_count += batch_deleted
         self.stdout.write(
             self.style.SUCCESS(
                 f"Purga completada con éxito: {deleted_count} token(s) de verificación eliminados permanentemente."

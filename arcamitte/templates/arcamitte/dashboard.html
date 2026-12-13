@@ -4,91 +4,98 @@
 {% block title %}{% trans "Dashboard" %}{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
-	<div>
-		<h1 class="h3 fw-bold mb-1">{% trans "Dashboard Criptográfico" %}</h1>
-		<p class="text-muted small mb-0">{% trans "Estado general de asientos, custodia y trazabilidad forense." %}</p>
-	</div>
-	<div>
-		<a href="{% url 'dashboard:document_upload' %}" class="btn btn-primary shadow-sm">
-			<i data-feather="upload-cloud" style="width:16px;height:16px;" class="me-1"></i> {% trans "Cifrar Nuevo Asiento" %}
-		</a>
-	</div>
-</div>
+<div class="arca-dash">
+	<!-- Cabecera principal y acción destacada -->
+	<header class="arca-dash-header">
+		<div class="arca-dash-heading">
+			<div class="arca-dash-title-row">
+				<h1 class="arca-dash-title">{% trans "Dashboard Criptográfico" %}</h1>
+				<span class="arca-status-pill is-active arca-dash-live-pill">
+					<span class="arca-status-dot" aria-hidden="true"></span>
+					<span>{% trans "En Custodia Activa" %}</span>
+				</span>
+			</div>
+			<p class="arca-dash-subtitle">
+				{% trans "Estado general de asientos, custodia y trazabilidad forense." %}
+			</p>
+		</div>
+		<div class="arca-dash-actions">
+			<a href="{% url 'dashboard:document_upload' %}" class="btn btn-primary arca-dash-cta">
+				<i data-feather="upload-cloud" aria-hidden="true"></i>
+				<span>{% trans "Cifrar Nuevo Asiento" %}</span>
+			</a>
+		</div>
+	</header>
 
-<div class="row g-3 mb-4">
-	<div class="col-sm-6 col-xl-3">
-		<div class="arca-stat-card p-3">
-			<div class="d-flex align-items-center justify-content-between">
-				<div>
-					<div class="text-muted small text-uppercase fw-bold">{% trans "Total Asientos" %}</div>
-					<h2 class="fw-bold my-1">{{ total_documents }}</h2>
-					<div class="text-muted small">{% trans "Trámites en custodia" %}</div>
-				</div>
-				<div class="arca-stat-icon primary">
+	<!-- Tira de indicadores KPI -->
+	<section class="arca-kpi-grid" aria-label="{% trans 'Estado de Custodia Criptográfica' %}">
+		<article class="arca-stat-card arca-kpi-card">
+			<div class="arca-kpi-top">
+				<span class="arca-kpi-label">{% trans "Total Asientos" %}</span>
+				<span class="arca-kpi-icon is-primary" aria-hidden="true">
 					<i data-feather="database"></i>
-				</div>
+				</span>
 			</div>
-		</div>
-	</div>
+			<div class="arca-kpi-body">
+				<p class="arca-kpi-value">{{ total_documents }}</p>
+				<p class="arca-kpi-meta">{% trans "Trámites en custodia" %}</p>
+			</div>
+		</article>
 
-	<div class="col-sm-6 col-xl-3">
-		<div class="arca-stat-card p-3">
-			<div class="d-flex align-items-center justify-content-between">
-				<div>
-					<div class="text-muted small text-uppercase fw-bold">{% trans "Asientos Activos" %}</div>
-					<h2 class="fw-bold my-1 text-success">{{ active_documents }}</h2>
-					<div class="text-muted small">{% trans "Disponibles para canje" %}</div>
-				</div>
-				<div class="arca-stat-icon success">
+		<article class="arca-stat-card arca-kpi-card">
+			<div class="arca-kpi-top">
+				<span class="arca-kpi-label">{% trans "Asientos Activos" %}</span>
+				<span class="arca-kpi-icon is-success" aria-hidden="true">
 					<i data-feather="check-circle"></i>
-				</div>
+				</span>
 			</div>
-		</div>
-	</div>
-
-	<div class="col-sm-6 col-xl-3">
-		<div class="arca-stat-card p-3">
-			<div class="d-flex align-items-center justify-content-between">
-				<div>
-					<div class="text-muted small text-uppercase fw-bold">{% trans "Consumidos" %}</div>
-					<h2 class="fw-bold my-1 text-secondary">{{ consumed_documents }}</h2>
-					<div class="text-muted small">{% trans "Destruidos en disco" %}</div>
-				</div>
-				<div class="arca-stat-icon warning">
-					<i data-feather="zap" aria-hidden="true"></i>
-				</div>
+			<div class="arca-kpi-body">
+				<p class="arca-kpi-value is-success">{{ active_documents }}</p>
+				<p class="arca-kpi-meta">{% trans "Disponibles para canje" %}</p>
 			</div>
-		</div>
-	</div>
+		</article>
 
-	<div class="col-sm-6 col-xl-3">
-		<div class="arca-stat-card p-3">
-			<div class="d-flex align-items-center justify-content-between">
-				<div>
-					<div class="text-muted small text-uppercase fw-bold">{% trans "Caducados" %}</div>
-					<h2 class="fw-bold my-1 text-danger">{{ expired_documents }}</h2>
-					<div class="text-muted small">{% trans "Vencidos o terminados" %}</div>
-				</div>
-				<div class="arca-stat-icon danger">
+		<article class="arca-stat-card arca-kpi-card">
+			<div class="arca-kpi-top">
+				<span class="arca-kpi-label">{% trans "Consumidos" %}</span>
+				<span class="arca-kpi-icon is-warning" aria-hidden="true">
+					<i data-feather="zap"></i>
+				</span>
+			</div>
+			<div class="arca-kpi-body">
+				<p class="arca-kpi-value is-muted">{{ consumed_documents }}</p>
+				<p class="arca-kpi-meta">{% trans "Destruidos en disco" %}</p>
+			</div>
+		</article>
+
+		<article class="arca-stat-card arca-kpi-card">
+			<div class="arca-kpi-top">
+				<span class="arca-kpi-label">{% trans "Caducados" %}</span>
+				<span class="arca-kpi-icon is-danger" aria-hidden="true">
 					<i data-feather="alert-triangle"></i>
-				</div>
+				</span>
 			</div>
-		</div>
-	</div>
-</div>
+			<div class="arca-kpi-body">
+				<p class="arca-kpi-value is-danger">{{ expired_documents }}</p>
+				<p class="arca-kpi-meta">{% trans "Vencidos o terminados" %}</p>
+			</div>
+		</article>
+	</section>
 
-<div class="row g-4">
-	<div class="col-12 col-lg-8">
-		<div class="card h-100">
-			<div class="card-header d-flex justify-content-between align-items-center">
-				<h2 class="h5 card-title mb-0" id="recentDocsCaption">{% trans "Últimos Asientos Cifrados" %}</h2>
-				<a href="{% url 'dashboard:document_list' %}" class="btn btn-sm btn-outline-primary">
-					{% trans "Ver todos" %} &rarr;
+	<!-- Espacio de trabajo asimétrico (8/4 en escritorio) -->
+	<section class="arca-dash-workspace">
+		<!-- Tabla de últimos asientos cifrados -->
+		<div class="arca-dash-panel arca-dash-panel--table">
+			<div class="arca-dash-panel-header">
+				<h2 class="arca-dash-panel-title" id="recentDocsCaption">{% trans "Últimos Asientos Cifrados" %}</h2>
+				<a href="{% url 'dashboard:document_list' %}" class="arca-dash-outline-btn">
+					<span>{% trans "Ver todos" %}</span>
+					<span aria-hidden="true">&rarr;</span>
 				</a>
 			</div>
-			<div class="table-responsive" role="region" aria-labelledby="recentDocsCaption">
-				<table class="table table-hover align-middle mb-0">
+
+			<div class="table-responsive arca-dash-table-wrap" role="region" aria-labelledby="recentDocsCaption" tabindex="0">
+				<table class="arca-dash-table">
 					<caption class="visually-hidden">{% trans "Últimos Asientos Cifrados" %}</caption>
 					<thead>
 						<tr>
@@ -97,47 +104,73 @@
 							<th scope="col">{% trans "UO Emisora" %}</th>
 							<th scope="col">{% trans "Estado" %}</th>
 							<th scope="col" class="d-none d-md-table-cell">{% trans "Fecha" %}</th>
-							<th scope="col" class="text-end">{% trans "Acciones" %}</th>
+							<th scope="col" class="arca-col-actions">{% trans "Acciones" %}</th>
 						</tr>
 					</thead>
 					<tbody>
 						{% for doc in recent_documents %}
 							<tr>
 								<td>
-									<strong>{{ doc.original_filename|truncatechars:24 }}</strong>
-									<div class="text-muted small d-md-none font-mono">{{ doc.file_hash|slice:":10" }}...</div>
+									<div class="arca-dash-file-cell">
+										<span class="arca-dash-doc-icon" aria-hidden="true">
+											<i data-feather="file-text"></i>
+										</span>
+										<div class="arca-dash-file-text">
+											<strong class="arca-dash-filename" title="{{ doc.original_filename }}">{{ doc.original_filename|truncatechars:24 }}</strong>
+											<code class="arca-hash-chip arca-hash-chip--mobile d-md-none">{{ doc.file_hash|slice:":10" }}...</code>
+										</div>
+									</div>
 								</td>
-								<td class="d-none d-md-table-cell font-mono small text-muted">
-									{{ doc.file_hash|slice:":16" }}...
+								<td class="d-none d-md-table-cell">
+									<code class="arca-hash-chip">{{ doc.file_hash|slice:":16" }}...</code>
 								</td>
 								<td>
-									<span class="badge bg-light text-dark border">{{ doc.origin_uo.alias|default:_("Personal") }}</span>
+									<span class="arca-uo-pill">{{ doc.origin_uo.alias|default:_("Personal") }}</span>
 								</td>
 								<td>
 									{% if doc.is_consumed %}
-										<span class="badge bg-secondary">{% trans "Consumido" %}</span>
+										<span class="arca-status-pill is-consumed">
+											<span class="arca-status-dot" aria-hidden="true"></span>
+											<span>{% trans "Consumido" %}</span>
+										</span>
 									{% elif doc.is_expired %}
-										<span class="badge bg-danger">{% trans "Caducado" %}</span>
+										<span class="arca-status-pill is-expired">
+											<span class="arca-status-dot" aria-hidden="true"></span>
+											<span>{% trans "Caducado" %}</span>
+										</span>
 									{% elif doc.is_active %}
-										<span class="badge bg-success">{% trans "Activo" %}</span>
+										<span class="arca-status-pill is-active">
+											<span class="arca-status-dot" aria-hidden="true"></span>
+											<span>{% trans "Activo" %}</span>
+										</span>
 									{% else %}
-										<span class="badge bg-warning text-dark">{% trans "Inactivo" %}</span>
+										<span class="arca-status-pill is-inactive">
+											<span class="arca-status-dot" aria-hidden="true"></span>
+											<span>{% trans "Inactivo" %}</span>
+										</span>
 									{% endif %}
 								</td>
-								<td class="d-none d-md-table-cell text-muted small">
-									{{ doc.created_at|date:"d/m/Y H:i" }}
+								<td class="d-none d-md-table-cell">
+									<time class="arca-dash-date" datetime="{{ doc.created_at|date:'c' }}">{{ doc.created_at|date:"d/m/Y H:i" }}</time>
 								</td>
-								<td class="text-end">
-									<a href="{% url 'dashboard:document_detail' doc.file_hash %}" class="btn btn-sm btn-outline-secondary" title="{% trans 'Detalle y Auditoría' %}" aria-label="{% blocktrans with name=doc.original_filename %}Ver detalle y auditoría de {{ name }}{% endblocktrans %}">
-										<i data-feather="eye" style="width:14px;height:14px;" aria-hidden="true"></i>
+								<td class="arca-col-actions">
+									<a href="{% url 'dashboard:document_detail' doc.file_hash %}"
+									   class="arca-icon-action-btn"
+									   title="{% trans 'Detalle y Auditoría' %}"
+									   aria-label="{% blocktrans with name=doc.original_filename %}Ver detalle y auditoría de {{ name }}{% endblocktrans %}">
+										<i data-feather="eye" aria-hidden="true"></i>
 									</a>
 								</td>
 							</tr>
 						{% empty %}
 							<tr>
-								<td colspan="6" class="text-center py-5 text-muted">
-									<i data-feather="inbox" style="width: 32px; height: 32px;" class="mb-2"></i>
-									<div>{% trans "No hay asientos registrados aún." %}</div>
+								<td colspan="6" class="arca-dash-empty-cell">
+									<div class="arca-dash-empty">
+										<span class="arca-dash-empty-icon" aria-hidden="true">
+											<i data-feather="inbox"></i>
+										</span>
+										<p class="arca-dash-empty-text">{% trans "No hay asientos registrados aún." %}</p>
+									</div>
 								</td>
 							</tr>
 						{% endfor %}
@@ -145,42 +178,47 @@
 				</table>
 			</div>
 		</div>
-	</div>
 
-	<div class="col-12 col-lg-4">
-		<div class="card h-100">
-			<div class="card-header d-flex justify-content-between align-items-center">
-				<h2 class="h5 card-title mb-0">{% trans "Trazabilidad Reciente" %}</h2>
-				<a href="{% url 'dashboard:audit_logs' %}" class="btn btn-sm btn-outline-primary">
+		<!-- Línea de tiempo de trazabilidad reciente -->
+		<aside class="arca-dash-panel arca-dash-panel--timeline" aria-labelledby="recentLogsHeading">
+			<div class="arca-dash-panel-header">
+				<h2 class="arca-dash-panel-title" id="recentLogsHeading">{% trans "Trazabilidad Reciente" %}</h2>
+				<a href="{% url 'dashboard:audit_logs' %}" class="arca-dash-outline-btn">
 					{% trans "Auditoría" %}
 				</a>
 			</div>
-			<div class="card-body">
-				<div class="list-group list-group-flush mb-3">
-					{% for log in recent_logs %}
-						<div class="list-group-item px-0 py-2 border-0 border-bottom">
-							<div class="d-flex justify-content-between align-items-start">
-								<div>
-									<span class="badge bg-light text-dark border">
-										{{ log.get_action_display|default:log.action }}
-									</span>
-									<div class="small mt-1 text-muted text-break">{{ log.details|truncatechars:45|default:log.email }}</div>
+
+			<div class="arca-dash-timeline-body">
+				{% if recent_logs %}
+					<ol class="arca-timeline">
+						{% for log in recent_logs %}
+							<li class="arca-timeline-item {% if log.action == 'caducidad_automatica' or log.action == 'intento_post_consumo' or log.action == 'otp_invalido_bloqueado' or log.action == 'bloqueo_usuario' or log.action == 'baneo_ip' or log.action == 'finalizacion_manual' %}is-danger{% elif log.action == 'descifrado_parcial_preservado' or log.action == 'reactivacion_documento' or log.action == 'otp_enviado' %}is-success{% elif log.action == 'descifrado_exitoso_burn' or log.action == 'rotacion_clave_maestra' %}is-warning{% else %}is-primary{% endif %}">
+								<span class="arca-timeline-dot" aria-hidden="true"></span>
+								<div class="arca-timeline-content">
+									<div class="arca-timeline-main">
+										<span class="arca-timeline-tag">
+											{{ log.get_action_display|default:log.action }}
+										</span>
+										<p class="arca-timeline-detail">{{ log.details|truncatechars:45|default:log.email }}</p>
+									</div>
+									<div class="arca-timeline-meta">
+										<time class="arca-timeline-time" datetime="{{ log.created_at|date:'c' }}">{{ log.created_at|date:"H:i:s" }}</time>
+										<code class="arca-ip-chip">{{ log.ip_address|default:"-" }}</code>
+									</div>
 								</div>
-								<div class="text-end text-muted small">
-									<div>{{ log.created_at|date:"H:i:s" }}</div>
-									<span class="font-mono text-muted" style="font-size:0.75rem;">{{ log.ip_address|default:"-" }}</span>
-								</div>
-							</div>
-						</div>
-					{% empty %}
-						<div class="text-muted text-center py-4">
-							<i data-feather="clock" style="width:24px;height:24px;" class="mb-2"></i>
-							<div class="small">{% trans "No hay eventos de auditoría registrados." %}</div>
-						</div>
-					{% endfor %}
-				</div>
+							</li>
+						{% endfor %}
+					</ol>
+				{% else %}
+					<div class="arca-dash-empty arca-dash-empty--compact">
+						<span class="arca-dash-empty-icon" aria-hidden="true">
+							<i data-feather="clock"></i>
+						</span>
+						<p class="arca-dash-empty-text">{% trans "No hay eventos de auditoría registrados." %}</p>
+					</div>
+				{% endif %}
 			</div>
-		</div>
-	</div>
+		</aside>
+	</section>
 </div>
 {% endblock %}

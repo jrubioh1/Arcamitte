@@ -6,7 +6,7 @@
 {% block content %}
 <div class="container-fluid p-0">
 
-	<div class="d-flex justify-content-between align-items-center mb-4">
+	<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
 		<div>
 			<h1 class="h3 mb-1">{% trans "Autenticación Multifactor (2FA / TOTP)" %}</h1>
 			<p class="text-muted small mb-0">{% trans "Protección criptográfica de acceso conforme a ENS Categoría ALTA y NIST SP 800-63B AAL2." %}</p>
@@ -33,7 +33,7 @@
 					<i data-feather="alert-triangle" style="width:20px;height:20px;" class="text-warning"></i>
 					<strong class="fs-6">{% trans "¡IMPORTANTE: Guarde sus Códigos de Rescate de Emergencia!" %}</strong>
 				</div>
-				<button class="btn btn-sm btn-outline-dark" onclick="copyScratchCodes()">
+				<button type="button" id="copyScratchCodesBtn" class="btn btn-sm btn-outline-dark">
 					<i data-feather="copy" style="width:14px;height:14px;" class="me-1"></i> {% trans "Copiar Códigos" %}
 				</button>
 			</div>
@@ -51,7 +51,7 @@
 					{% endfor %}
 				</div>
 				<div class="d-flex gap-2">
-					<button class="btn btn-outline-primary btn-sm" onclick="downloadScratchCodes()">
+					<button type="button" id="downloadScratchCodesBtn" class="btn btn-outline-primary btn-sm">
 						<i data-feather="download" style="width:14px;height:14px;" class="me-1"></i> {% trans "Descargar archivo de texto" %}
 					</button>
 				</div>
@@ -60,9 +60,9 @@
 	{% endif %}
 
 	{% if is_enabled %}
-		<div class="card shadow-sm border-0 mb-4">
+		<div class="card shadow-sm mb-4">
 			<div class="card-body p-4">
-				<div class="d-flex align-items-center justify-content-between">
+				<div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
 					<div class="d-flex align-items-center gap-3">
 						<div class="p-3 bg-success-subtle text-success rounded-circle">
 							<i data-feather="check-circle" style="width: 32px; height: 32px;" aria-hidden="true"></i>
@@ -74,7 +74,7 @@
 							</p>
 							<div class="mt-2">
 								<span class="badge bg-success-subtle text-success border border-success-subtle me-2">
-									{% trans "RFC 6238 TOTP (SHA-1 / 30s)" %}
+									{% trans "RFC 6238 TOTP (HMAC-SHA256 / 30s)" %}
 								</span>
 								<span class="badge bg-info-subtle text-info border border-info-subtle">
 									{% trans "Códigos de rescate disponibles:" %} {{ scratch_codes_count }}
@@ -82,7 +82,7 @@
 							</div>
 						</div>
 					</div>
-					<div class="d-flex gap-2">
+					<div class="d-flex flex-wrap gap-2">
 						<button class="btn btn-outline-secondary btn-sm" data-arca-toggle="modal" data-arca-target="#regenerateScratchModal">
 							<i data-feather="refresh-cw" style="width:14px;height:14px;" class="me-1"></i> {% trans "Regenerar Códigos de Rescate" %}
 						</button>
@@ -155,13 +155,13 @@
 	{% else %}
 		<div class="row">
 			<div class="col-lg-7">
-				<div class="card shadow-sm border-0 mb-4">
+				<div class="card shadow-sm mb-4">
 					<div class="card-header bg-white py-3">
 						<h5 class="card-title mb-0 fw-bold">{% trans "Paso 1: Vincular Aplicación Autenticadora" %}</h5>
 					</div>
 					<div class="card-body p-4">
 						<p class="small text-muted mb-3">
-							{% trans "Abra su aplicación autenticadora en su dispositivo móvil (Google Authenticator, Microsoft Authenticator, Aegis, FreeOTP, Bitwarden o 1Password) y escanee el código QR que se muestra a continuación." %}
+							{% trans "Abra su aplicación autenticadora compatible con TOTP HMAC-SHA256 (Aegis, 2FAS, FreeOTP+, Proton Authenticator, KeePassXC, Bitwarden o 1Password) y escanee el código QR que se muestra a continuación." %}
 						</p>
 
 						<div class="text-center p-3 bg-light rounded border my-3">
@@ -178,7 +178,7 @@
 			</div>
 
 			<div class="col-lg-5">
-				<div class="card shadow-sm border-0 mb-4">
+				<div class="card shadow-sm mb-4">
 					<div class="card-header bg-white py-3">
 						<h5 class="card-title mb-0 fw-bold">{% trans "Paso 2: Confirmar Activación" %}</h5>
 					</div>
@@ -221,29 +221,42 @@
 </div>
 
 {% if just_generated_scratch_codes %}
-<script>
-function copyScratchCodes() {
-	const codes = [{% for sc in just_generated_scratch_codes %}"{{ sc }}",{% endfor %}].join("\n");
-	navigator.clipboard.writeText(codes).then(() => {
-		alert("{% trans 'Códigos de rescate copiados al portapapeles.' %}");
-	});
-}
+{{ just_generated_scratch_codes|json_script:"arca-scratch-codes-data" }}
+<script nonce="{{ csp_nonce }}">
+(function() {
+	const dataEl = document.getElementById("arca-scratch-codes-data");
+	const scratchCodes = dataEl ? JSON.parse(dataEl.textContent) : [];
 
-function downloadScratchCodes() {
-	const codes = [
-		"# {% trans 'ARCAMITTE - CÓDIGOS DE RESCATE DE EMERGENCIA (2FA)' %}",
-		"# {% trans 'Usuario:' %} {{ request.user.username }}",
-		"# {% trans 'Fecha:' %} " + new Date().toISOString(),
-		"# {% trans 'Guarde este fichero en un almacén seguro cifrado.' %}",
-		"",
-		{% for sc in just_generated_scratch_codes %}"{{ sc }}",{% endfor %}
-	].join("\n");
-	const blob = new Blob([codes], { type: "text/plain;charset=utf-8" });
-	const link = document.createElement("a");
-	link.href = URL.createObjectURL(blob);
-	link.download = "arcamitte-codigos-rescate-{{ request.user.username }}.txt";
-	link.click();
-}
+	const copyBtn = document.getElementById("copyScratchCodesBtn");
+	if (copyBtn) {
+		copyBtn.addEventListener("click", function() {
+			navigator.clipboard.writeText(scratchCodes.join("\n")).then(() => {
+				const live = document.getElementById("arcaLiveRegion");
+				if (live) live.textContent = "{% trans 'Códigos de rescate copiados al portapapeles.' %}";
+			});
+		});
+	}
+
+	const dlBtn = document.getElementById("downloadScratchCodesBtn");
+	if (dlBtn) {
+		dlBtn.addEventListener("click", function() {
+			const lines = [
+				"# {% trans 'ARCAMITTE - CÓDIGOS DE RESCATE DE EMERGENCIA (2FA)' %}",
+				"# {% trans 'Usuario:' %} {{ request.user.username|escapejs }}",
+				"# {% trans 'Fecha:' %} " + new Date().toISOString(),
+				"# {% trans 'Guarde este fichero en un almacén seguro cifrado.' %}",
+				""
+			].concat(scratchCodes);
+			const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+			const url = URL.createObjectURL(blob);
+			const link = document.createElement("a");
+			link.href = url;
+			link.download = "arcamitte-codigos-rescate-{{ request.user.username|escapejs }}.txt";
+			link.click();
+			setTimeout(() => URL.revokeObjectURL(url), 2000);
+		});
+	}
+})();
 </script>
 {% endif %}
 {% endblock %}

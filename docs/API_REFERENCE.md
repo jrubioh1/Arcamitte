@@ -58,8 +58,8 @@ Al generar un token en el Dashboard de Arcamitte, se le asigna de manera estrict
 | Ámbito (Scope) | Descripción | Endpoints Autorizados |
 | :--- | :--- | :--- |
 | `documents:create` | Subida e ingesta de documentos confidenciales para cifrado inmediato. | `POST /api/v1/documents/` |
-| `documents:read` | Consulta del estado criptográfico y trazabilidad básica de un asiento. | `GET /api/v1/documents/{file_hash}/status/` |
-| `uos:read` | Consulta del catálogo de Unidades Organizativas internas y sus buzones. | `GET /api/v1/uos/`, `GET /api/v1/uos/{id}/`, `GET /api/v1/uos/{id}/members/` |
+| `documents:read` | Consulta del estado criptográfico, verificación por hash y plantilla de correo. | `GET /api/v1/documents/`, `GET /api/v1/documents/{file_hash}/`, `GET /api/v1/documents/{file_hash}/status/`, `GET /api/v1/documents/{file_hash}/email-template/`, `POST /api/v1/documents/check-hash/` |
+| `uos:read` | Consulta del catálogo de Unidades Organizativas internas y destinatarios autorizados. | `GET /api/v1/uos/`, `GET /api/v1/uos/{identifier}/`, `GET /api/v1/uos/{identifier}/recipients/` |
 
 ---
 
@@ -88,11 +88,12 @@ Permite a un sistema autorizado ingerir un archivo confidencial para su custodia
 #### Parámetros del Formulario
 | Parámetro | Tipo | Requerido | Descripción |
 | :--- | :--- | :--- | :--- |
-| `original_file` | Binario | **Sí** | Archivo en formato permitido (PDF, DOCX, ODT, XLSX, JPG, PNG). Máx. 50 MB. |
+| `original_file` | Binario | **Sí** | Archivo en formato documental permitido (PDF, DOCX, XLSX, PPTX, ODT, ODS, ODP, ODG, DOC, XLS, PPT). Máx. 50 MB. |
 | `allowed_emails` | Cadena / JSON | **Sí** | Correo o lista de correos autorizados para el canje con OTP (ej. `["destinatario@empresa.com"]` o `correo@empresa.com`). |
-| `description` | Cadena | No | Resumen u objeto informativo del trámite confidencial. |
+| `description` | Cadena | No | Resumen u objeto informativo del trámite confidencial (máx. 2.000 caracteres). |
 | `burn_policy` | Cadena | No | Política de destrucción: `FIRST_ACCESS` (por defecto) o `ALL_RECIPIENTS`. |
-| `expires_at` | ISO-8601 | No | Fecha/hora límite de disponibilidad. Por defecto: +14 días. |
+| `expires_at` | ISO-8601 | No | Fecha/hora límite de disponibilidad. Por defecto: +14 días (si tampoco se indica `validity_hours`). |
+| `validity_hours` | Entero | No | Validez relativa en horas desde la ingesta (alternativa a `expires_at`, entre 1 y 8760). |
 | `origin_uo` | Cadena / Int | No (Opcional) | Alias o código de la UO interna emisora si se desea etiquetar en la malla de Arcamitte. |
 | `target_uo` | Cadena / Int | No (Opcional) | Alias o código de la UO interna receptora (opcional). |
 
@@ -161,8 +162,8 @@ Permite a sistemas externos sincronizar los departamentos u oficinas disponibles
 - **Método:** `GET`
 - **Rutas:**
   - Listado: `GET /api/v1/uos/`
-  - Detalle por ID o Alias: `GET /api/v1/uos/{identifier}/`
-  - Miembros autorizados: `GET /api/v1/uos/{identifier}/members/`
+  - Detalle por ID, código numérico o Alias: `GET /api/v1/uos/{identifier}/`
+  - Destinatarios autorizados de la UO: `GET /api/v1/uos/{identifier}/recipients/`
 - **Ámbito Requerido:** `uos:read`
 
 #### Ejemplo de Respuesta (200 OK)

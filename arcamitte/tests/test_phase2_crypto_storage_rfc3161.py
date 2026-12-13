@@ -187,9 +187,11 @@ class Phase2CryptoStorageRFC3161TestCase(TestCase):
             origin_uo=self.uo,
         )
         self.assertTrue(bool(doc_otp.encrypted_dek))
+        from arcamitte.tests.test_helpers import extract_latest_otp
+
         request_document_access(doc_otp.file_hash, "a@arcamitte.local")
-        tok = AccessVerificationToken.objects.get(document=doc_otp, email="a@arcamitte.local")
-        ok, _, _, _ = consume_document_with_otp(doc_otp.file_hash, "a@arcamitte.local", tok.otp_code)
+        plain_otp = extract_latest_otp()
+        ok, _, _, _ = consume_document_with_otp(doc_otp.file_hash, "a@arcamitte.local", plain_otp)
         self.assertTrue(ok)
         doc_otp.refresh_from_db()
         self.assertEqual(doc_otp.encrypted_dek, "")
@@ -246,10 +248,12 @@ class Phase2CryptoStorageRFC3161TestCase(TestCase):
             self.assertTrue(check_and_auto_close_if_file_missing(doc))
 
             # Descarga streaming por OTP y borrado remoto + Crypto-Shredding
+            from arcamitte.tests.test_helpers import extract_latest_otp
+
             request_document_access(doc.file_hash, "s3user@arcamitte.local")
-            token = AccessVerificationToken.objects.get(document=doc, email="s3user@arcamitte.local")
+            plain_otp = extract_latest_otp()
             ok, stream, fname, _ = consume_document_stream_with_otp(
-                doc.file_hash, "s3user@arcamitte.local", token.otp_code
+                doc.file_hash, "s3user@arcamitte.local", plain_otp
             )
             self.assertTrue(ok)
             self.assertIsNotNone(stream)

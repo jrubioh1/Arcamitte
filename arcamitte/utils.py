@@ -20,26 +20,67 @@ def _validate_ip_string(raw_ip: Optional[str]) -> Optional[str]:
         return None
 
 
+def _parse_trusted_proxy_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    raw_proxies = getattr(settings, "ARCAMITTE_TRUSTED_PROXIES", None) or []
+    if isinstance(raw_proxies, str):
+        raw_proxies = [item.strip() for item in raw_proxies.split(",") if item.strip()]
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for entry in raw_proxies:
+        try:
+            networks.append(ipaddress.ip_network(entry, strict=False))
+        except ValueError:
+            continue
+    return networks
+
+
+def _is_ip_in_networks(
+    ip_str: str,
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network],
+) -> bool:
+    try:
+        ip_obj = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return any(ip_obj in net for net in networks)
+
+
 def get_client_ip(request: HttpRequest) -> Optional[str]:
     """
     Obtiene la dirección IP remota del cliente de forma segura (Anti-IP Spoofing CWE-348).
-    Solo confía en HTTP_X_FORWARDED_FOR si ARCAMITTE_TRUST_X_FORWARDED_FOR está activo
-    y siempre verifica que el valor sea una dirección IP sintácticamente válida.
+    Solo confía en HTTP_X_FORWARDED_FOR si ARCAMITTE_TRUST_X_FORWARDED_FOR está activo:
+    - Si ARCAMITTE_TRUSTED_PROXIES está configurado, exige que REMOTE_ADDR sea un proxy
+      confiable y recorre X-Forwarded-For de derecha a izquierda descartando proxies conocidos.
+    - Si ARCAMITTE_TRUSTED_PROXIES está vacío, selecciona desde la derecha según
+      ARCAMITTE_TRUSTED_PROXY_COUNT (por defecto 1), impidiendo el spoofing del salto izquierdo.
     """
+    remote_addr = request.META.get("REMOTE_ADDR")
+    valid_remote = _validate_ip_string(remote_addr)
+
     if getattr(settings, "ARCAMITTE_TRUST_X_FORWARDED_FOR", False):
         x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
         if x_forwarded_for:
-            first_hop = x_forwarded_for.split(",")[0].strip()
-            valid_xff = _validate_ip_string(first_hop)
-            if valid_xff:
-                return valid_xff
+            hops = [h.strip() for h in x_forwarded_for.split(",") if h.strip()]
+            trusted_networks = _parse_trusted_proxy_networks()
 
-    remote_addr = request.META.get("REMOTE_ADDR")
-    valid_remote = _validate_ip_string(remote_addr)
-    if valid_remote:
-        return valid_remote
+            if trusted_networks:
+                if valid_remote and _is_ip_in_networks(valid_remote, trusted_networks):
+                    for hop in reversed(hops):
+                        valid_hop = _validate_ip_string(hop)
+                        if not valid_hop:
+                            return valid_remote
+                        if not _is_ip_in_networks(valid_hop, trusted_networks):
+                            return valid_hop
+            elif hops:
+                proxy_count = max(
+                    1,
+                    int(getattr(settings, "ARCAMITTE_TRUSTED_PROXY_COUNT", 1) or 1),
+                )
+                target_idx = max(0, len(hops) - proxy_count)
+                valid_xff = _validate_ip_string(hops[target_idx])
+                if valid_xff:
+                    return valid_xff
 
-    return remote_addr if remote_addr else None
+    return valid_remote
 
 
 def sanitize_content_disposition_filename(filename: Optional[str], default: str = "documento_confidencial") -> str:

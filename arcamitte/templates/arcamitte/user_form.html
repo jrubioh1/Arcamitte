@@ -8,7 +8,7 @@
 {% block content %}
 <div class="row justify-content-center">
 	<div class="col-lg-8">
-		<div class="d-flex align-items-center justify-content-between mb-4">
+		<div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4">
 			<div>
 				<h1 class="h3 fw-bold mb-1">
 					{% if is_new %}{% trans "Registrar Nuevo Usuario" %}{% else %}{% trans "Modificar Cuenta de Usuario" %}{% endif %}
@@ -29,7 +29,7 @@
 		{% trans "Por favor corrija los siguientes errores:" as user_err_title %}
 		{% include "arcamitte/includes/form_errors.html" with error_title=user_err_title %}
 
-		<div class="card shadow-sm border-0">
+		<div class="card shadow-sm">
 			<div class="card-body p-4">
 				<form method="post" autocomplete="off">
 					{% csrf_token %}
@@ -57,7 +57,7 @@
 					</div>
 
 					{% if is_new and admin_uos %}
-						<div class="card bg-light border-0 p-3 mb-3">
+						<div class="card bg-light p-3 mb-3">
 							<h6 class="fw-bold small mb-2 text-dark">
 								<i data-feather="grid" style="width:14px;height:14px;" class="me-1 text-primary"></i>
 								{% trans "Asignación Departamental Inicial (Opcional)" %}

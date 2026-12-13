@@ -1,10 +1,13 @@
 {% load static %}
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="icon" type="image/png" sizes="32x32" href="{% static 'arcamitte/img/favicon-32.png' %}">
 <link rel="apple-touch-icon" href="{% static 'arcamitte/img/logo.jpg' %}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" referrerpolicy="no-referrer">
-<!-- Sistema de Diseño Adaptativo de Arcamitte (Light / Dark) -->
+<!-- Sistema de Diseño Corporativo Cálido de Arcamitte -->
 <link href="{% static 'arcamitte/css/arcamitte.css' %}" rel="stylesheet">
+<script nonce="{{ csp_nonce }}">
+(function(){try{var t=localStorage.getItem("arca_theme");if(t==="dark"){document.documentElement.setAttribute("data-theme","dark");var m=document.querySelector('meta[name="color-scheme"]');if(m)m.setAttribute("content","dark");}}catch(e){}})();
+</script>

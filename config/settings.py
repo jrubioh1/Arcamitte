@@ -77,11 +77,7 @@ def _get_int_setting(env_var: str, fallback: int) -> int:
 
 
 def _is_test_runtime() -> bool:
-    return (
-        ("pytest" in sys.modules)
-        or ("test" in sys.argv)
-        or ("setup_staging" in sys.argv)
-    )
+    return ("pytest" in sys.modules) or ("test" in sys.argv)
 
 
 def resolve_fernet_keys(
@@ -135,6 +131,8 @@ def validate_production_settings(
     allowed_hosts: list[str],
     fernet_keys: list[str],
     base_url: str,
+    rfc3161_enabled: bool = False,
+    rfc3161_ca_bundle: str = "",
 ) -> None:
     """Valida invariantes fail-secure obligatorios cuando DEBUG=False."""
     if debug:
@@ -176,6 +174,12 @@ def validate_production_settings(
         raise ImproperlyConfigured(
             "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) ARCAMITTE_BASE_URL debe "
             "configurarse con esquema 'https://' y un dominio público/corporativo real (no localhost)."
+        )
+
+    if rfc3161_enabled and not (rfc3161_ca_bundle or "").strip():
+        raise ImproperlyConfigured(
+            "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) ARCAMITTE_RFC3161_CA_BUNDLE "
+            "es obligatorio cuando ARCAMITTE_RFC3161_ENABLED=true para validar la cadena de confianza TSA."
         )
 
 
@@ -257,8 +261,20 @@ ARCAMITTE_TRUST_PROXY_HEADERS = _get_bool_setting(
     "ARCAMITTE_TRUST_PROXY_HEADERS",
     fallback=ARCAMITTE_TRUST_X_FORWARDED_FOR,
 )
+_raw_trusted_proxies = _get_setting("ARCAMITTE_TRUSTED_PROXIES", fallback="")
+ARCAMITTE_TRUSTED_PROXIES = [
+    p.strip() for p in _raw_trusted_proxies.split(",") if p.strip()
+]
+ARCAMITTE_TRUSTED_PROXY_COUNT = _get_int_setting(
+    "ARCAMITTE_TRUSTED_PROXY_COUNT", fallback=1
+)
 if ARCAMITTE_TRUST_PROXY_HEADERS:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# Panel nativo de Django Admin deshabilitado por defecto (superficie reducida; solo /dashboard/)
+ARCAMITTE_ENABLE_DJANGO_ADMIN = _get_bool_setting(
+    "ARCAMITTE_ENABLE_DJANGO_ADMIN", fallback=False
+)
 
 # Hardening de cookies de sesión, CSRF e idioma (NIST SP 800-63B / ENS op.acc.6 / OWASP A05)
 SESSION_COOKIE_HTTPONLY = True
@@ -283,7 +299,7 @@ SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 
 DEFAULT_CSP_POLICY = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.tailwindcss.com; "
+    "script-src 'self' https://cdn.jsdelivr.net; "
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; "
     "font-src 'self' https://fonts.gstatic.com; "
     "img-src 'self' data:; "
@@ -296,7 +312,7 @@ DEFAULT_CSP_POLICY = (
 ARCAMITTE_CSP_POLICY = _get_setting("ARCAMITTE_CSP_POLICY", fallback=DEFAULT_CSP_POLICY)
 ARCAMITTE_PERMISSIONS_POLICY = _get_setting(
     "ARCAMITTE_PERMISSIONS_POLICY",
-    fallback="camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope()",
+    fallback="camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=()",
 )
 
 # Control de Bloqueos, Baneo de IPs y Ciclo de Vida de Credenciales (ENS / NIST SP 800-63B / AC-7)
@@ -330,6 +346,9 @@ ARCAMITTE_SECURITY_ALERTS_EMAIL = _get_setting(
 ARCAMITTE_MFA_REQUIRED_FOR_STAFF = _get_bool_setting(
     "ARCAMITTE_MFA_REQUIRED_FOR_STAFF", fallback=True
 )
+ARCAMITTE_ENFORCE_SESSION_MFA = _get_bool_setting(
+    "ARCAMITTE_ENFORCE_SESSION_MFA", fallback=(not _is_test_runtime())
+)
 ARCAMITTE_SINGLE_SESSION_PER_USER = _get_bool_setting(
     "ARCAMITTE_SINGLE_SESSION_PER_USER", fallback=True
 )
@@ -340,7 +359,11 @@ ARCAMITTE_SIEM_WEBHOOK_URL = _get_setting("ARCAMITTE_SIEM_WEBHOOK_URL", fallback
 ARCAMITTE_SIEM_WEBHOOK_TOKEN = _get_setting("ARCAMITTE_SIEM_WEBHOOK_TOKEN", fallback="")
 _raw_siem_events = _get_setting(
     "ARCAMITTE_SIEM_WEBHOOK_EVENTS",
-    fallback="ip_ban,user_lockout,log_tamper,audit_export,master_key_rotated,malware_detected,session_hijack_detected,token_created",
+    fallback=(
+        "ip_ban,user_lockout,log_tamper,audit_export,master_key_rotated,"
+        "malware_detected,session_hijack_detected,token_created,token_revoked,"
+        "user_suspended,totp_admin_reset,governance_policy_updated"
+    ),
 )
 ARCAMITTE_SIEM_WEBHOOK_EVENTS = [
     e.strip().lower() for e in _raw_siem_events.split(",") if e.strip()
@@ -411,6 +434,7 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "arcamitte.middleware.SessionSecurityMiddleware",
+    "arcamitte.middleware.MFAEnforcementMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "arcamitte.middleware.RequirePasswordChangeMiddleware",
 ]
@@ -506,18 +530,24 @@ LOCALE_PATHS = [
 
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
-STATICFILES_DIRS = []
-if (BASE_DIR / "arcamitte" / "static").exists():
-    STATICFILES_DIRS.append(BASE_DIR / "arcamitte" / "static")
+STATICFILES_DIRS: list[Path] = []
 
 # Almacenamiento multimedia para documentos cifrados (Local / S3-MinIO)
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
+_USE_MANIFEST_STATICFILES = _get_bool_setting(
+    "ARCAMITTE_COLLECTSTATIC_MANIFEST",
+    fallback=(not DEBUG and not _is_test_runtime()),
+)
 _STATICFILES_BACKEND = (
-    "whitenoise.storage.CompressedStaticFilesStorage"
-    if _HAS_WHITENOISE
-    else "django.contrib.staticfiles.storage.StaticFilesStorage"
+    "whitenoise.storage.CompressedManifestStaticFilesStorage"
+    if (_HAS_WHITENOISE and _USE_MANIFEST_STATICFILES)
+    else (
+        "whitenoise.storage.CompressedStaticFilesStorage"
+        if _HAS_WHITENOISE
+        else "django.contrib.staticfiles.storage.StaticFilesStorage"
+    )
 )
 
 ARCAMITTE_STORAGE_BACKEND = _get_setting(
@@ -590,14 +620,28 @@ validate_production_settings(
     allowed_hosts=ALLOWED_HOSTS,
     fernet_keys=ARCAMITTE_FERNET_KEYS,
     base_url=ARCAMITTE_BASE_URL,
+    rfc3161_enabled=ARCAMITTE_RFC3161_ENABLED,
+    rfc3161_ca_bundle=ARCAMITTE_RFC3161_CA_BUNDLE,
 )
 
-# Tamaño máximo de archivo permitido (50 MB) y retardo anti-timing
+# Tamaño máximo de archivo permitido (50 MB), tope de destinatarios, exportaciones y retardo anti-timing
 ARCAMITTE_MAX_FILE_SIZE = _get_int_setting(
     "ARCAMITTE_MAX_FILE_SIZE", fallback=50 * 1024 * 1024
 )
+ARCAMITTE_MAX_RECIPIENTS = _get_int_setting("ARCAMITTE_MAX_RECIPIENTS", fallback=200)
+ARCAMITTE_MAX_AUDIT_EXPORT_ROWS = _get_int_setting(
+    "ARCAMITTE_MAX_AUDIT_EXPORT_ROWS", fallback=50000
+)
 ARCAMITTE_TIMING_PBKDF2_ITERATIONS = _get_int_setting(
     "ARCAMITTE_TIMING_PBKDF2_ITERATIONS", fallback=20000
+)
+# Outbox transaccional cifrado en PostgreSQL (entrega inmediata en DEBUG/tests, worker en prod)
+ARCAMITTE_OUTBOX_IMMEDIATE_DELIVERY = _get_bool_setting(
+    "ARCAMITTE_OUTBOX_IMMEDIATE_DELIVERY",
+    fallback=DEBUG or _is_test_runtime(),
+)
+ARCAMITTE_OUTBOX_MAX_ATTEMPTS = _get_int_setting(
+    "ARCAMITTE_OUTBOX_MAX_ATTEMPTS", fallback=5
 )
 
 # ==============================================================================
@@ -708,3 +752,42 @@ SPECTACULAR_SETTINGS = {
 LOGIN_URL = "dashboard:login"
 LOGIN_REDIRECT_URL = "dashboard:home"
 LOGOUT_REDIRECT_URL = "dashboard:login"
+
+# ==============================================================================
+# LOGGING ESTRUCTURADO TWELVE-FACTOR (stdout/stderr) PARA SIEM / CONTENEDORES
+# ==============================================================================
+ARCAMITTE_LOG_LEVEL = _get_setting("ARCAMITTE_LOG_LEVEL", fallback="INFO").upper()
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "arcamitte": {
+            "format": "%(asctime)s %(levelname)s [%(name)s] %(message)s",
+            "datefmt": "%Y-%m-%dT%H:%M:%S%z",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "arcamitte",
+        },
+    },
+    "loggers": {
+        "arcamitte": {
+            "handlers": ["console"],
+            "level": ARCAMITTE_LOG_LEVEL,
+            "propagate": False,
+        },
+        "django.security": {
+            "handlers": ["console"],
+            "level": "WARNING",
+            "propagate": False,
+        },
+        "django.request": {
+            "handlers": ["console"],
+            "level": "WARNING",
+            "propagate": False,
+        },
+    },
+}

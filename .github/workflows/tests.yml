@@ -55,14 +55,80 @@ jobs:
       - name: Install project
         run: poetry install --no-interaction # NOSONAR(githubactions:S8541)
 
-      - name: Django System Check
+      - name: Django System & Migrations Check
         env:
           ARCAMITTE_DEBUG: "true"
           ARCAMITTE_ALLOW_EPHEMERAL_DEV_KEY: "true"
-        run: poetry run python manage.py check
+        run: |
+          poetry run python manage.py check
+          poetry run python manage.py makemigrations --check --dry-run
 
-      - name: Run Test Suite (pytest)
+      - name: Run Test Suite (pytest - SQLite)
         env:
           ARCAMITTE_DEBUG: "true"
           ARCAMITTE_ALLOW_EPHEMERAL_DEV_KEY: "true"
+        run: poetry run pytest -v
+
+  test-postgres-redis:
+    name: Integration — PostgreSQL 16 + Redis 7 (Python 3.13)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: arcamitte_test
+          POSTGRES_USER: arcamitte
+          POSTGRES_PASSWORD: arcamitte_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U arcamitte -d arcamitte_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Poetry
+        run: |
+          pipx install poetry
+          export PATH="$HOME/.local/bin:$PATH"
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          poetry config virtualenvs.create true
+          poetry config virtualenvs.in-project true
+          poetry config installer.parallel true
+
+      - name: Install locked dependencies + PostgreSQL/Redis drivers
+        run: |
+          poetry install --no-interaction # NOSONAR(githubactions:S8541)
+          .venv/bin/pip install --no-cache-dir --only-binary :all: "psycopg[binary]==3.3.9" "redis==5.3.1"
+
+      - name: Run Test Suite against PostgreSQL 16 + Redis 7
+        env:
+          ARCAMITTE_DEBUG: "true"
+          ARCAMITTE_ALLOW_EPHEMERAL_DEV_KEY: "true"
+          ARCAMITTE_DB_ENGINE: "postgresql"
+          ARCAMITTE_DB_NAME: "arcamitte_test"
+          ARCAMITTE_DB_USER: "arcamitte"
+          ARCAMITTE_DB_PASSWORD: "arcamitte_ci_password"
+          ARCAMITTE_DB_HOST: "127.0.0.1"
+          ARCAMITTE_DB_PORT: "5432"
+          ARCAMITTE_CACHE_BACKEND: "redis"
+          ARCAMITTE_REDIS_URL: "redis://127.0.0.1:6379/1"
         run: poetry run pytest -v

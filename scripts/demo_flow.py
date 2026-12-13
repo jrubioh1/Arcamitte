@@ -12,12 +12,17 @@ Principios de diseño y reglas de oro validadas:
 
 import hashlib
 import os
+import re
 import sys
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+os.environ.setdefault("ARCAMITTE_EMAIL_BACKEND", "django.core.mail.backends.locmem.EmailBackend")
+os.environ.setdefault("ARCAMITTE_OUTBOX_IMMEDIATE_DELIVERY", "true")
 import django
 django.setup()
 
+from django.conf import settings
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from arcamitte.models import AccessVerificationToken, DocumentAccessLog, EncryptedDocument
 from arcamitte.services import (
@@ -45,6 +50,10 @@ def print_step(title: str) -> None:
 
 
 def main() -> None:
+    if not settings.DEBUG:
+        print("✗ ERROR: demo_flow.py solo puede ejecutarse en entornos de desarrollo (ARCAMITTE_DEBUG=true).")
+        sys.exit(1)
+
     print_step("ARCAMITTE - DEMOSTRACIÓN DEL SISTEMA DESATENDIDO (SHA-256 + OTP)")
 
     # --------------------------------------------------------------------------
@@ -68,6 +77,7 @@ def main() -> None:
 
     # Limpiar ejecuciones previas con el mismo hash si existiera
     doc_hash = hashlib.sha256(MINIMAL_VALID_PDF).hexdigest().lower()
+    DocumentAccessLog.objects.filter(document__file_hash=doc_hash).delete()
     EncryptedDocument.objects.filter(file_hash=doc_hash).delete()
 
     doc = upload_and_encrypt_document(
@@ -87,6 +97,7 @@ def main() -> None:
     print(f"Solicitante autorizado: {allowed_emails[0]}")
     print(f"Localizador: {doc.file_hash}")
 
+    mail.outbox.clear()
     success, msg = request_document_access(
         file_hash=doc.file_hash,
         email=allowed_emails[0],
@@ -103,7 +114,13 @@ def main() -> None:
         print("✗ No se generó el token OTP.")
         sys.exit(1)
 
-    print(f"✓ Token OTP generado criptográficamente: {token.otp_code}")
+    otp_match = re.search(r"\b(\d{6})\b", mail.outbox[-1].body) if mail.outbox else None
+    if not otp_match:
+        print("✗ No se pudo extraer el código OTP del correo de demostración.")
+        sys.exit(1)
+    plain_otp = otp_match.group(1)
+
+    print("✓ Token OTP generado criptográficamente (almacenado en BD como hash HMAC-SHA256).")
     print(f"✓ Caducidad estricta (15 min): {token.expires_at}")
     print(f"✓ Intentos fallidos actuales: {token.failed_attempts}/3")
 
@@ -120,11 +137,20 @@ def main() -> None:
     success_burn, decrypted_bytes, original_filename, burn_msg = consume_document_with_otp(
         file_hash=doc.file_hash,
         email=allowed_emails[0],
-        entered_otp=token.otp_code,
+        entered_otp=plain_otp,
         client_ip="198.51.100.50",
     )
 
-    if not success_burn or decrypted_bytes != MINIMAL_VALID_PDF:
+    watermark_enabled = bool(getattr(settings, "ARCAMITTE_WATERMARK_ENABLED", True))
+    pdf_valid = (
+        bool(decrypted_bytes)
+        and (
+            decrypted_bytes.startswith(b"%PDF-")
+            if watermark_enabled
+            else decrypted_bytes == MINIMAL_VALID_PDF
+        )
+    )
+    if not success_burn or not pdf_valid:
         print(f"✗ Falló el canje: {burn_msg}")
         sys.exit(1)
 

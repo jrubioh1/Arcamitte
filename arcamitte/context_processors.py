@@ -14,9 +14,11 @@ def arcamitte_dashboard_context(request: HttpRequest) -> dict[str, Any]:
     Inyecta en todas las plantillas el estado de gobernanza del usuario, el modo de interfaz
     y la información de rol y Unidad Organizativa activa, utilizando exclusivamente is_global_admin.
     """
+    csp_nonce = getattr(request, "csp_nonce", "")
     user = getattr(request, "user", None)
     if not user or not user.is_authenticated:
         return {
+            "csp_nonce": csp_nonce,
             "dashboard_mode": "operational",
             "is_global_admin": False,
             "user_is_uo_admin": False,
@@ -29,34 +31,25 @@ def arcamitte_dashboard_context(request: HttpRequest) -> dict[str, Any]:
             "user_primary_uo_name": "",
         }
 
-    mode = request.session.get("dashboard_mode", "governance")
-
-    primary_membership = (
-        UserUOMembership.objects.filter(user=user, is_active=True)
-        .select_related("uo")
-        .first()
-    )
-
     is_global = is_global_admin(user)
+    default_mode = "governance" if is_global else "operational"
+    mode = request.session.get("dashboard_mode", default_mode)
 
-    is_admin = is_global or (
-        primary_membership is not None
-        and primary_membership.role == UserUOMembership.Role.ADMIN
+    active_memberships = list(
+        UserUOMembership.objects.filter(
+            user=user, is_active=True, uo__is_active=True
+        )
+        .select_related("uo")
+        .order_by("id")
     )
+    primary_membership = active_memberships[0] if active_memberships else None
+    active_roles = {m.role for m in active_memberships}
 
-    is_auditor = is_global or (
-        primary_membership is not None
-        and primary_membership.role == UserUOMembership.Role.AUDITOR
-    )
+    is_admin = is_global or (UserUOMembership.Role.ADMIN in active_roles)
+    is_auditor = is_global or (UserUOMembership.Role.AUDITOR in active_roles)
 
     can_view_audit_logs = is_global or is_admin or is_auditor
-    can_view_analytics = is_global or is_admin or is_auditor or (
-        UserUOMembership.objects.filter(
-            user=user,
-            is_active=True,
-            role__in=[UserUOMembership.Role.ADMIN, UserUOMembership.Role.AUDITOR],
-        ).exists()
-    )
+    can_view_analytics = can_view_audit_logs
 
     if is_global:
         user_primary_role = "GLOBAL_ADMIN"
@@ -75,6 +68,7 @@ def arcamitte_dashboard_context(request: HttpRequest) -> dict[str, Any]:
         user_primary_uo_name = ""
 
     return {
+        "csp_nonce": csp_nonce,
         "dashboard_mode": mode,
         "is_global_admin": is_global,
         "user_is_uo_admin": is_admin,

@@ -71,7 +71,7 @@ class EmailListAdminWidget(forms.Widget):
             "\n",
             '<div class="admin-email-row" style="display:flex; gap:8px; margin-bottom:8px; align-items:center; width:100%; max-width:520px; box-sizing:border-box;">'
             '<input type="email" name="{}" value="{}" class="vTextField" style="flex:1 1 auto; min-width:0; width:100%; height:34px; padding:6px 10px; border-radius:4px; box-sizing:border-box;" placeholder="destinatario@empresa.com" required>'
-            '<button type="button" class="button btn-remove-row" onclick="removeAdminRow(this)" style="flex:0 0 34px; width:34px; height:34px; background:#ba2121; color:#fff; border:none; border-radius:4px; padding:0; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; font-size:1rem; font-weight:bold; box-sizing:border-box;" title="Eliminar correo">✕</button>'
+            '<button type="button" class="button btn-remove-row" onclick="removeAdminRow(this)" style="flex:0 0 34px; width:34px; height:34px; background:#b5443a; color:#fff; border:none; border-radius:4px; padding:0; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; font-size:1rem; font-weight:bold; box-sizing:border-box;" title="Eliminar correo">✕</button>'
             '</div>',
             ((name, str(val)) for val in email_list),
         )
@@ -83,10 +83,10 @@ class EmailListAdminWidget(forms.Widget):
                 {rows_rendered}
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:8px; width:100%; box-sizing:border-box;">
-                <button type="button" class="button" onclick="addAdminRow('{name}')" style="background:#417690; color:#fff; border:none; border-radius:4px; padding:7px 14px; cursor:pointer; font-weight:bold; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;">
+                <button type="button" class="button" onclick="addAdminRow('{name}')" style="background:#3b6782; color:#fff; border:none; border-radius:4px; padding:7px 14px; cursor:pointer; font-weight:bold; font-size:0.85rem; display:inline-flex; align-items:center; gap:6px;">
                     ➕ Añadir otro correo
                 </button>
-                <span id="{name}_counter_badge" style="font-size:0.8rem; color:#94a3b8; font-weight:600; background:#1e293b; border:1px solid #334155; padding:3px 8px; border-radius:12px;">
+                <span id="{name}_counter_badge" style="font-size:0.8rem; color:#a6a198; font-weight:600; background:#1f1e1c; border:1px solid #3a3733; padding:3px 8px; border-radius:12px;">
                     1 destinatario
                 </span>
             </div>
@@ -100,7 +100,7 @@ class EmailListAdminWidget(forms.Widget):
                 row.style.cssText = 'display:flex; gap:8px; margin-bottom:8px; align-items:center; width:100%; max-width:520px; box-sizing:border-box;';
                 row.innerHTML = `
                     <input type="email" name="${{fieldName}}" value="" class="vTextField" style="flex:1 1 auto; min-width:0; width:100%; height:34px; padding:6px 10px; border-radius:4px; box-sizing:border-box;" placeholder="destinatario@empresa.com" required>
-                    <button type="button" class="button btn-remove-row" onclick="removeAdminRow(this)" style="flex:0 0 34px; width:34px; height:34px; background:#ba2121; color:#fff; border:none; border-radius:4px; padding:0; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; font-size:1rem; font-weight:bold; box-sizing:border-box;" title="Eliminar correo">✕</button>
+                    <button type="button" class="button btn-remove-row" onclick="removeAdminRow(this)" style="flex:0 0 34px; width:34px; height:34px; background:#b5443a; color:#fff; border:none; border-radius:4px; padding:0; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; font-size:1rem; font-weight:bold; box-sizing:border-box;" title="Eliminar correo">✕</button>
                 `;
                 container.appendChild(row);
                 updateAdminRowControls(fieldName);
@@ -228,45 +228,47 @@ class HashingFileInputWidget(forms.ClearableFileInput):
                     const resp = await fetch('{check_url}?hash=' + hashHex);
                     if (!resp.ok) return;
                     const data = await resp.json();
+                    const escHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
                     if (data.exists) {{
                         const statusBadge = data.is_consumed
-                            ? '<span style="background:#ef4444; color:#fff; padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:bold;">🔥 Consumido</span>'
-                            : '<span style="background:#10b981; color:#fff; padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:bold;">🟢 Activo</span>';
+                            ? '<span style="background:#c95d4b; color:#fff; padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:bold;">🔥 Consumido</span>'
+                            : '<span style="background:#2a7b56; color:#fff; padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:bold;">🟢 Activo</span>';
                         const policyBadge = data.burn_policy === 'ALL_RECIPIENTS'
-                            ? '<span style="background:#4338ca; color:#fff; padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:bold;">👥 Todos</span>'
-                            : '<span style="background:#0369a1; color:#fff; padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:bold;">⚡ 1er Acceso</span>';
+                            ? '<span style="background:#3b6782; color:#fff; padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:bold;">👥 Todos</span>'
+                            : '<span style="background:#2a4e65; color:#fff; padding:2px 8px; border-radius:10px; font-size:0.75rem; font-weight:bold;">⚡ 1er Acceso</span>';
                         let pendingWarningHtml = '';
                         if (data.pending_recipients && data.pending_recipients.length > 0) {{
-                            const pendingList = data.pending_recipients.map(e => '<code style=\"background:#78350f; padding:1px 6px; border-radius:4px;\">' + e + '</code>').join(' ');
+                            const pendingList = data.pending_recipients.map(e => '<code style=\"background:#523514; padding:1px 6px; border-radius:4px;\">' + escHtml(e) + '</code>').join(' ');
                             pendingWarningHtml = `
-                                <div style="background:#451a03; border:2px solid #f59e0b; padding:10px 14px; border-radius:6px; margin:12px 0; color:#fef3c7; width:100%; max-width:100%; box-sizing:border-box; word-break:break-word;">
-                                    <div style="font-weight:bold; color:#fbbf24; font-size:0.95rem; margin-bottom:4px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                                <div style="background:#302010; border:2px solid #c88a2b; padding:10px 14px; border-radius:6px; margin:12px 0; color:#fdf6e7; width:100%; max-width:100%; box-sizing:border-box; word-break:break-word;">
+                                    <div style="font-weight:bold; color:#d9b46f; font-size:0.95rem; margin-bottom:4px; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                                         <span>⚠️</span> ¡ATENCIÓN! Este documento aún no ha finalizado (accesos pendientes):
                                     </div>
                                     <div style="font-size:0.88rem; margin-bottom:8px; line-height:1.4;">
                                         Faltan por acceder: ${{pendingList}}.<br>
                                         Al reactivar con nuevos destinatarios, los anteriores pierden el acceso a menos que los vuelva a añadir a la lista.
                                     </div>
-                                    <button type="button" id="${{input.id}}_btn_add_pending" class="button" style="background:#d97706; color:#fff; border:none; padding:5px 12px; border-radius:4px; font-size:0.82rem; font-weight:bold; cursor:pointer;">
+                                    <button type="button" id="${{escHtml(input.id)}}_btn_add_pending" class="button" style="background:#b7791f; color:#fff; border:none; padding:5px 12px; border-radius:4px; font-size:0.82rem; font-weight:bold; cursor:pointer;">
                                         ➕ Volver a añadir pendientes a la lista de correos
                                     </button>
                                 </div>
                             `;
                         }}
 
+                        const safeUrl = (typeof data.change_url === 'string' && data.change_url.startsWith('/')) ? escHtml(data.change_url) : '#';
                         container.innerHTML = `
-                            <div style="background:#082f49; border:1px solid #0284c7; padding:14px; border-radius:8px; color:#e0f2fe; margin-top:8px; width:100%; max-width:100%; box-sizing:border-box; word-break:break-word;">
+                            <div style="background:#1c2a3a; border:1px solid #2c4a6e; padding:14px; border-radius:8px; color:#eef3f8; margin-top:8px; width:100%; max-width:100%; box-sizing:border-box; word-break:break-word;">
                                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
-                                    <strong style="color:#38bdf8; font-size:0.95rem;">ℹ️ Archivo ya registrado en el sistema:</strong>
+                                    <strong style="color:#9dc0e6; font-size:0.95rem;">ℹ️ Archivo ya registrado en el sistema:</strong>
                                     <div style="display:flex; gap:6px; flex-wrap:wrap;">${{policyBadge}} ${{statusBadge}}</div>
                                 </div>
-                                <div style="line-height:1.4;">Se localizó el registro existente para <strong>${{data.filename}}</strong> (registrado el ${{data.created_at}}).</div>
+                                <div style="line-height:1.4;">Se localizó el registro existente para <strong>${{escHtml(data.filename)}}</strong> (registrado el ${{escHtml(data.created_at)}}).</div>
                                 ${{pendingWarningHtml}}
                                 <div style="margin-top:10px; display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
-                                    <a href="${{data.change_url}}" class="button" style="background:#0284c7; color:#fff; padding:6px 14px; border-radius:4px; font-weight:bold; text-decoration:none; display:inline-block;">
+                                    <a href="${{safeUrl}}" class="button" style="background:#2c4a6e; color:#fff; padding:6px 14px; border-radius:4px; font-weight:bold; text-decoration:none; display:inline-block;">
                                         ↗️ Abrir registro existente directamente
                                     </a>
-                                    <span style="font-size:0.85rem; color:#bae6fd; flex:1; min-width:220px;">
+                                    <span style="font-size:0.85rem; color:#c2d2e3; flex:1; min-width:220px;">
                                         O bien introduzca nuevos correos abajo y guarde: se reactivará automáticamente el registro existente conservando todo el historial.
                                     </span>
                                 </div>
@@ -280,7 +282,7 @@ class HashingFileInputWidget(forms.ClearableFileInput):
                                     if (window.addEmailToAdminWidget) {{
                                         data.pending_recipients.forEach(em => window.addEmailToAdminWidget('allowed_emails', em));
                                         btn.innerText = '✓ Destinatarios pendientes añadidos';
-                                        btn.style.background = '#059669';
+                                        btn.style.background = '#2a7b56';
                                         btn.disabled = true;
                                     }}
                                 }});
@@ -313,35 +315,35 @@ class TargetUOWidget(forms.Select):
         input_id = (attrs or {}).get("id", f"id_{name}")
         helper_html = format_html(
             """
-        <div id="{input_id}_helper_box" style="margin-top:10px; display:none; background:#0f172a; border:1px solid #334155; padding:12px; border-radius:6px; width:100%; max-width:680px; box-sizing:border-box; clear:both;">
-            <div style="font-size:0.85rem; color:#94a3b8; margin-bottom:8px; display:flex; align-items:center; gap:6px;">
+        <div id="{input_id}_helper_box" style="margin-top:10px; display:none; background:#151413; border:1px solid #3a3733; padding:12px; border-radius:6px; width:100%; max-width:680px; box-sizing:border-box; clear:both;">
+            <div style="font-size:0.85rem; color:#a6a198; margin-bottom:8px; display:flex; align-items:center; gap:6px;">
                 <span>💡</span> <strong>Atajos de destinatarios de la UO de destino:</strong>
             </div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; margin-bottom:8px; width:100%; box-sizing:border-box;">
-                <button type="button" id="{input_id}_btn_uo_email" class="button" style="background:#0f766e; color:#fff; border:none; padding:7px 10px; border-radius:4px; font-size:0.8rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px; text-align:center; min-height:36px; box-sizing:border-box;" title="Añadir el buzón general de la UO">
+                <button type="button" id="{input_id}_btn_uo_email" class="button" style="background:#2c4a6e; color:#fff; border:none; padding:7px 10px; border-radius:4px; font-size:0.8rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px; text-align:center; min-height:36px; box-sizing:border-box;" title="Añadir el buzón general de la UO">
                     🏢 Buzón UO (<span id="{input_id}_uo_email_text" style="max-width:130px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:inline-block; vertical-align:bottom;"></span>)
                 </button>
-                <button type="button" id="{input_id}_btn_uo_members_all" class="button" style="background:#1d4ed8; color:#fff; border:none; padding:7px 10px; border-radius:4px; font-size:0.8rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px; text-align:center; min-height:36px; box-sizing:border-box;" title="Añadir todos los miembros activos a la vez">
+                <button type="button" id="{input_id}_btn_uo_members_all" class="button" style="background:#213957; color:#fff; border:none; padding:7px 10px; border-radius:4px; font-size:0.8rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px; text-align:center; min-height:36px; box-sizing:border-box;" title="Añadir todos los miembros activos a la vez">
                     👥 Todos (<span id="{input_id}_uo_members_count"></span>)
                 </button>
-                <button type="button" id="{input_id}_btn_toggle_members" class="button" style="background:#334155; color:#cbd5e1; border:1px solid #475569; padding:7px 10px; border-radius:4px; font-size:0.8rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px; text-align:center; min-height:36px; box-sizing:border-box;" title="Seleccionar miembros individuales">
+                <button type="button" id="{input_id}_btn_toggle_members" class="button" style="background:#3a3733; color:#cfcac0; border:1px solid #4d4943; padding:7px 10px; border-radius:4px; font-size:0.8rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:4px; text-align:center; min-height:36px; box-sizing:border-box;" title="Seleccionar miembros individuales">
                     👤 Miembros específicos <span id="{input_id}_arrow">▼</span>
                 </button>
             </div>
 
             <!-- Panel desplegable interactivo para elegir miembros específicos -->
-            <div id="{input_id}_specific_members_panel" style="display:none; margin-top:8px; border-top:1px solid #334155; padding-top:10px; width:100%; box-sizing:border-box;">
+            <div id="{input_id}_specific_members_panel" style="display:none; margin-top:8px; border-top:1px solid #3a3733; padding-top:10px; width:100%; box-sizing:border-box;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
-                    <span style="font-size:0.82rem; color:#e2e8f0; font-weight:600;">Miembros activos de la UO:</span>
+                    <span style="font-size:0.82rem; color:#ddd9d0; font-weight:600;">Miembros activos de la UO:</span>
                     <div style="display:flex; gap:6px;">
-                        <button type="button" id="{input_id}_btn_check_all" style="background:#1e293b; color:#38bdf8; border:1px solid #475569; padding:3px 8px; border-radius:3px; font-size:0.75rem; cursor:pointer;">Marcar todos</button>
-                        <button type="button" id="{input_id}_btn_uncheck_all" style="background:#1e293b; color:#94a3b8; border:1px solid #475569; padding:3px 8px; border-radius:3px; font-size:0.75rem; cursor:pointer;">Desmarcar</button>
+                        <button type="button" id="{input_id}_btn_check_all" style="background:#1f1e1c; color:#9dc0e6; border:1px solid #4d4943; padding:3px 8px; border-radius:3px; font-size:0.75rem; cursor:pointer;">Marcar todos</button>
+                        <button type="button" id="{input_id}_btn_uncheck_all" style="background:#1f1e1c; color:#a6a198; border:1px solid #4d4943; padding:3px 8px; border-radius:3px; font-size:0.75rem; cursor:pointer;">Desmarcar</button>
                     </div>
                 </div>
                 <div id="{input_id}_members_checklist" style="max-height:200px; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; gap:4px; margin-bottom:10px; padding-right:4px; width:100%; box-sizing:border-box;">
                     <!-- Lista poblada dinámicamente -->
                 </div>
-                <button type="button" id="{input_id}_btn_add_selected" class="button" style="width:100%; background:#2563eb; color:#fff; border:none; padding:8px 12px; border-radius:4px; font-size:0.82rem; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;">
+                <button type="button" id="{input_id}_btn_add_selected" class="button" style="width:100%; background:#2c4a6e; color:#fff; border:none; padding:8px 12px; border-radius:4px; font-size:0.82rem; font-weight:bold; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;">
                     ➕ Añadir miembros seleccionados a la lista de correos
                 </button>
             </div>
@@ -370,21 +372,32 @@ class TargetUOWidget(forms.Select):
                 if (!listContainer) return;
                 listContainer.innerHTML = '';
                 if (!members || members.length === 0) {{
-                    listContainer.innerHTML = '<div style="color:#94a3b8; font-size:0.8rem; padding:6px;">No hay miembros registrados en esta UO.</div>';
+                    listContainer.innerHTML = '<div style="color:#a6a198; font-size:0.8rem; padding:6px;">No hay miembros registrados en esta UO.</div>';
                     return;
                 }}
                 members.forEach((m) => {{
                     const row = document.createElement('div');
                     row.className = 'member-item-row';
-                    row.style.cssText = 'display:flex !important; align-items:center !important; justify-content:space-between !important; gap:8px !important; background:#1e293b !important; padding:6px 10px !important; border-radius:4px !important; font-size:0.82rem !important; border:1px solid #334155 !important; box-sizing:border-box !important; width:100% !important; max-width:100% !important; float:none !important; margin:0 0 4px 0 !important; clear:both !important;';
-                    row.innerHTML = `
-                        <label style="display:flex !important; align-items:center !important; gap:8px !important; min-width:0 !important; flex:1 1 auto !important; width:auto !important; float:none !important; margin:0 !important; padding:0 !important; cursor:pointer !important; color:#f8fafc !important; font-weight:normal !important; overflow:hidden !important;">
-                            <input type="checkbox" class="{input_id}_member_cb" value="${{m.email}}" checked style="cursor:pointer; flex:0 0 auto; margin:0; vertical-align:middle;">
-                            <span style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${{m.name}}</span>
-                            <span style="color:#94a3b8; font-size:0.75rem; word-break:break-all;">&lt;${{m.email}}&gt;</span>
-                        </label>
-                        <span style="background:#0f172a; color:#38bdf8; border:1px solid #334155; padding:2px 6px; border-radius:3px; font-size:0.7rem; font-weight:bold; flex:0 0 auto; white-space:nowrap;">${{m.role_display || m.role}}</span>
-                    `;
+                    row.style.cssText = 'display:flex !important; align-items:center !important; justify-content:space-between !important; gap:8px !important; background:#1f1e1c !important; padding:6px 10px !important; border-radius:4px !important; font-size:0.82rem !important; border:1px solid #3a3733 !important; box-sizing:border-box !important; width:100% !important; max-width:100% !important; float:none !important; margin:0 0 4px 0 !important; clear:both !important;';
+                    const label = document.createElement('label');
+                    label.style.cssText = 'display:flex !important; align-items:center !important; gap:8px !important; min-width:0 !important; flex:1 1 auto !important; width:auto !important; float:none !important; margin:0 !important; padding:0 !important; cursor:pointer !important; color:#f6f4f0 !important; font-weight:normal !important; overflow:hidden !important;';
+                    const cb = document.createElement('input');
+                    cb.type = 'checkbox';
+                    cb.className = '{input_id}_member_cb';
+                    cb.value = String(m.email || '');
+                    cb.checked = true;
+                    cb.style.cssText = 'cursor:pointer; flex:0 0 auto; margin:0; vertical-align:middle;';
+                    const nameSpan = document.createElement('span');
+                    nameSpan.style.cssText = 'font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;';
+                    nameSpan.textContent = String(m.name || '');
+                    const emailSpan = document.createElement('span');
+                    emailSpan.style.cssText = 'color:#a6a198; font-size:0.75rem; word-break:break-all;';
+                    emailSpan.textContent = '<' + String(m.email || '') + '>';
+                    label.append(cb, nameSpan, emailSpan);
+                    const roleSpan = document.createElement('span');
+                    roleSpan.style.cssText = 'background:#151413; color:#9dc0e6; border:1px solid #3a3733; padding:2px 6px; border-radius:3px; font-size:0.7rem; font-weight:bold; flex:0 0 auto; white-space:nowrap;';
+                    roleSpan.textContent = String(m.role_display || m.role || '');
+                    row.append(label, roleSpan);
                     listContainer.appendChild(row);
                 }});
             }}
@@ -481,10 +494,10 @@ class TargetUOWidget(forms.Select):
                     checkedCbs.forEach(cb => window.addEmailToAdminWidget('allowed_emails', cb.value));
                     const orig = btnAddSelected.innerText;
                     btnAddSelected.innerText = `✓ ${{checkedCbs.length}} miembro(s) añadido(s)`;
-                    btnAddSelected.style.background = '#059669';
+                    btnAddSelected.style.background = '#2a7b56';
                     setTimeout(() => {{
                         btnAddSelected.innerText = orig;
-                        btnAddSelected.style.background = '#2563eb';
+                        btnAddSelected.style.background = '#2c4a6e';
                     }}, 2500);
                 }});
             }}
@@ -1060,7 +1073,7 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
                 format_html(
                     "<strong>Documento registrado correctamente.</strong><br>"
                     "Identificador SHA-256 (Localizador de descarga):<br>"
-                    "<code style='background:#1e293b; color:#38bdf8; padding:4px 8px; border-radius:4px; font-weight:bold; font-size:1rem; user-select:all; word-break:break-all; display:inline-block; max-width:100%;'>{}</code><br><br>"
+                    "<code style='background:#1f1e1c; color:#9dc0e6; padding:4px 8px; border-radius:4px; font-weight:bold; font-size:1rem; user-select:all; word-break:break-all; display:inline-block; max-width:100%;'>{}</code><br><br>"
                     "<em>Facilite este identificador al destinatario para que pueda tramitar la descarga.</em>",
                     obj.file_hash,
                 ),
@@ -1146,12 +1159,14 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
         })
 
     def check_file_hash_view(self, request: HttpRequest) -> JsonResponse:
-        """Endpoint AJAX para verificar hash en cliente antes de subir."""
+        """Endpoint AJAX para verificar hash en cliente antes de subir (acotado al perímetro del usuario)."""
+        if not self.has_view_permission(request):
+            raise PermissionDenied(_("No tiene permisos para consultar documentos."))
         file_hash = (request.GET.get("hash") or "").strip().lower()
         if not file_hash:
             return JsonResponse({"exists": False})
 
-        doc = EncryptedDocument.objects.filter(file_hash=file_hash).first()
+        doc = self.get_queryset(request).filter(file_hash=file_hash).first()
         if not doc:
             return JsonResponse({"exists": False})
 
@@ -1222,12 +1237,10 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
         if not doc:
             raise Http404(_("Documento no encontrado."))
 
-        if not is_global_admin(request.user):
-            user_uos = UserUOMembership.objects.filter(
-                user=request.user, is_active=True
-            ).values_list("uo_id", flat=True)
-            if doc.origin_uo_id not in user_uos and doc.target_uo_id not in user_uos:
-                raise PermissionDenied(_("No tiene permisos para gestionar este asiento documental."))
+        from arcamitte.permissions import can_terminate_document
+
+        if not can_terminate_document(request.user, doc):
+            raise PermissionDenied(_("No tiene permisos para gestionar este asiento documental."))
 
         if doc.is_consumed:
             messages.info(
@@ -1264,17 +1277,15 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
 
     @admin.action(description=_("⏹️ Finalizar asientos seleccionados (triturar archivo y dejar vicisitud)"))
     def admin_terminate_document_action(self, request: HttpRequest, queryset: Any) -> None:
+        from arcamitte.permissions import can_terminate_document
+
         count = 0
         client_ip = get_client_ip(request)
         user_agent = request.META.get("HTTP_USER_AGENT")
-        for doc in queryset:
+        for doc in queryset.select_related("origin_uo", "target_uo"):
             if not doc.is_consumed:
-                if not is_global_admin(request.user):
-                    user_uos = UserUOMembership.objects.filter(
-                        user=request.user, is_active=True
-                    ).values_list("uo_id", flat=True)
-                    if doc.origin_uo_id not in user_uos and doc.target_uo_id not in user_uos:
-                        continue
+                if not can_terminate_document(request.user, doc):
+                    continue
                 success, _ = terminate_document_manually(
                     document=doc,
                     admin_user=request.user,
@@ -1315,30 +1326,30 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
     def origin_uo_badge(self, obj: EncryptedDocument) -> str:
         if obj.origin_uo:
             return format_html(
-                '<span style="background:#0f172a; color:#38bdf8; border:1px solid #0284c7; padding:2px 8px; border-radius:6px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="[{}] {}">[{}] {}</span>',
+                '<span style="background:#151413; color:#9dc0e6; border:1px solid #2c4a6e; padding:2px 8px; border-radius:6px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="[{}] {}">[{}] {}</span>',
                 obj.origin_uo.numeric_code,
                 obj.origin_uo.name,
                 obj.origin_uo.numeric_code,
                 obj.origin_uo.alias,
             )
-        return format_html('<span style="color:#64748b;">{}</span>', "—")
+        return format_html('<span style="color:#605d57;">{}</span>', "—")
 
     @admin.display(description=_("UO Receptora"), ordering="target_uo__alias")
     def target_uo_badge(self, obj: EncryptedDocument) -> str:
         if obj.target_uo:
             return format_html(
-                '<span style="background:#1e1b4b; color:#a5b4fc; border:1px solid #6366f1; padding:2px 8px; border-radius:6px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="[{}] {}">[{}] {}</span>',
+                '<span style="background:#272522; color:#95c4de; border:1px solid #6b94c2; padding:2px 8px; border-radius:6px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="[{}] {}">[{}] {}</span>',
                 obj.target_uo.numeric_code,
                 obj.target_uo.name,
                 obj.target_uo.numeric_code,
                 obj.target_uo.alias,
             )
-        return format_html('<span style="color:#64748b;">{}</span>', "—")
+        return format_html('<span style="color:#605d57;">{}</span>', "—")
 
     @admin.display(description=_("Hash SHA-256"))
     def short_file_hash(self, obj: EncryptedDocument) -> str:
         return format_html(
-            '<code style="background:#0f172a; color:#38bdf8; padding:2px 6px; border-radius:4px; font-family:monospace; font-size:0.75rem; white-space:nowrap;" title="{}">{}...{}</code>',
+            '<code style="background:#151413; color:#9dc0e6; padding:2px 6px; border-radius:4px; font-family:monospace; font-size:0.75rem; white-space:nowrap;" title="{}">{}...{}</code>',
             obj.file_hash,
             obj.file_hash[:8],
             obj.file_hash[-6:],
@@ -1348,12 +1359,12 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
     def burn_policy_badge(self, obj: EncryptedDocument) -> str:
         if obj.burn_policy == EncryptedDocument.BurnPolicy.ALL_RECIPIENTS:
             return format_html(
-                '<span style="background:#1e1b4b; color:#c7d2fe; border:1px solid #6366f1; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="{}">{}</span>',
+                '<span style="background:#272522; color:#c1d7e4; border:1px solid #6b94c2; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="{}">{}</span>',
                 "Disponible para todos los destinatarios autorizados",
                 "👥 Todos",
             )
         return format_html(
-            '<span style="background:#18181b; color:#e4e4e7; border:1px solid #71717a; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="{}">{}</span>',
+            '<span style="background:#151413; color:#e5e1da; border:1px solid #726e67; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="{}">{}</span>',
             "Disponible para un único acceso (primer acceso)",
             "⚡ 1er Acceso",
         )
@@ -1364,7 +1375,7 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
             time_str = obj.consumed_at.strftime("%Y-%m-%d %H:%M UTC") if obj.consumed_at else ""
             consumed_by_str = obj.consumed_by or str(_("desconocido"))
             return format_html(
-                '<span style="background:#450a0a; color:#f87171; border:1px solid #ef4444; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="Retirado el {} por {}">🔥 Retirado ({})</span>',
+                '<span style="background:#331814; color:#f0a19a; border:1px solid #c95d4b; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="Retirado el {} por {}">🔥 Retirado ({})</span>',
                 time_str,
                 consumed_by_str,
                 consumed_by_str,
@@ -1373,37 +1384,37 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
             total = len(obj.allowed_emails or [])
             consumed = len(obj.consumed_recipients or [])
             return format_html(
-                '<span style="background:#082f49; color:#38bdf8; border:1px solid #0284c7; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="Descargado por {consumed}/{total} destinatarios">🟢 Disponible ({consumed}/{total} descargados)</span>',
+                '<span style="background:#1c2a3a; color:#9dc0e6; border:1px solid #2c4a6e; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="Descargado por {consumed}/{total} destinatarios">🟢 Disponible ({consumed}/{total} descargados)</span>',
                 consumed=consumed,
                 total=total,
             )
         return format_html(
-            '<span style="background:#022c22; color:#34d399; border:1px solid #10b981; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.75rem; white-space:nowrap;">{}</span>',
+            '<span style="background:#182921; color:#88d6b0; border:1px solid #2a7b56; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.75rem; white-space:nowrap;">{}</span>',
             "🟢 Disponible para descarga",
         )
 
     @admin.display(description=_("Fecha"), ordering="created_at")
     def formatted_created_at(self, obj: EncryptedDocument) -> str:
         if not obj.created_at:
-            return format_html('<span style="color:#64748b;">{}</span>', "—")
+            return format_html('<span style="color:#605d57;">{}</span>', "—")
         return format_html(
-            '<span style="font-size:0.75rem; color:#94a3b8; white-space:nowrap;">{}</span>',
+            '<span style="font-size:0.75rem; color:#a6a198; white-space:nowrap;">{}</span>',
             obj.created_at.strftime("%Y-%m-%d %H:%M"),
         )
 
     @admin.display(description=_("Caducidad"), ordering="expires_at")
     def expiry_status_badge(self, obj: EncryptedDocument) -> str:
         if not obj.expires_at:
-            return format_html('<span style="color:#64748b;">{}</span>', "—")
+            return format_html('<span style="color:#605d57;">{}</span>', "—")
         now = timezone.now()
         if obj.is_consumed:
             return format_html(
-                '<span style="color:#64748b; font-size:0.75rem;" title="Caducaba: {}">⏹️ Finalizado</span>',
+                '<span style="color:#605d57; font-size:0.75rem;" title="Caducaba: {}">⏹️ Finalizado</span>',
                 obj.expires_at.strftime("%Y-%m-%d %H:%M"),
             )
         if now >= obj.expires_at:
             return format_html(
-                '<span style="background:#450a0a; color:#f87171; border:1px solid #ef4444; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="Caducó el {}">⛔ Vencido</span>',
+                '<span style="background:#331814; color:#f0a19a; border:1px solid #c95d4b; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="Caducó el {}">⛔ Vencido</span>',
                 obj.expires_at.strftime("%Y-%m-%d %H:%M"),
             )
         diff = obj.expires_at - now
@@ -1411,19 +1422,19 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
         hours = diff.seconds // 3600
         if days > 1:
             time_str = f"{days} días"
-            bg = "#0f172a"
-            color = "#38bdf8"
-            border = "#0284c7"
+            bg = "#151413"
+            color = "#9dc0e6"
+            border = "#2c4a6e"
         elif days == 1:
             time_str = f"1 día {hours}h"
-            bg = "#1e1b4b"
-            color = "#a5b4fc"
-            border = "#6366f1"
+            bg = "#272522"
+            color = "#95c4de"
+            border = "#6b94c2"
         else:
             time_str = f"{hours}h restantes"
-            bg = "#451a03"
-            color = "#fb923c"
-            border = "#f97316"
+            bg = "#302010"
+            color = "#e8b86b"
+            border = "#b7791f"
 
         return format_html(
             '<span style="background:{}; color:{}; border:1px solid {}; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.75rem; white-space:nowrap;" title="Caduca el {}">⏳ {}</span>',
@@ -1457,8 +1468,8 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
         text = generate_corporate_email_text(obj)
         escaped_json = json.dumps(text)
         return format_html(
-            '<button type="button" class="button" style="background:#0f766e; color:#fff; padding:3px 8px; border-radius:4px; font-weight:bold; font-size:0.78rem; cursor:pointer; border:none; display:inline-flex; align-items:center; gap:3px; white-space:nowrap;" '
-            'onclick=\'navigator.clipboard.writeText({text_json}).then(() => {{ const orig = this.innerHTML; this.innerHTML="✓ ¡Copiado!"; this.style.background="#059669"; setTimeout(() => {{ this.innerHTML=orig; this.style.background="#0f766e"; }}, 2500); }}).catch(() => prompt("Copie el texto para el correo:", {text_json}));\' '
+            '<button type="button" class="button" style="background:#2c4a6e; color:#fff; padding:3px 8px; border-radius:4px; font-weight:bold; font-size:0.78rem; cursor:pointer; border:none; display:inline-flex; align-items:center; gap:3px; white-space:nowrap;" '
+            'onclick=\'navigator.clipboard.writeText({text_json}).then(() => {{ const orig = this.innerHTML; this.innerHTML="✓ ¡Copiado!"; this.style.background="#2a7b56"; setTimeout(() => {{ this.innerHTML=orig; this.style.background="#2c4a6e"; }}, 2500); }}).catch(() => prompt("Copie el texto para el correo:", {text_json}));\' '
             'title="Copiar plantilla de notificación para enviar por correo al destinatario">'
             '📋 Plantilla'
             '</button>',
@@ -1470,13 +1481,13 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
         """Botón interactivo en la lista de documentos para descarga de auditoría."""
         if obj.is_consumed:
             return format_html(
-                '<span style="background:#7f1d1d; color:#fca5a5; padding:3px 8px; border-radius:4px; font-weight:bold; font-size:0.78rem; white-space:nowrap;" title="{}">{}</span>',
+                '<span style="background:#5c241c; color:#f0a19a; padding:3px 8px; border-radius:4px; font-weight:bold; font-size:0.78rem; white-space:nowrap;" title="{}">{}</span>',
                 "Documento consumido y retirado",
                 "🛡️ Retirado",
             )
         download_url = reverse("admin:arcamitte_encrypteddocument_audit_download", args=[obj.pk])
         return format_html(
-            '<a href="{}" class="button" style="background:#0284c7; color:#fff; padding:3px 8px; border-radius:4px; text-decoration:none; font-weight:bold; font-size:0.78rem; display:inline-flex; align-items:center; gap:3px; white-space:nowrap;" title="Descarga de auditoría administrativa">'
+            '<a href="{}" class="button" style="background:#2c4a6e; color:#fff; padding:3px 8px; border-radius:4px; text-decoration:none; font-weight:bold; font-size:0.78rem; display:inline-flex; align-items:center; gap:3px; white-space:nowrap;" title="Descarga de auditoría administrativa">'
             '🛡️ Auditoría'
             '</a>',
             download_url,
@@ -1486,10 +1497,10 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
     def terminate_action_button(self, obj: EncryptedDocument) -> str:
         """Botón directo de finalización deliberada de asiento con trituración física y constancia de vicisitud."""
         if obj.is_consumed:
-            return format_html('<span style="color:#64748b; font-size:0.78rem;">{}</span>', "⏹️ Finalizado")
+            return format_html('<span style="color:#605d57; font-size:0.78rem;">{}</span>', "⏹️ Finalizado")
         url = reverse("admin:arcamitte_encrypteddocument_terminate", args=[obj.pk])
         return format_html(
-            '<a class="button" href="{}" style="background-color:#991b1b; color:white; padding:3px 8px; border-radius:4px; text-decoration:none; font-size:0.78rem; font-weight:bold; display:inline-flex; align-items:center; gap:2px; white-space:nowrap;" title="Finalizar asiento y destruir archivo físico">⏹️ Finalizar</a>',
+            '<a class="button" href="{}" style="background-color:#913129; color:white; padding:3px 8px; border-radius:4px; text-decoration:none; font-size:0.78rem; font-weight:bold; display:inline-flex; align-items:center; gap:2px; white-space:nowrap;" title="Finalizar asiento y destruir archivo físico">⏹️ Finalizar</a>',
             url,
         )
 
@@ -1503,23 +1514,23 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
         mailto_link = f"mailto:{destinatarios}?subject={mailto_subject}&body={mailto_body}"
 
         return format_html(
-            '<div style="background:#0f172a; border:1px solid #334155; padding:14px; border-radius:8px; margin-bottom:15px; color:#e2e8f0; width:100%; max-width:100%; box-sizing:border-box;">'
+            '<div style="background:#151413; border:1px solid #3a3733; padding:14px; border-radius:8px; margin-bottom:15px; color:#ddd9d0; width:100%; max-width:100%; box-sizing:border-box;">'
             '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; flex-wrap:wrap; gap:8px;">'
-            '<strong style="color:#38bdf8; font-size:0.95rem;">Plantilla de Notificación por Correo Electrónico:</strong>'
+            '<strong style="color:#9dc0e6; font-size:0.95rem;">Plantilla de Notificación por Correo Electrónico:</strong>'
             '<div style="display:flex; gap:8px; flex-wrap:wrap;">'
-            '<button type="button" class="button" style="background:#0284c7; color:#fff; padding:5px 12px; border-radius:4px; font-weight:bold; font-size:0.82rem; cursor:pointer; border:none; display:inline-flex; align-items:center; gap:4px;" '
-            'onclick=\'navigator.clipboard.writeText({text_json}).then(() => {{ const orig = this.innerHTML; this.innerHTML="✓ ¡Texto copiado!"; this.style.background="#059669"; setTimeout(() => {{ this.innerHTML=orig; this.style.background="#0284c7"; }}, 2500); }}).catch(() => prompt("Copie el texto para el correo:", {text_json}));\'>'
+            '<button type="button" class="button" style="background:#2c4a6e; color:#fff; padding:5px 12px; border-radius:4px; font-weight:bold; font-size:0.82rem; cursor:pointer; border:none; display:inline-flex; align-items:center; gap:4px;" '
+            'onclick=\'navigator.clipboard.writeText({text_json}).then(() => {{ const orig = this.innerHTML; this.innerHTML="✓ ¡Texto copiado!"; this.style.background="#2a7b56"; setTimeout(() => {{ this.innerHTML=orig; this.style.background="#2c4a6e"; }}, 2500); }}).catch(() => prompt("Copie el texto para el correo:", {text_json}));\'>'
             'Copiar texto'
             '</button>'
-            '<a href="{mailto_link}" class="button" style="background:#475569; color:#fff; padding:5px 12px; border-radius:4px; font-weight:bold; font-size:0.82rem; text-decoration:none; display:inline-flex; align-items:center; gap:4px;" title="Abrir en cliente de correo local">'
+            '<a href="{mailto_link}" class="button" style="background:#4d4943; color:#fff; padding:5px 12px; border-radius:4px; font-weight:bold; font-size:0.82rem; text-decoration:none; display:inline-flex; align-items:center; gap:4px;" title="Abrir en cliente de correo local">'
             'Abrir en cliente de correo'
             '</a>'
             '</div>'
             '</div>'
-            '<div style="font-size:0.82rem; color:#94a3b8; margin-bottom:8px;">'
+            '<div style="font-size:0.82rem; color:#a6a198; margin-bottom:8px;">'
             'Utilice este texto formal para notificar a los destinatarios. Incluye el identificador (SHA-256), nombre del archivo, descripción e instrucciones de descarga.'
             '</div>'
-            '<textarea readonly rows="9" style="width:100%; box-sizing:border-box; background:#1e293b; color:#f1f5f9; border:1px solid #475569; border-radius:6px; font-family:monospace; font-size:0.85rem; padding:10px; line-height:1.45; resize:vertical;" id="corporate_email_textarea">{text}</textarea>'
+            '<textarea readonly rows="9" style="width:100%; box-sizing:border-box; background:#1f1e1c; color:#f2efea; border:1px solid #4d4943; border-radius:6px; font-family:monospace; font-size:0.85rem; padding:10px; line-height:1.45; resize:vertical;" id="corporate_email_textarea">{text}</textarea>'
             '</div>',
             text=text,
             text_json=escaped_json,
@@ -1530,7 +1541,7 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
         """Panel de herramientas de auditoría en la vista detallada del documento."""
         if obj.is_consumed:
             return format_html(
-                '<div style="background:#450a0a; border:1px solid #dc2626; color:#fecaca; padding:10px; border-radius:6px;">'
+                '<div style="background:#331814; border:1px solid #b5443a; color:#f7d6cf; padding:10px; border-radius:6px;">'
                 '<strong>{}</strong> {}'
                 '</div>',
                 "Documento ya entregado:",
@@ -1538,10 +1549,10 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
             )
         download_url = reverse("admin:arcamitte_encrypteddocument_audit_download", args=[obj.pk])
         return format_html(
-            '<div style="background:#082f49; border:1px solid #0284c7; padding:12px; border-radius:6px; color:#e0f2fe;">'
-            '<strong style="color:#38bdf8;">Descarga de Auditoría Administrativa:</strong><br>'
-            '<span style="font-size:0.85rem; color:#bae6fd;">Permite al personal autorizado inspeccionar el archivo original descifrado sin afectar a la disponibilidad para los destinatarios.</span><br><br>'
-            '<a href="{}" class="button" style="background:#0284c7; color:#fff; padding:6px 14px; border-radius:4px; font-weight:bold; text-decoration:none; display:inline-block;">'
+            '<div style="background:#1c2a3a; border:1px solid #2c4a6e; padding:12px; border-radius:6px; color:#eef3f8;">'
+            '<strong style="color:#9dc0e6;">Descarga de Auditoría Administrativa:</strong><br>'
+            '<span style="font-size:0.85rem; color:#c2d2e3;">Permite al personal autorizado inspeccionar el archivo original descifrado sin afectar a la disponibilidad para los destinatarios.</span><br><br>'
+            '<a href="{}" class="button" style="background:#2c4a6e; color:#fff; padding:6px 14px; border-radius:4px; font-weight:bold; text-decoration:none; display:inline-block;">'
             'Descargar copia de auditoría'
             '</a>'
             '</div>',
@@ -1580,7 +1591,7 @@ class OrganizationalUnitAdmin(admin.ModelAdmin):
     def active_members_badge(self, obj: OrganizationalUnit) -> str:
         count = obj.memberships.filter(is_active=True).count()
         return format_html(
-            '<span style="background:#0f766e; color:#fff; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.8rem;">{} miembros</span>',
+            '<span style="background:#2c4a6e; color:#fff; padding:2px 8px; border-radius:10px; font-weight:bold; font-size:0.8rem;">{} miembros</span>',
             count,
         )
 
@@ -1614,7 +1625,8 @@ class AccessVerificationTokenAdmin(admin.ModelAdmin):
     list_display = ("created_at", "email", "document", "is_used", "failed_attempts", "expires_at")
     list_filter = ("is_used", "created_at")
     search_fields = ("email", "document__file_hash", "document__original_filename")
-    readonly_fields = ("document", "email", "otp_code", "created_at", "expires_at", "is_used", "failed_attempts")
+    readonly_fields = ("document", "email", "created_at", "expires_at", "is_used", "failed_attempts")
+    exclude = ("otp_code",)
 
     def get_queryset(self, request: HttpRequest) -> models.QuerySet:
         qs = super().get_queryset(request).select_related("document__origin_uo", "document__target_uo")

@@ -37,7 +37,7 @@
 	}
 	.burn-progress-fill {
 		height: 100%;
-		background: linear-gradient(90deg, #2563eb, #e11d48);
+		background: linear-gradient(90deg, #2c4a6e, #a67c37);
 		transition: width 0.6s ease;
 	}
 	.clickable-stat-card {
@@ -46,12 +46,17 @@
 	}
 	.clickable-stat-card:hover {
 		transform: translateY(-2px);
-		box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
+		box-shadow: var(--arca-shadow-md);
 	}
 	.filter-pill-active {
-		background-color: #2563eb !important;
+		background-color: #2c4a6e !important;
 		color: #ffffff !important;
-		border-color: #2563eb !important;
+		border-color: #2c4a6e !important;
+	}
+	@media (max-width: 575.98px) {
+		.arca-chart-container {
+			height: 270px;
+		}
 	}
 </style>
 {% endblock %}
@@ -79,7 +84,7 @@
 </div>
 
 <!-- Panel de Explotación de Datos y Filtros Multicriterio -->
-<div class="card shadow-sm mb-4 border-0">
+<div class="card shadow-sm mb-4">
 	<div class="card-body p-3 bg-white rounded">
 		<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
 			<div class="d-flex align-items-center gap-2">
@@ -118,10 +123,10 @@
 			</div>
 
 			<!-- Rango Manual personalizado (reactivo al elegir ambas fechas) -->
-			<div id="customDateContainer" class="d-none d-flex align-items-center gap-2 ms-auto">
-				<input type="date" id="dateFromInput" aria-label="{% trans 'Fecha Inicio' %}" class="form-control form-control-sm" style="width: 145px;" placeholder="{% trans 'Desde' %}" title="{% trans 'Fecha Inicio' %}">
+			<div id="customDateContainer" class="d-none d-flex flex-wrap align-items-center gap-2 ms-md-auto">
+				<input type="date" id="dateFromInput" aria-label="{% trans 'Fecha Inicio' %}" class="form-control form-control-sm" style="width: 140px;" placeholder="{% trans 'Desde' %}" title="{% trans 'Fecha Inicio' %}">
 				<span class="text-muted small">&rarr;</span>
-				<input type="date" id="dateToInput" aria-label="{% trans 'Fecha Fin' %}" class="form-control form-control-sm" style="width: 145px;" placeholder="{% trans 'Hasta' %}" title="{% trans 'Fecha Fin' %}">
+				<input type="date" id="dateToInput" aria-label="{% trans 'Fecha Fin' %}" class="form-control form-control-sm" style="width: 140px;" placeholder="{% trans 'Hasta' %}" title="{% trans 'Fecha Fin' %}">
 			</div>
 		</div>
 
@@ -212,7 +217,7 @@
 <!-- Fila de Tarjetas KPI Interactivas (Clic para ver Nominales) -->
 <div class="row g-3 mb-4">
 	<div class="col-sm-6 col-xl-3">
-		<div class="arca-stat-card p-3 h-100 clickable-stat-card" data-drill="total" title="{% trans 'Pincha para ver el listado nominal de todos los trámites' %}">
+		<div class="arca-stat-card p-3 h-100 clickable-stat-card" role="button" tabindex="0" data-drill="total" title="{% trans 'Pincha para ver el listado nominal de todos los trámites' %}">
 			<div class="d-flex align-items-center justify-content-between">
 				<div>
 					<div class="text-muted small text-uppercase fw-bold">{% trans "Trámites Totales" %}</div>
@@ -233,7 +238,7 @@
 	</div>
 
 	<div class="col-sm-6 col-xl-3">
-		<div class="arca-stat-card p-3 h-100 clickable-stat-card" data-drill="consumed" title="{% trans 'Pincha para ver los documentos incinerados / canjeados (BAR)' %}">
+		<div class="arca-stat-card p-3 h-100 clickable-stat-card" role="button" tabindex="0" data-drill="consumed" title="{% trans 'Pincha para ver los documentos incinerados / canjeados (BAR)' %}">
 			<div class="d-flex align-items-center justify-content-between">
 				<div>
 					<div class="text-muted small text-uppercase fw-bold">{% trans "Tasa de Destrucción (BAR)" %}</div>
@@ -257,7 +262,7 @@
 	</div>
 
 	<div class="col-sm-6 col-xl-3">
-		<div class="arca-stat-card p-3 h-100 clickable-stat-card" data-drill="active" title="{% trans 'Pincha para ver los documentos actualmente en custodia activa' %}">
+		<div class="arca-stat-card p-3 h-100 clickable-stat-card" role="button" tabindex="0" data-drill="active" title="{% trans 'Pincha para ver los documentos actualmente en custodia activa' %}">
 			<div class="d-flex align-items-center justify-content-between">
 				<div>
 					<div class="text-muted small text-uppercase fw-bold">{% trans "En Custodia Activa" %}</div>
@@ -278,7 +283,7 @@
 	</div>
 
 	<div class="col-sm-6 col-xl-3">
-		<div class="arca-stat-card p-3 h-100 clickable-stat-card" data-drill="security_alerts" title="{% trans 'Pincha para ver las incidencias forenses y accesos bloqueados' %}">
+		<div class="arca-stat-card p-3 h-100 clickable-stat-card" role="button" tabindex="0" data-drill="security_alerts" title="{% trans 'Pincha para ver las incidencias forenses y accesos bloqueados' %}">
 			<div class="d-flex align-items-center justify-content-between">
 				<div>
 					<div class="text-muted small text-uppercase fw-bold">{% trans "Incidencias y Bloqueos" %}</div>
@@ -439,7 +444,8 @@
 {% block extra_js %}
 <!-- Apache ECharts 5.5.1 -->
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" integrity="sha384-Mx5lkUEQPM1pOJCwFtUICyX45KNojXbkWdYhkKUKsbv391mavbfoAmONbzkgYPzR" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-<script>
+{{ initial_filters|json_script:"analytics-initial-filters" }}
+<script nonce="{{ csp_nonce }}">
 document.addEventListener("DOMContentLoaded", function() {
 	// 1. Instancias de Apache ECharts
 	const timelineDom = document.getElementById("timelineChart");
@@ -454,18 +460,24 @@ document.addEventListener("DOMContentLoaded", function() {
 
 	const allCharts = [timelineChart, custodyChart, meshChart, securityChart];
 
-	// Paleta corporativa Arcamitte
+	// Paleta Ejecutiva Corporativa Cálida (adaptativa a tokens CSS Light / Dark)
+	const rootStyle = getComputedStyle(document.documentElement);
+	const cssVar = (name, fallback) => rootStyle.getPropertyValue(name).trim() || fallback;
 	const colors = {
-		primary: "#2563eb",
-		primaryLight: "rgba(37, 99, 235, 0.15)",
-		success: "#059669",
-		successLight: "rgba(5, 150, 105, 0.15)",
-		danger: "#e11d48",
-		dangerLight: "rgba(225, 29, 72, 0.15)",
-		warning: "#d97706",
-		info: "#0284c7",
-		gray: "#64748b",
-		dark: "#0f172a"
+		primary: cssVar("--arca-primary", "#2c4a6e"),
+		primaryLight: "rgba(44, 74, 110, 0.16)",
+		success: "#2a7b56",
+		successLight: "rgba(42, 123, 86, 0.16)",
+		danger: "#b5443a",
+		dangerLight: "rgba(181, 68, 58, 0.16)",
+		warning: "#a67c37",
+		info: "#3b6782",
+		gray: cssVar("--arca-text-muted", "#605d57"),
+		dark: cssVar("--arca-text-main", "#1c1b19"),
+		cardBg: cssVar("--arca-card-bg", "#ffffff"),
+		subtleBg: cssVar("--arca-surface-subtle", "#f2efea"),
+		border: cssVar("--arca-border-color", "#e5e1da"),
+		borderStrong: cssVar("--arca-border-strong", "#cfcac0")
 	};
 
 	// Modal de Drilldown
@@ -476,16 +488,17 @@ document.addEventListener("DOMContentLoaded", function() {
 		drilldownModal = ModalClass.getOrCreateInstance(drilldownModalEl);
 	}
 
-	// Estado activo de los filtros
-	let activeFilters = {
-		range: "{{ selected_range|default:'14d' }}",
-		uo: "{{ selected_uo|default:'' }}",
-		uo_role: "{{ selected_uo_role|default:'all' }}",
-		user: "{{ selected_user|default:'' }}",
-		burn_policy: "{{ selected_burn_policy|default:'' }}",
-		status: "{{ selected_status|default:'' }}",
-		date_from: "{{ selected_date_from|default:'' }}",
-		date_to: "{{ selected_date_to|default:'' }}"
+	// Estado activo de los filtros (cargado vía json_script seguro contra XSS)
+	const initialFiltersEl = document.getElementById("analytics-initial-filters");
+	let activeFilters = initialFiltersEl ? JSON.parse(initialFiltersEl.textContent) : {
+		range: "14d",
+		uo: "",
+		uo_role: "all",
+		user: "",
+		burn_policy: "",
+		status: "",
+		date_from: "",
+		date_to: ""
 	};
 
 	// Caché de registros nominales actualmente abiertos en el modal
@@ -573,9 +586,20 @@ document.addEventListener("DOMContentLoaded", function() {
 			const statusLabels = { active: I18N.statusActive, consumed: I18N.statusConsumed, expired: I18N.statusExpired };
 			parts.push(I18N.statusPrefix + (statusLabels[activeFilters.status] || activeFilters.status));
 		}
-		summaryEl.innerHTML = parts.length > 0
-			? parts.map(p => `<span class="badge bg-light text-dark border me-1">${p}</span>`).join("")
-			: `<span class="text-muted">${I18N.noActiveFilters}</span>`;
+		summaryEl.textContent = "";
+		if (parts.length > 0) {
+			parts.forEach(p => {
+				const badge = document.createElement("span");
+				badge.className = "badge bg-light text-dark border me-1";
+				badge.textContent = String(p);
+				summaryEl.appendChild(badge);
+			});
+		} else {
+			const emptySpan = document.createElement("span");
+			emptySpan.className = "text-muted";
+			emptySpan.textContent = I18N.noActiveFilters;
+			summaryEl.appendChild(emptySpan);
+		}
 
 		const timelineRangeBadge = document.getElementById("timelineRangeBadge");
 		if (timelineRangeBadge && meta && meta.range) {
@@ -656,16 +680,16 @@ document.addEventListener("DOMContentLoaded", function() {
 		const option = {
 			tooltip: {
 				trigger: "axis",
-				backgroundColor: "#ffffff",
-				borderColor: "#e2e8f0",
-				textStyle: { color: "#1e293b", fontSize: 12 },
-				axisPointer: { type: "cross", label: { backgroundColor: "#64748b" } }
+				backgroundColor: colors.cardBg,
+				borderColor: colors.border,
+				textStyle: { color: colors.dark, fontSize: 12 },
+				axisPointer: { type: "cross", label: { backgroundColor: colors.gray } }
 			},
 			legend: {
 				data: [I18N.encryptedRecords, I18N.effectiveRedemptions],
 				bottom: showZoom ? 26 : 0,
 				icon: "circle",
-				textStyle: { color: "#64748b", fontSize: 12 }
+				textStyle: { color: colors.gray, fontSize: 12 }
 			},
 			grid: {
 				top: "10%",
@@ -676,20 +700,20 @@ document.addEventListener("DOMContentLoaded", function() {
 			},
 			dataZoom: showZoom ? [
 				{ type: "inside", start: 0, end: 100 },
-				{ type: "slider", bottom: 2, height: 16, start: 0, end: 100, borderColor: "#cbd5e1" }
+				{ type: "slider", bottom: 2, height: 16, start: 0, end: 100, borderColor: colors.borderStrong }
 			] : [],
 			xAxis: {
 				type: "category",
 				boundaryGap: false,
 				data: timeline.labels,
-				axisLine: { lineStyle: { color: "#cbd5e1" } },
-				axisLabel: { color: "#64748b", fontSize: 11, interval: "auto" }
+				axisLine: { lineStyle: { color: colors.borderStrong } },
+				axisLabel: { color: colors.gray, fontSize: 11, interval: "auto" }
 			},
 			yAxis: {
 				type: "value",
 				minInterval: 1,
-				splitLine: { lineStyle: { color: "#f1f5f9" } },
-				axisLabel: { color: "#64748b", fontSize: 11 }
+				splitLine: { lineStyle: { color: colors.border } },
+				axisLabel: { color: colors.gray, fontSize: 11 }
 			},
 			series: [
 				{
@@ -701,7 +725,7 @@ document.addEventListener("DOMContentLoaded", function() {
 					areaStyle: {
 						color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
 							{ offset: 0, color: colors.primaryLight },
-							{ offset: 1, color: "rgba(37, 99, 235, 0.0)" }
+							{ offset: 1, color: "rgba(44, 74, 110, 0.0)" }
 						])
 					}
 				},
@@ -714,7 +738,7 @@ document.addEventListener("DOMContentLoaded", function() {
 					areaStyle: {
 						color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
 							{ offset: 0, color: colors.dangerLight },
-							{ offset: 1, color: "rgba(225, 29, 72, 0.0)" }
+							{ offset: 1, color: "rgba(181, 68, 58, 0.0)" }
 						])
 					}
 				}
@@ -729,17 +753,17 @@ document.addEventListener("DOMContentLoaded", function() {
 		const option = {
 			tooltip: {
 				trigger: "item",
-				formatter: `{b}: <b>{c}</b> ({d}%)<br><span style='font-size:11px;color:#94a3b8;'>${I18N.clickForNominals}</span>`,
-				backgroundColor: "#ffffff",
-				borderColor: "#e2e8f0",
-				textStyle: { color: "#1e293b", fontSize: 12 }
+				formatter: `{b}: <b>{c}</b> ({d}%)<br><span style='font-size:11px;color:${colors.gray};'>${I18N.clickForNominals}</span>`,
+				backgroundColor: colors.cardBg,
+				borderColor: colors.border,
+				textStyle: { color: colors.dark, fontSize: 12 }
 			},
 			legend: {
 				bottom: 0,
 				icon: "circle",
-				textStyle: { color: "#64748b", fontSize: 11 }
+				textStyle: { color: colors.gray, fontSize: 11 }
 			},
-			color: [colors.success, colors.primary, colors.gray],
+			color: [colors.success, colors.primary, colors.warning],
 			series: [
 				{
 					name: I18N.custody,
@@ -749,7 +773,7 @@ document.addEventListener("DOMContentLoaded", function() {
 					avoidLabelOverlap: false,
 					itemStyle: {
 						borderRadius: 6,
-						borderColor: "#ffffff",
+						borderColor: colors.cardBg,
 						borderWidth: 2
 					},
 					label: { show: false, position: "center" },
@@ -780,15 +804,15 @@ document.addEventListener("DOMContentLoaded", function() {
 			tooltip: {
 				trigger: "axis",
 				axisPointer: { type: "shadow" },
-				backgroundColor: "#ffffff",
-				borderColor: "#e2e8f0",
-				textStyle: { color: "#1e293b", fontSize: 12 }
+				backgroundColor: colors.cardBg,
+				borderColor: colors.border,
+				textStyle: { color: colors.dark, fontSize: 12 }
 			},
 			legend: {
 				data: [I18N.outboundSeries, I18N.inboundSeries],
 				bottom: 0,
 				icon: "circle",
-				textStyle: { color: "#64748b", fontSize: 11 }
+				textStyle: { color: colors.gray, fontSize: 11 }
 			},
 			grid: {
 				top: "10%",
@@ -800,14 +824,14 @@ document.addEventListener("DOMContentLoaded", function() {
 			xAxis: {
 				type: "value",
 				minInterval: 1,
-				splitLine: { lineStyle: { color: "#f1f5f9" } },
-				axisLabel: { color: "#64748b", fontSize: 11 }
+				splitLine: { lineStyle: { color: colors.border } },
+				axisLabel: { color: colors.gray, fontSize: 11 }
 			},
 			yAxis: {
 				type: "category",
 				data: categories,
-				axisLine: { lineStyle: { color: "#cbd5e1" } },
-				axisLabel: { color: "#1e293b", fontSize: 11, fontWeight: 500 }
+				axisLine: { lineStyle: { color: colors.borderStrong } },
+				axisLabel: { color: colors.dark, fontSize: 11, fontWeight: 500 }
 			},
 			series: [
 				{
@@ -848,17 +872,17 @@ document.addEventListener("DOMContentLoaded", function() {
 		const option = {
 			tooltip: {
 				trigger: "axis",
-				backgroundColor: "#ffffff",
-				borderColor: "#e2e8f0",
-				textStyle: { color: "#1e293b", fontSize: 12 },
+				backgroundColor: colors.cardBg,
+				borderColor: colors.border,
+				textStyle: { color: colors.dark, fontSize: 12 },
 				formatter: function(params) {
 					let str = `<b>${I18N.incidentsAndAccess}</b><br/>`;
 					str += `• ${I18N.downloadsOk}: ` + security.descargas_exitosas + "<br/>";
 					str += `• ${I18N.otpSent}: ` + security.otp_enviados + "<br/>";
-					str += `<span style='color:#e11d48;'>• ${I18N.postConsumptionAttempts}: ` + security.intentos_post_consumo + "</span><br/>";
-					str += `<span style='color:#e11d48;'>• ${I18N.blockedOtpCodes}: ` + security.otp_bloqueados + "</span><br/>";
+					str += `<span style='color:${colors.danger};'>• ${I18N.postConsumptionAttempts}: ` + security.intentos_post_consumo + "</span><br/>";
+					str += `<span style='color:${colors.danger};'>• ${I18N.blockedOtpCodes}: ` + security.otp_bloqueados + "</span><br/>";
 					str += `• ${I18N.forensicAudits}: ` + security.auditorias_periciales + "<br/>";
-					str += `<span style='font-size:11px;color:#64748b;'>${I18N.clickForForensicDetail}</span>`;
+					str += `<span style='font-size:11px;color:${colors.gray};'>${I18N.clickForForensicDetail}</span>`;
 					return str;
 				}
 			},
@@ -866,15 +890,15 @@ document.addEventListener("DOMContentLoaded", function() {
 				indicator: indicators,
 				shape: "polygon",
 				splitNumber: 4,
-				axisName: { color: "#64748b", fontSize: 11 },
-				splitLine: { lineStyle: { color: "#e2e8f0" } },
+				axisName: { color: colors.gray, fontSize: 11 },
+				splitLine: { lineStyle: { color: colors.border } },
 				splitArea: {
 					show: true,
 					areaStyle: {
-						color: ["rgba(255, 255, 255, 0.5)", "rgba(241, 245, 249, 0.5)"]
+						color: ["rgba(255, 253, 249, 0.04)", "rgba(240, 236, 227, 0.14)"]
 					}
 				},
-				axisLine: { lineStyle: { color: "#cbd5e1" } }
+				axisLine: { lineStyle: { color: colors.borderStrong } }
 			},
 			series: [
 				{
@@ -885,7 +909,7 @@ document.addEventListener("DOMContentLoaded", function() {
 							value: values,
 							name: I18N.securityMetrics,
 							itemStyle: { color: colors.danger },
-							areaStyle: { color: "rgba(225, 29, 72, 0.25)" }
+							areaStyle: { color: "rgba(180, 70, 53, 0.24)" }
 						}
 					]
 				}
@@ -998,10 +1022,12 @@ document.addEventListener("DOMContentLoaded", function() {
 				<tbody>
 		`;
 		items.forEach(doc => {
+			const safeDetailUrl = (typeof doc.detail_url === "string" && doc.detail_url.startsWith("/")) ? escapeHtml(doc.detail_url) : "#";
+			const safeBadge = escapeHtml(String(doc.status_badge || "secondary").replace(/[^a-z0-9-]/gi, ""));
 			html += `
 				<tr>
 					<td>
-						<a href="${doc.detail_url}" class="fw-bold text-dark text-decoration-none">
+						<a href="${safeDetailUrl}" class="fw-bold text-dark text-decoration-none">
 							<i data-feather="file-text" style="width:14px;height:14px;" class="me-1 text-primary"></i>
 							${escapeHtml(doc.filename)}
 						</a>
@@ -1016,13 +1042,13 @@ document.addEventListener("DOMContentLoaded", function() {
 						<span class="badge bg-light text-dark border">${escapeHtml(doc.target_uo)}</span>
 					</td>
 					<td>
-						<span class="badge bg-${doc.status_badge}-subtle text-${doc.status_badge} border border-${doc.status_badge}-subtle">
+						<span class="badge bg-${safeBadge}-subtle text-${safeBadge} border border-${safeBadge}-subtle">
 							${escapeHtml(doc.status_text)}
 						</span>
 					</td>
 					<td class="text-muted small">${escapeHtml(doc.created_at)}</td>
 					<td class="text-end">
-						<a href="${doc.detail_url}" class="btn btn-sm btn-outline-primary py-0 px-2" style="font-size: 0.78rem;">
+						<a href="${safeDetailUrl}" class="btn btn-sm btn-outline-primary py-0 px-2" style="font-size: 0.78rem;">
 							{% trans "Ver Asiento" %} &rarr;
 						</a>
 					</td>
@@ -1048,17 +1074,19 @@ document.addEventListener("DOMContentLoaded", function() {
 				<tbody>
 		`;
 		items.forEach(log => {
+			const safeDocUrl = (typeof log.document_url === "string" && log.document_url.startsWith("/")) ? escapeHtml(log.document_url) : "";
+			const safeActionBadge = escapeHtml(String(log.action_badge || "secondary").replace(/[^a-z0-9-]/gi, ""));
 			html += `
 				<tr>
 					<td class="font-mono small text-muted text-nowrap">${escapeHtml(log.created_at)}</td>
 					<td>
-						<span class="badge bg-${log.action_badge}-subtle text-${log.action_badge} border border-${log.action_badge}-subtle">
+						<span class="badge bg-${safeActionBadge}-subtle text-${safeActionBadge} border border-${safeActionBadge}-subtle">
 							${escapeHtml(log.action_display)}
 						</span>
 					</td>
 					<td>
-						${log.document_url ? `
-							<a href="${log.document_url}" class="text-decoration-none fw-semibold">
+						${safeDocUrl ? `
+							<a href="${safeDocUrl}" class="text-decoration-none fw-semibold">
 								${escapeHtml(log.document_filename)}
 							</a>
 							<div class="font-mono text-muted small">${escapeHtml(log.document_hash_short)}</div>
@@ -1119,16 +1147,31 @@ document.addEventListener("DOMContentLoaded", function() {
 				return;
 			}
 
+			function sanitizeCsvCell(val) {
+				let s = (val === null || val === undefined) ? "" : String(val);
+				s = s.replace(/[\r\n\u0000]+/g, " ");
+				if (/^[\s]*[=+\-@]/.test(s) || /^[\t\r]/.test(s)) {
+					s = "'" + s;
+				}
+				return '"' + s.replace(/"/g, '""') + '"';
+			}
+
 			let csvContent = "\uFEFF"; // BOM UTF-8 para Excel
 			if (currentDrilldownData.mode === "documents") {
 				csvContent += I18N.csvDocsHeader + "\r\n";
 				currentDrilldownData.items.forEach(doc => {
-					csvContent += `"${doc.id}";"${doc.filename.replace(/"/g, '""')}";"${doc.file_hash}";"${doc.origin_uo}";"${doc.target_uo}";"${doc.status_text}";"${doc.burn_policy}";"${doc.created_at}";"${doc.expires_at}";"${doc.consumed_at}"\r\n`;
+					csvContent += [
+						doc.id, doc.filename, doc.file_hash, doc.origin_uo, doc.target_uo,
+						doc.status_text, doc.burn_policy, doc.created_at, doc.expires_at, doc.consumed_at
+					].map(sanitizeCsvCell).join(";") + "\r\n";
 				});
 			} else {
 				csvContent += I18N.csvLogsHeader + "\r\n";
 				currentDrilldownData.items.forEach(log => {
-					csvContent += `"${log.id}";"${log.created_at}";"${log.action_display.replace(/"/g, '""')}";"${(log.document_filename || '').replace(/"/g, '""')}";"${log.document_hash_short}";"${log.ip_address}";"${log.email}";"${(log.details || '').replace(/"/g, '""')}";"${log.origin_uo}"\r\n`;
+					csvContent += [
+						log.id, log.created_at, log.action_display, log.document_filename || "",
+						log.document_hash_short, log.ip_address, log.email, log.details || "", log.origin_uo
+					].map(sanitizeCsvCell).join(";") + "\r\n";
 				});
 			}
 
@@ -1141,6 +1184,7 @@ document.addEventListener("DOMContentLoaded", function() {
 			document.body.appendChild(link);
 			link.click();
 			document.body.removeChild(link);
+			setTimeout(() => URL.revokeObjectURL(url), 2000);
 		});
 	}
 
@@ -1174,11 +1218,18 @@ document.addEventListener("DOMContentLoaded", function() {
 		openDrilldown("security_alerts");
 	});
 
-	// Clic en las Tarjetas KPI
+	// Clic y activación por teclado (WCAG 2.1.1) en las Tarjetas KPI
 	document.querySelectorAll(".clickable-stat-card").forEach(card => {
-		card.addEventListener("click", function() {
+		const triggerDrill = function() {
 			const drillType = this.getAttribute("data-drill");
 			if (drillType) openDrilldown(drillType);
+		};
+		card.addEventListener("click", triggerDrill);
+		card.addEventListener("keydown", function(e) {
+			if (e.key === "Enter" || e.key === " ") {
+				e.preventDefault();
+				triggerDrill.call(this);
+			}
 		});
 	});
 

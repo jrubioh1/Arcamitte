@@ -24,20 +24,7 @@
 							</picture>
 							<span class="fw-bold fs-6 text-dark">Arcamitte</span>
 						</div>
-						<div class="btn-group btn-group-sm" role="group" aria-label="{% trans 'Idioma' %}">
-							<a href="{% url 'arcamitte:set-language' %}?lang=es&next={{ request.get_full_path|urlencode }}"
-							   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'es' %}btn-primary text-white{% else %}btn-outline-secondary{% endif %} px-2 py-1 fw-semibold"
-							   {% if LANGUAGE_CODE|slice:':2' == 'es' %}aria-current="true"{% endif %}
-							   lang="es">
-								ES
-							</a>
-							<a href="{% url 'arcamitte:set-language' %}?lang=en&next={{ request.get_full_path|urlencode }}"
-							   class="btn btn-sm {% if LANGUAGE_CODE|slice:':2' == 'en' %}btn-primary text-white{% else %}btn-outline-secondary{% endif %} px-2 py-1 fw-semibold"
-							   {% if LANGUAGE_CODE|slice:':2' == 'en' %}aria-current="true"{% endif %}
-							   lang="en">
-								EN
-							</a>
-						</div>
+						{% include "arcamitte/includes/auth_prefs_dropdown.html" with dropdown_btn_id="totpPrefsBtn" lang_select_id="totpLangSelect" %}
 					</div>
 
 					<div class="text-center mb-4">
@@ -61,7 +48,7 @@
 						</p>
 					</div>
 
-					<div class="card shadow-sm border-0">
+					<div class="card shadow-sm">
 						<div class="card-body p-4">
 							{% if error %}
 								<div class="alert alert-danger alert-dismissible fade show" role="alert">
@@ -80,11 +67,11 @@
 								</div>
 
 								{% if setup_qr_data_uri %}
-									<div class="text-center my-3 p-3 rounded border" style="background-color:#ffffff; color:#0f172a;">
+									<div class="text-center my-3 p-3 arca-qr-box">
 										<img src="{{ setup_qr_data_uri }}" alt="{% trans 'Código QR TOTP' %}" width="190" height="190" class="img-fluid" style="max-width: 190px;" />
-										<div class="mt-2 small" style="color:#475569;">
+										<div class="mt-2 small arca-qr-box-hint">
 											{% trans "O introduzca la clave manualmente:" %}
-											<code class="d-block mt-1 user-select-all fw-bold fs-6" style="color:#0f172a; background-color:#f1f5f9;">{{ setup_secret }}</code>
+											<code class="d-block mt-1 user-select-all fw-bold fs-6 arca-qr-box-code">{{ setup_secret }}</code>
 										</div>
 									</div>
 								{% endif %}

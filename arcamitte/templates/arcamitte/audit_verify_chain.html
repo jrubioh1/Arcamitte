@@ -4,7 +4,7 @@
 {% block title %}{% trans "Auditoría de Cadena Criptográfica" %} | Arcamitte{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
 	<div>
 		<h1 class="h3 fw-bold mb-1">{% trans "Auditoría Criptográfica de la Cadena de Logs" %}</h1>
 		<p class="text-muted small mb-0">
@@ -19,7 +19,7 @@
 
 <div class="row g-4 mb-4">
 	<div class="col-lg-8">
-		<div class="card shadow-sm border-0 h-100">
+		<div class="card shadow-sm h-100">
 			<div class="card-body p-4">
 				<div class="d-flex align-items-center gap-3 mb-4">
 					{% if result.is_valid %}
@@ -85,7 +85,7 @@
 	</div>
 
 	<div class="col-lg-4">
-		<div class="card shadow-sm border-0 h-100">
+		<div class="card shadow-sm h-100">
 			<div class="card-body p-4">
 				<h5 class="fw-bold mb-3 d-flex align-items-center gap-2">
 					<i data-feather="shield" class="text-primary" style="width:18px;height:18px;"></i>

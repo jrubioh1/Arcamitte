@@ -7,16 +7,16 @@
 ---
 
 ## Índice
-1. [El Gran Misterio: ¿Cómo Cifra Arcamitte? (Cifrado de Sobre)](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#1-el-gran-misterio-c%C3%B3mo-cifra-arcamitte-cifrado-de-sobre)
-2. [La Rotación de Claves al Detalle: ¿Cómo Funciona y Cómo se Tratan las Viejas?](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#2-la-rotaci%C3%B3n-de-claves-al-detalle-c%C3%B3mo-funciona-y-c%C3%B3mo-se-tratan-las-viejas)
-3. [Diccionario Completo de Configuraciones de Seguridad (`.env`)](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#3-diccionario-completo-de-configuraciones-de-seguridad-arcamitteini)
-4. [Control de Sesiones: Anti-Secuestro e Inicio Único](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#4-control-de-sesiones-anti-secuestro-e-inicio-%C3%BAnico)
-5. [Autenticación de Doble Factor (2FA / TOTP) y Códigos de Rescate](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#5-autenticaci%C3%B3n-de-doble-factor-2fa--totp-y-c%C3%B3digos-de-rescate)
-6. [No Repudio e Integridad de Logs: La Cadena Criptográfica (*Hash Chaining*)](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#6-no-repudio-e-integridad-de-logs-la-cadena-criptogr%C3%A1fica-hash-chaining)
-7. [Defensa Perimetral: Bloqueo de Cuentas y Baneo de IPs](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#7-defensa-perimetral-bloqueo-de-cuentas-y-baneo-de-ips)
-8. [Conector SIEM / Webhooks en Tiempo Real](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#8-conector-siem--webhooks-en-tiempo-real)
-9. [Destrucción Física de Archivos (NIST SP 800-88)](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#9-destrucci%C3%B3n-f%C3%ADsica-de-archivos-nist-sp-800-88)
-10. [Marcas de Agua Forenses en Metadatos: Trazabilidad Legal sin Alteración Visual](file:///home/jorge/GitHubRepositories/Arcamitte/docs/SECURITY_CONFIG_GUIDE.md#10-marcas-de-agua-forenses-en-metadatos-trazabilidad-legal-sin-alteraci%C3%B3n-visual)
+1. [El Gran Misterio: ¿Cómo Cifra Arcamitte? (Cifrado de Sobre)](#1-el-gran-misterio-c%C3%B3mo-cifra-arcamitte-cifrado-de-sobre)
+2. [La Rotación de Claves al Detalle: ¿Cómo Funciona y Cómo se Tratan las Viejas?](#2-la-rotaci%C3%B3n-de-claves-al-detalle-c%C3%B3mo-funciona-y-c%C3%B3mo-se-tratan-las-viejas)
+3. [Diccionario Completo de Configuraciones de Seguridad (`.env`)](#3-diccionario-completo-de-configuraciones-de-seguridad-env)
+4. [Control de Sesiones: Anti-Secuestro e Inicio Único](#4-control-de-sesiones-anti-secuestro-e-inicio-%C3%BAnico)
+5. [Autenticación de Doble Factor (2FA / TOTP) y Códigos de Rescate](#5-autenticaci%C3%B3n-de-doble-factor-2fa--totp-y-c%C3%B3digos-de-rescate)
+6. [No Repudio e Integridad de Logs: La Cadena Criptográfica (*Hash Chaining*)](#6-no-repudio-e-integridad-de-logs-la-cadena-criptogr%C3%A1fica-hash-chaining)
+7. [Defensa Perimetral: Bloqueo de Cuentas y Baneo de IPs](#7-defensa-perimetral-bloqueo-de-cuentas-y-baneo-de-ips)
+8. [Conector SIEM / Webhooks en Tiempo Real](#8-conector-siem--webhooks-en-tiempo-real)
+9. [Destrucción Física de Archivos (NIST SP 800-88)](#9-destrucci%C3%B3n-f%C3%ADsica-de-archivos-nist-sp-800-88)
+10. [Marcas de Agua Forenses en Metadatos: Trazabilidad Legal sin Alteración Visual](#10-marcas-de-agua-forenses-en-metadatos-trazabilidad-legal-sin-alteraci%C3%B3n-visual)
 
 ---
 
@@ -120,36 +120,25 @@ Como los archivos grandes en disco están cifrados con su DEK y esa DEK no ha ca
 
 ---
 
-### Guía Práctica de Rotación: El Ciclo de Vida en 3 Pasos
+### Guía Práctica de Rotación Segura en 2 Fases (Sin Downtime y Sin Imprimir Claves)
 
-Para rotar la clave sin ningún riesgo de pérdida de datos:
+Para evitar que un reinicio o fallo deje sobres cifrados con una clave no desplegada (y evitar imprimir secretos en `stdout`/logs de consola), en producción se sigue el procedimiento en **2 fases**:
 
-#### Paso 1: Ejecutar la rotación en base de datos
-Ejecuta el comando en terminal:
-```bash
-poetry run python manage.py rotate_master_key --generate
-```
-El comando te devolverá una salida como esta:
-```text
-✔ Rotación completada con éxito:
-  • Documentos recifrados : 142
-  • Perfiles 2FA recifrados: 12
-  • Huella de clave nueva : 8f9b4c2a1e0d3f...
-
-ACCIONES REQUERIDAS:
-1. Actualice `.env` con la directiva:
-
-   ARCAMITTE_FERNET_KEYS=NUEVA_CLAVE_GENERADA=,VIEJA_CLAVE_ANTERIOR=
-```
-
-#### Paso 2: Configurar la coexistencia en `.env`
-Abre `.env` y edita la variable `ARCAMITTE_FERNET_KEYS`:
-```ini
-# La nueva clave va PRIMERA (es la que cifra lo nuevo).
-# La vieja clave va SEGUNDA (para asegurar que si quedó algo pendiente, se puede leer).
+#### Fase 1: Desplegar la nueva clave en cabeza del llavero `.env` (o Gestor de Secretos)
+Genere la nueva clave en su gestor de secretos y antepóngala en `ARCAMITTE_FERNET_KEYS`:
+```dotenv
+# La nueva clave va PRIMERA (cifra lo nuevo); las antiguas permanecen detrás para descifrar lo previo.
 ARCAMITTE_FERNET_KEYS=NUEVA_CLAVE_GENERADA=,VIEJA_CLAVE_ANTERIOR=
 ```
-Reinicia el servicio de Arcamitte (o Gunicorn / Systemd). En este punto, el 100% de los datos activos ya usan la nueva clave.
+Reinicie el servicio (`web` y `worker`). Desde este instante todos los nuevos documentos ya se envuelven con la nueva clave primaria.
+
+#### Fase 2: Recifrar los sobres existentes hacia la nueva clave primaria
+```bash
+poetry run python manage.py rotate_master_key --use-current-primary
+```
+El comando verifica que la clave destino ya esté presente en `ARCAMITTE_FERNET_KEYS`, recifra por lotes atómicos todos los `encrypted_dek`, secretos TOTP y trabajos pendientes del Outbox, y registra únicamente la huella SHA-256 (nunca la clave en claro).
+
+*(En entornos de desarrollo/pruebas locales con `DEBUG=true`, `--generate` sigue disponible para pruebas rápidas).*
 
 #### Paso 3: Retiro seguro y custodia de la clave vieja
 - **¿Puedo borrar ya la clave vieja de `.env`?**  
@@ -188,112 +177,70 @@ ARCAMITTE_FERNET_KEYS=Clave_Actual_2026,Clave_Anterior_2025,Clave_Previa_2024
 
 A continuación se detalla cada parámetro de seguridad del archivo `.env`, su propósito, valor por defecto y qué ocurre ante un intento de ataque:
 
-```ini
-[security]
+```dotenv
 # ------------------------------------------------------------------------------
 # 1. CLAVES CRIPTOGRÁFICAS MAESTRAS
 # ------------------------------------------------------------------------------
-# fernet_key: Clave maestra simétrica única (32 bytes base64 url-safe).
-# Se utiliza como fallback si no se declara 'fernet_keys'.
-fernet_key = cambiame-cambiame-cambiame-cambiame-cambiame=
-
-# fernet_keys: Llavero MultiFernet para rotación de claves sin caída de servicio.
-# Permite declarar múltiples claves separadas por coma. La primera es la activa.
-fernet_keys = 
+ARCAMITTE_FERNET_KEY=REEMPLAZAR_CON_CLAVE_FERNET_32_BYTES_URLSAFE_BASE64=
+ARCAMITTE_FERNET_KEYS=
 
 # ------------------------------------------------------------------------------
-# 2. CONTROL DE ACCESO Y POLÍTICA DE CONTRASEÑAS (ENS ALTA / NIST SP 800-63B)
+# 2. CONTROL DE ACCESO, PANEL ADMIN Y POLÍTICA DE CONTRASEÑAS (ENS ALTA / NIST SP 800-63B)
 # ------------------------------------------------------------------------------
-# user_max_failed_logins: Número máximo de intentos fallidos antes de bloquear la cuenta.
-# Si un atacante prueba contraseñas al azar 5 veces, la cuenta se congela.
-user_max_failed_logins = 5
-
-# user_lockout_duration_minutes: Tiempo en minutos que la cuenta permanecerá bloqueada.
-# Durante este periodo, ni el usuario legítimo ni el atacante pueden entrar (devuelve HTTP 429).
-user_lockout_duration_minutes = 30
-
-# password_min_length: Longitud mínima de contraseña obligatoria.
-# El sistema exige además mayúsculas, minúsculas, números y símbolos.
-password_min_length = 12
-
-# password_history_limit: Cuántas contraseñas anteriores recuerda el sistema.
-# Impide que el usuario alterne entre 'Pass1' y 'Pass2'. Debe usar una no vista en las últimas 5.
-password_history_limit = 5
-
-# password_expiration_days: Días de validez máxima de la contraseña antes de caducar.
-# Al día 91, el usuario es interceptado y obligado a elegir una nueva clave antes de continuar.
-password_expiration_days = 90
+ARCAMITTE_ENABLE_DJANGO_ADMIN=false
+ARCAMITTE_USER_MAX_FAILED_LOGINS=5
+ARCAMITTE_USER_LOCKOUT_DURATION_MINUTES=30
+ARCAMITTE_PASSWORD_MIN_LENGTH=12
+ARCAMITTE_PASSWORD_HISTORY_LIMIT=5
+ARCAMITTE_PASSWORD_EXPIRATION_DAYS=90
 
 # ------------------------------------------------------------------------------
 # 3. DEFENSA PERIMETRAL Y BANEO DE DIRECCIONES IP (Anti-DDoS / Anti-Brute Force)
 # ------------------------------------------------------------------------------
-# ip_ban_failed_attempts_threshold: Fallos acumulados desde una misma IP para ser expulsada.
-# Si una IP genera 10 fallos (hacia cualquier cuenta) dentro de la ventana, es baneada.
-ip_ban_failed_attempts_threshold = 10
-
-# ip_ban_window_minutes: Ventana temporal en minutos para contar los fallos de una IP.
-ip_ban_window_minutes = 10
-
-# ip_ban_default_duration_hours: Duración del baneo de la IP en horas (0 = permanente).
-# Durante este tiempo, cualquier petición de esa IP recibe un 403 Forbidden directo con 0 latencia.
-ip_ban_default_duration_hours = 24
+ARCAMITTE_IP_BAN_FAILED_ATTEMPTS_THRESHOLD=10
+ARCAMITTE_IP_BAN_WINDOW_MINUTES=10
+ARCAMITTE_IP_BAN_DEFAULT_DURATION_HOURS=24
 
 # ------------------------------------------------------------------------------
 # 4. SEGURIDAD DE SESIÓN (Anti-Session Hijacking & Concurrencia)
 # ------------------------------------------------------------------------------
-# session_ip_binding: Si es true, vincula la sesión a la dirección IP inicial del operador.
-# Si un atacante roba la cookie de sesión y la usa desde otra IP, es expulsado de inmediato.
-session_ip_binding = true
-
-# single_session_per_user: Si es true, solo permite UNA sesión activa simultánea por usuario.
-# Si inicias sesión en el ordenador del despacho y luego abres en el portátil, la primera se cierra.
-single_session_per_user = true
+ARCAMITTE_SESSION_IP_BINDING=true
+ARCAMITTE_SINGLE_SESSION_PER_USER=true
+ARCAMITTE_SESSION_COOKIE_AGE=28800
 
 # ------------------------------------------------------------------------------
-# 5. AUTENTICACIÓN MULTIFACTOR (2FA / TOTP)
+# 5. AUTENTICACIÓN MULTIFACTOR (2FA / TOTP HMAC-SHA256)
 # ------------------------------------------------------------------------------
-# mfa_required_for_staff: Si es true, obliga a todo usuario de administración (staff o superusuario)
-# a configurar y utilizar obligatoriamente un código de 6 dígitos en su móvil para entrar.
-mfa_required_for_staff = false
-
-# ------------------------------------------------------------------------------
-# 6. CANAL DE ALERTAS Y TELEMETRÍA SIEM / WEBHOOKS
-# ------------------------------------------------------------------------------
-# security_alerts_email: Buzón del SOC / Administrador para avisos de incidentes.
-# Recibe avisos si una IP es baneada o si una cuenta de usuario ha sido bloqueada.
-security_alerts_email = admin@arcamitte.local
-
-# siem_webhook_url: Endpoint HTTPS de monitorización (Splunk, Elastic, Sentinel, Slack, Teams).
-# Envía paquetes JSON estructurados en tiempo real cada vez que ocurre un evento crítico.
-siem_webhook_url = 
-
-# siem_webhook_token: Token de autorización Bearer para el webhook del SIEM.
-siem_webhook_token = 
-
-# siem_webhook_events: Lista de eventos suscritos para notificación en tiempo real.
-siem_webhook_events = ip_ban,user_lockout,log_tamper,audit_export,master_key_rotated
+# Por defecto true: todo personal staff/administrador requiere 2FA obligatorio.
+ARCAMITTE_MFA_REQUIRED_FOR_STAFF=true
 
 # ------------------------------------------------------------------------------
-# 7. PARÁMETROS CRIPTOGRÁFICOS ADICIONALES
+# 6. CANAL DE ALERTAS, OUTBOX TRANSACCIONAL Y TELEMETRÍA SIEM / WEBHOOKS
 # ------------------------------------------------------------------------------
-# max_file_size: Tamaño máximo permitido de archivo en bytes (52428800 = 50 MB).
-max_file_size = 52428800
+ARCAMITTE_SECURITY_ALERTS_EMAIL=
+ARCAMITTE_OUTBOX_IMMEDIATE_DELIVERY=false
+ARCAMITTE_OUTBOX_MAX_ATTEMPTS=5
+ARCAMITTE_SIEM_WEBHOOK_URL=
+ARCAMITTE_SIEM_WEBHOOK_TOKEN=
+ARCAMITTE_SIEM_WEBHOOK_EVENTS=ip_ban,user_lockout,log_tamper,audit_export,master_key_rotated,malware_detected,session_hijack_detected,token_created,token_revoked,user_suspended,totp_admin_reset,governance_policy_updated
 
-# timing_pbkdf2_iterations: Iteraciones de retardo para neutralizar ataques de temporización (CWE-208).
-# Cuando alguien pide un archivo que no existe, el servidor calcula PBKDF2 para tardar lo mismo que si existiera.
-timing_pbkdf2_iterations = 20000
-
-# trust_x_forwarded_for: Solo poner a 'true' si Arcamitte está detrás de un proxy inverso confiable (Nginx/Traefik).
-# Evita que un atacante falsee su IP mediante la cabecera X-Forwarded-For (CWE-348).
-trust_x_forwarded_for = false
+# ------------------------------------------------------------------------------
+# 7. PARÁMETROS CRIPTOGRÁFICOS, LÍMITES Y PROXY INVERSO (Fail-Closed)
+# ------------------------------------------------------------------------------
+ARCAMITTE_MAX_FILE_SIZE=52428800
+ARCAMITTE_MAX_RECIPIENTS=200
+ARCAMITTE_MAX_AUDIT_EXPORT_ROWS=50000
+ARCAMITTE_TIMING_PBKDF2_ITERATIONS=20000
+ARCAMITTE_TRUST_X_FORWARDED_FOR=false
+ARCAMITTE_TRUST_PROXY_HEADERS=false
+ARCAMITTE_TRUSTED_PROXIES=
+ARCAMITTE_TRUSTED_PROXY_COUNT=1
 
 # ------------------------------------------------------------------------------
 # 8. MARCA DE AGUA FORENSE EN METADATOS DE PDF (ENS ALTO / NIST SP 800-53 AU-10)
 # ------------------------------------------------------------------------------
-# watermark_enabled: Si es true, inyecta metadatos forenses invisibles (/Info)
-# en cada entrega de PDF (destinatario, IP, marca temporal UTC y hash documental).
-# Las páginas visuales se mantienen 100% limpias e intactas para garantizar la legibilidad.
-watermark_enabled = true
+ARCAMITTE_WATERMARK_ENABLED=true
+ARCAMITTE_WATERMARK_FAIL_OPEN=false
 ```
 
 ---
@@ -320,18 +267,18 @@ watermark_enabled = true
 ## 5. Autenticación de Doble Factor (2FA / TOTP) y Códigos de Rescate
 
 ### ¿Cómo sabe el servidor qué código sale en mi móvil si no están conectados por internet?
-Arcamitte implementa el estándar **RFC 6238 (TOTP - *Time-Based One-Time Password*)**:
-1. Durante la vinculación inicial, el servidor y tu aplicación móvil (Google Authenticator, Microsoft Authenticator, Aegis, FreeOTP) comparten un **secreto criptográfico de 160 bits** (mediante el código QR).
+Arcamitte implementa el estándar **RFC 6238 (TOTP - *Time-Based One-Time Password*)** con algoritmo reforzado **HMAC-SHA256**:
+1. Durante la vinculación inicial, el servidor y tu aplicación móvil compatible con SHA-256 (**Aegis Authenticator, 2FAS, Ente Auth, Bitwarden, FreeOTP+**) comparten un **secreto criptográfico de 160 bits** (mediante el código QR con parámetro `algorithm=SHA256`).
 2. Ambos dispositivos conocen la hora universal UTC dividida en bloques de 30 segundos: `bloque = tiempo_actual / 30`.
-3. Ambos calculan de forma idéntica: `HMAC-SHA1(secreto, bloque)`.
+3. Ambos calculan de forma idéntica: `HMAC-SHA256(secreto, bloque)`.
 4. El resultado matemático genera los mismos 6 dígitos en tu pantalla y en el servidor. **No hace falta cobertura móvil ni conexión de datos**.
-5. Arcamitte admite una ventana de deriva de $\pm 1$ intervalo (30 segundos antes o después) para compensar pequeños desfases en el reloj del teléfono.
+5. Arcamitte admite una ventana de deriva de $\pm 1$ intervalo (30 segundos antes o después) y registra `last_totp_step` de forma atómica para impedir la reutilización (anti-replay) de un código ya consumido dentro de la misma ventana.
 
 ### Códigos de Rescate de Emergencia (*Scratch Codes*)
 - **¿Qué pasa si el operador pierde el móvil o se le rompe la pantalla?**  
-  Al activar 2FA, Arcamitte entrega **8 códigos de rescate unívocos** de 8 caracteres (ej. `A7B2-9K4P`).
+  Al activar 2FA, Arcamitte entrega **8 códigos de rescate unívocos** de 16 caracteres Base32 (80 bits de entropía, ej. `A7B2-9K4P-M3QX-5R8N`).
 - **Seguridad de Grado Gubernamental:**  
-  El servidor **NUNCA guarda los códigos de rescate en texto claro**. En la base de datos se guarda exclusivamente su resumen criptográfico **SHA-256**. Incluso si un atacante volcara la base de datos completa, no podría conocer los códigos de rescate.
+  El servidor **NUNCA guarda los códigos de rescate en texto claro**. En la base de datos se almacena exclusivamente un hash lento con sal aleatoria (**PBKDF2-SHA256** mediante `make_password()`). Incluso si un atacante volcara la base de datos completa, no podría precalcular ni recuperar los códigos de rescate.
 - **Consumo único:**  
   Cada código de rescate solo sirve **una única vez**. Al usarse, se elimina de la base de datos y se anota la vicisitud en la auditoría inalterable.
 
@@ -432,7 +379,7 @@ Cada vez que ocurre un evento de seguridad crítico, el conector despacha un pay
 Cuando el comando `rm` de Linux o la papelera de Windows borran un archivo, **el contenido del archivo no se borra**. Simplemente se marca el espacio como "disponible" en la tabla de asignación. Mediante herramientas forenses sencillas (como Autopsy, Photorec o Foremost), cualquier persona que acceda al disco duro puede recuperar los documentos íntegros.
 
 ### El Protocolo de Destrucción de Arcamitte
-Cuando un documento se consume (política *Burn-After-Read*) o vence su fecha de caducidad, el procedimiento [`shred_and_delete_file`](file:///home/jorge/GitHubRepositories/Arcamitte/arcamitte/services.py) ejecuta:
+Cuando un documento se consume (política *Burn-After-Read*) o vence su fecha de caducidad, el procedimiento [`shred_and_delete_file`](../arcamitte/services.py) ejecuta:
 1. Averigua el tamaño exacto en bytes del archivo cifrado.
 2. Abre el descriptor físico del archivo y **sobrescribe todos sus sectores con bytes aleatorios criptográficos** generados por `/dev/urandom` (`os.urandom`).
 3. Invoca `os.fsync()` forzando a la controladora de disco físico y a la memoria caché a escribir los bytes aleatorios en las celdas magnéticas o chips de memoria flash.
@@ -455,7 +402,7 @@ Por diseño estricto (**"siempre en metadatos"**), Arcamitte resuelve ambos dile
 
 ### Diccionario Forense Inyectado en el PDF
 
-Cada vez que un destinatario canjea un documento con su código OTP o un auditor autorizado realiza una descarga pericial, el módulo [`arcamitte.watermark`](file:///home/jorge/GitHubRepositories/Arcamitte/arcamitte/watermark.py) inyecta de forma indeleble:
+Cada vez que un destinatario canjea un documento con su código OTP o un auditor autorizado realiza una descarga pericial, el módulo [`arcamitte.watermark`](../arcamitte/watermark.py) inyecta de forma indeleble:
 
 | Clave de Metadatos | Descripción y Propósito Legal | Ejemplo de Valor |
 | :--- | :--- | :--- |

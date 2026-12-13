@@ -660,3 +660,79 @@ window.arcaCopyToClipboard = function (targetId, feedbackId) {
     showStatus(false);
   }
 };
+
+// Delegación segura CSP-compatible para formularios con confirmación (sin onsubmit inline)
+document.addEventListener("submit", function (evt) {
+  const form = evt.target;
+  if (!form || !form.matches || !form.matches("form[data-confirm-form]")) return;
+  const msg = form.getAttribute("data-confirm-form") || "";
+  if (msg && !window.confirm(msg)) {
+    evt.preventDefault();
+  }
+});
+
+// Selector de Tema Corporativo (Claro / Oscuro cálido) con persistencia en localStorage
+(function initArcamitteThemeSwitcher() {
+  const STORAGE_KEY = "arca_theme";
+
+  function getActiveTheme() {
+    try {
+      return localStorage.getItem(STORAGE_KEY) === "dark" ? "dark" : "light";
+    } catch (e) {
+      return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    }
+  }
+
+  function applyTheme(theme, persist) {
+    const normalized = theme === "dark" ? "dark" : "light";
+    if (normalized === "dark") {
+      document.documentElement.setAttribute("data-theme", "dark");
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+    }
+
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) {
+      meta.setAttribute("content", normalized);
+    }
+
+    if (persist) {
+      try {
+        localStorage.setItem(STORAGE_KEY, normalized);
+      } catch (e) {}
+    }
+
+    document.querySelectorAll("[data-arca-theme]").forEach(function (btn) {
+      const isCurrent = btn.getAttribute("data-arca-theme") === normalized;
+      btn.classList.toggle("active-operational", isCurrent);
+      btn.setAttribute("aria-pressed", isCurrent ? "true" : "false");
+    });
+
+    document.dispatchEvent(new CustomEvent("arca:themechange", { detail: { theme: normalized } }));
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    applyTheme(getActiveTheme(), false);
+  });
+
+  document.addEventListener("click", function (evt) {
+    const btn = evt.target.closest("[data-arca-theme]");
+    if (!btn) return;
+    evt.preventDefault();
+    const targetTheme = btn.getAttribute("data-arca-theme");
+    applyTheme(targetTheme, true);
+  });
+
+  // Selector desplegable escalable de idiomas (<select data-arca-lang-select="1">)
+  document.addEventListener("change", function (evt) {
+    const sel = evt.target && evt.target.closest ? evt.target.closest("[data-arca-lang-select]") : null;
+    if (!sel || !sel.value) return;
+    const baseUrl = sel.getAttribute("data-lang-url");
+    const nextPath = sel.getAttribute("data-lang-next") || window.location.pathname + window.location.search;
+    if (baseUrl) {
+      window.location.assign(
+        baseUrl + "?lang=" + encodeURIComponent(sel.value) + "&next=" + encodeURIComponent(nextPath)
+      );
+    }
+  });
+})();

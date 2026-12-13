@@ -197,13 +197,18 @@ class ArcamitteSecurityAndServicesTestCase(TestCase):
         sent_email = mail.outbox[0]
         self.assertIn(self.allowed_email, sent_email.to)
 
-        # Buscar el token generado
+        # Buscar el token generado (almacenado como HMAC-SHA256 con sal, nunca en claro)
+        from arcamitte.tests.test_helpers import extract_latest_otp
+
         token = AccessVerificationToken.objects.filter(document=doc, email=self.allowed_email).first()
         self.assertIsNotNone(token)
         self.assertTrue(token.is_valid())
-        self.assertEqual(len(token.otp_code), 6)
-        self.assertTrue(token.otp_code.isdigit())
-        self.assertIn(token.otp_code, sent_email.body)
+        plain_otp = extract_latest_otp()
+        self.assertEqual(len(plain_otp), 6)
+        self.assertTrue(plain_otp.isdigit())
+        self.assertTrue(token.otp_code.startswith("hmac_sha256$"))
+        self.assertTrue(token.verify_otp_code(plain_otp))
+        self.assertIn(plain_otp, sent_email.body)
 
         # Auditoría legal: debe registrarse action='otp_enviado'
         log = DocumentAccessLog.objects.filter(document=doc, action=DocumentAccessLog.Action.OTP_ENVIADO).first()
@@ -274,13 +279,16 @@ class ArcamitteSecurityAndServicesTestCase(TestCase):
         physical_path = doc.encrypted_file.path
         self.assertTrue(os.path.exists(physical_path))
 
+        from arcamitte.tests.test_helpers import extract_latest_otp
+
         request_document_access(doc.file_hash, self.allowed_email)
+        plain_otp = extract_latest_otp()
         token = AccessVerificationToken.objects.get(document=doc, email=self.allowed_email)
 
         success, decrypted_bytes, filename, msg = consume_document_with_otp(
             file_hash=doc.file_hash,
             email=self.allowed_email,
-            entered_otp=token.otp_code,
+            entered_otp=plain_otp,
             client_ip="192.168.1.105",
             user_agent="Firefox Secure",
         )
@@ -314,15 +322,15 @@ class ArcamitteSecurityAndServicesTestCase(TestCase):
         request_document_access(doc.file_hash, self.allowed_email)
         token = AccessVerificationToken.objects.get(document=doc, email=self.allowed_email)
 
-        # 1er fallo
+        # 1er fallo (mensaje uniforme anti-enumeración)
         success1, _, _, msg1 = consume_document_with_otp(doc.file_hash, self.allowed_email, "999999")
         self.assertFalse(success1)
-        self.assertIn("2", msg1)
+        self.assertIn("no es válido o ha expirado", msg1.lower())
 
         # 2do fallo
         success2, _, _, msg2 = consume_document_with_otp(doc.file_hash, self.allowed_email, "888888")
         self.assertFalse(success2)
-        self.assertIn("1", msg2)
+        self.assertEqual(msg1, msg2)
 
         # 3er fallo: bloqueo definitivo
         success3, _, _, msg3 = consume_document_with_otp(doc.file_hash, self.allowed_email, "777777")
@@ -422,12 +430,14 @@ class ArcamitteSecurityAndServicesTestCase(TestCase):
         self.assertTrue(os.path.exists(physical_path))
 
         # 1. Primer usuario solicita y canjea
+        from arcamitte.tests.test_helpers import extract_latest_otp
+
         request_document_access(doc.file_hash, user1)
-        token1 = AccessVerificationToken.objects.get(document=doc, email=user1, is_used=False)
+        otp1 = extract_latest_otp()
         success1, data1, name1, msg1 = consume_document_with_otp(
             file_hash=doc.file_hash,
             email=user1,
-            entered_otp=token1.otp_code,
+            entered_otp=otp1,
         )
         self.assertTrue(success1)
         self.assertTrue(data1.startswith(b"%PDF"))
@@ -455,11 +465,11 @@ class ArcamitteSecurityAndServicesTestCase(TestCase):
 
         # 2. Segundo usuario (último) solicita y canjea
         request_document_access(doc.file_hash, user2)
-        token2 = AccessVerificationToken.objects.get(document=doc, email=user2, is_used=False)
+        otp2 = extract_latest_otp()
         success2, data2, name2, msg2 = consume_document_with_otp(
             file_hash=doc.file_hash,
             email=user2,
-            entered_otp=token2.otp_code,
+            entered_otp=otp2,
         )
         self.assertTrue(success2)
         self.assertTrue(data2.startswith(b"%PDF"))
@@ -492,9 +502,11 @@ class ArcamitteSecurityAndServicesTestCase(TestCase):
         original_dek = doc.encrypted_dek
 
         # Consumir el documento
+        from arcamitte.tests.test_helpers import extract_latest_otp
+
         request_document_access(doc.file_hash, self.allowed_email)
-        token = AccessVerificationToken.objects.get(document=doc, email=self.allowed_email, is_used=False)
-        consume_document_with_otp(doc.file_hash, self.allowed_email, token.otp_code)
+        plain_otp = extract_latest_otp()
+        consume_document_with_otp(doc.file_hash, self.allowed_email, plain_otp)
 
         doc.refresh_from_db()
         self.assertTrue(doc.is_consumed)
@@ -624,7 +636,9 @@ class ArcamitteSecurityAndServicesTestCase(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].subject, "Test Síncrono")
 
-        # 2. Despacho asíncrono explícito
+        # 2. Despacho asíncrono vía Outbox transaccional cifrado (entrega inmediata en tests)
+        from arcamitte.models import OutboundJob
+
         fut_async = dispatch_email(
             subject="Test Asíncrono",
             message="Contenido de prueba asíncrono",
@@ -632,11 +646,15 @@ class ArcamitteSecurityAndServicesTestCase(TestCase):
             recipient_list=["async_test@empresa.com"],
             sync=False,
         )
-        self.assertIsNotNone(fut_async)
-        # Esperamos a que el worker complete la ejecución
-        fut_async.result(timeout=5)
+        self.assertIsNone(fut_async)
         self.assertEqual(len(mail.outbox), 2)
         self.assertEqual(mail.outbox[1].subject, "Test Asíncrono")
+        self.assertTrue(
+            OutboundJob.objects.filter(
+                job_type=OutboundJob.JobType.EMAIL,
+                status=OutboundJob.Status.SENT,
+            ).exists()
+        )
 
     def test_purge_expired_tokens_command(self):
         """El comando purge_expired_tokens elimina tokens caducados o usados conservando los válidos."""
@@ -692,6 +710,7 @@ class ArcamitteSecurityAndServicesTestCase(TestCase):
         self.assertFalse(AccessVerificationToken.objects.filter(pk=tok_used.pk).exists())
         self.assertTrue(AccessVerificationToken.objects.filter(pk=tok_valid.pk).exists())
 
+    @override_settings(DEBUG=True)
     def test_setup_staging_command(self):
         """El comando setup_staging inicializa el sandbox desatendido con UOs, superusuario y documentos."""
         from io import StringIO

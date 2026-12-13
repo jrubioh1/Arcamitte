@@ -172,12 +172,18 @@ def apply_pdf_watermark(
 
     try:
         reader = pypdf.PdfReader(io.BytesIO(pdf_content))
+        if reader.is_encrypted:
+            raise WatermarkError(
+                "El archivo PDF está cifrado con contraseña y no admite inyección de metadatos forenses."
+            )
+        total_pages = len(reader.pages)
+    except WatermarkError:
+        raise
     except Exception as exc:
         raise WatermarkError(
             f"Error al analizar estructura del archivo PDF original: {exc}"
         ) from exc
 
-    total_pages = len(reader.pages)
     if total_pages == 0:
         raise WatermarkError("El archivo PDF no contiene ninguna página procesable.")
 
@@ -222,6 +228,79 @@ def apply_pdf_watermark(
         if isinstance(exc, WatermarkError):
             raise
         logger.error(f"[WATERMARK] Fallo al inyectar metadatos forenses: {exc}")
+        raise WatermarkError(
+            f"Fallo al inyectar metadatos forenses: {exc}"
+        ) from exc
+
+
+def apply_watermark_to_pdf_stream(
+    pdf_stream: Any,
+    recipient_email: str,
+    client_ip: str = "N/A",
+    timestamp_str: Optional[str] = None,
+    doc_hash: Optional[str] = None,
+    max_in_memory: int = 2 * 1024 * 1024,
+) -> Any:
+    """
+    Aplica la marca de agua forense en metadatos leyendo desde un stream seekable
+    y escribiendo hacia un SpooledTemporaryFile para evitar múltiples copias en RAM.
+    """
+    import tempfile
+
+    if hasattr(pdf_stream, "seek"):
+        pdf_stream.seek(0)
+
+    effective_timestamp = timestamp_str or timezone.now().strftime(
+        "%Y-%m-%d %H:%M:%S UTC"
+    )
+
+    try:
+        reader = pypdf.PdfReader(pdf_stream)
+        if reader.is_encrypted:
+            raise WatermarkError(
+                "El archivo PDF está cifrado con contraseña y no admite inyección de metadatos forenses."
+            )
+        total_pages = len(reader.pages)
+    except WatermarkError:
+        raise
+    except Exception as exc:
+        raise WatermarkError(
+            f"Error al analizar estructura del archivo PDF original: {exc}"
+        ) from exc
+
+    if total_pages == 0:
+        raise WatermarkError("El archivo PDF no contiene ninguna página procesable.")
+    if total_pages > MAX_PDF_PAGES_TO_WATERMARK:
+        raise WatermarkError(
+            f"El documento PDF excede el número máximo permitido de páginas ({total_pages} > {MAX_PDF_PAGES_TO_WATERMARK})."
+        )
+
+    out_spooled = tempfile.SpooledTemporaryFile(max_size=max_in_memory)
+    try:
+        writer = pypdf.PdfWriter()
+        for page in reader.pages:
+            writer.add_page(page)
+        existing_meta = dict(reader.metadata or {})
+        forensic_meta = _prepare_forensic_metadata(
+            existing_meta=existing_meta,
+            recipient_email=recipient_email,
+            client_ip=client_ip,
+            timestamp_str=effective_timestamp,
+            doc_hash=doc_hash,
+        )
+        writer.add_metadata(forensic_meta)
+        writer.write(out_spooled)
+        out_spooled.seek(0)
+        return out_spooled
+    except (MemoryError, RecursionError) as exc:
+        out_spooled.close()
+        raise WatermarkError(
+            f"Fallo de recursos al procesar metadatos del PDF: {exc}"
+        ) from exc
+    except Exception as exc:
+        out_spooled.close()
+        if isinstance(exc, WatermarkError):
+            raise
         raise WatermarkError(
             f"Fallo al inyectar metadatos forenses: {exc}"
         ) from exc

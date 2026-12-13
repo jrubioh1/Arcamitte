@@ -550,8 +550,9 @@ class PasswordChangeCustomForm(forms.Form):
 class BatchImportForm(forms.Form):
     """
     Formulario para la importación masiva de Unidades Organizativas y Usuarios vía archivo JSON.
-    Diseñado para el Dashboard de Arcamitte con Tailwind CSS (sin Bootstrap ni /admin).
     """
+
+    MAX_BATCH_JSON_BYTES = 5 * 1024 * 1024  # 5 MB
 
     json_file = forms.FileField(
         label=_("Archivo JSON de aprovisionamiento"),
@@ -562,7 +563,7 @@ class BatchImportForm(forms.Form):
             }
         ),
         help_text=_(
-            "Seleccione un archivo con extensión .json estructurado conforme al esquema oficial (organizational_units y users)."
+            "Seleccione un archivo con extensión .json (máx. 5 MB) estructurado conforme al esquema oficial (organizational_units y users)."
         ),
     )
 
@@ -572,4 +573,8 @@ class BatchImportForm(forms.Form):
             raise ValidationError(_("Debe adjuntar un archivo JSON."))
         if not f.name.lower().endswith(".json"):
             raise ValidationError(_("El archivo debe tener extensión .json."))
+        if getattr(f, "size", 0) > self.MAX_BATCH_JSON_BYTES:
+            raise ValidationError(
+                _("El archivo JSON excede el tamaño máximo permitido de 5 MB.")
+            )
         return f

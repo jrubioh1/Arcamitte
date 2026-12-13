@@ -3,7 +3,12 @@ from __future__ import annotations
 from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
 from django.db import models
 
-from arcamitte.models import DocumentAccessLog, EncryptedDocument, OrganizationalUnit
+from arcamitte.models import (
+    DocumentAccessLog,
+    EncryptedDocument,
+    OrganizationalUnit,
+    UserUOMembership,
+)
 from arcamitte.permissions import is_global_admin
 
 UserLike = AbstractBaseUser | AnonymousUser | None
@@ -12,8 +17,11 @@ UserLike = AbstractBaseUser | AnonymousUser | None
 def get_scoped_audit_logs_for_user(
     user: UserLike,
 ) -> models.QuerySet[DocumentAccessLog]:
-    """Retorna los registros de auditoría visibles para el usuario con relaciones precargadas."""
-    if user is None or not user.is_authenticated:
+    """
+    Retorna los registros de auditoría visibles para el usuario con relaciones precargadas.
+    Solo Global Admins y roles ADMIN/AUDITOR de UO acceden a trazas de auditoría de UO.
+    """
+    if user is None or not user.is_authenticated or not getattr(user, "is_active", False):
         return DocumentAccessLog.objects.none()
 
     base_qs = DocumentAccessLog.objects.select_related(
@@ -22,15 +30,23 @@ def get_scoped_audit_logs_for_user(
     if is_global_admin(user):
         return base_qs.all()
 
-    user_uos = OrganizationalUnit.objects.filter(  # type: ignore[misc]
+    audited_uos = OrganizationalUnit.objects.filter(  # type: ignore[misc]
         memberships__user=user,
         memberships__is_active=True,
+        memberships__role__in=[
+            UserUOMembership.Role.ADMIN,
+            UserUOMembership.Role.AUDITOR,
+        ],
         is_active=True,
     ).distinct()
+    if not audited_uos.exists():
+        return DocumentAccessLog.objects.none()
+
     return base_qs.filter(
-        models.Q(origin_uo__in=user_uos)
-        | models.Q(target_uo__in=user_uos)
-        | models.Q(document__uploaded_by=user)
+        models.Q(origin_uo__in=audited_uos)
+        | models.Q(target_uo__in=audited_uos)
+        | models.Q(document__origin_uo__in=audited_uos)
+        | models.Q(document__target_uo__in=audited_uos)
     ).distinct()
 
 

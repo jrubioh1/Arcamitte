@@ -12,10 +12,14 @@ class Command(BaseCommand):
     def add_arguments(self, parser: Any) -> None:
         parser.add_argument("json_file", type=str, help="Ruta al archivo .json con las definiciones de UOs y usuarios.")
 
+    MAX_JSON_BYTES = 5 * 1024 * 1024  # 5 MB
+
     def handle(self, *args: Any, **options: Any) -> None:
         file_path = Path(options["json_file"])
-        if not file_path.exists():
-            raise CommandError(f"El archivo especificado no existe: {file_path}")
+        if not file_path.is_file():
+            raise CommandError(f"El archivo especificado no existe o no es un fichero regular: {file_path}")
+        if file_path.stat().st_size > self.MAX_JSON_BYTES:
+            raise CommandError("El archivo JSON excede el tamaño máximo permitido de 5 MB.")
 
         try:
             content = file_path.read_text(encoding="utf-8")
@@ -32,5 +36,4 @@ class Command(BaseCommand):
             for note in notes:
                 self.stdout.write(f"   - {note}")
         except Exception as exc:
-            self.stdout.write(self.style.ERROR(f"❌ Error durante la carga masiva: {exc}"))
-            sys.exit(1)
+            raise CommandError(f"Error durante la carga masiva: {exc}") from None

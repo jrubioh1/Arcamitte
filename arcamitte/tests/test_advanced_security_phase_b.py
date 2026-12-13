@@ -381,32 +381,46 @@ class AdvancedSecurityPhaseBTests(TestCase):
             build_rfc3161_request(b"corto")
 
     def test_verify_rfc3161_timestamp(self) -> None:
-        """Verifica la validación de una respuesta TimeStampResp ASN.1 DER."""
+        """Verifica la validación de una respuesta TimeStampResp ASN.1 DER con cadena CA de confianza."""
+        from arcamitte.tests.rfc3161_helpers import get_test_tsa_pki
+
+        _, _, _, trusted_ca_pem = get_test_tsa_pki()
         target_hash = bytes.fromhex("11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff")
         valid_tsr = _create_mock_tsr_bytes(target_hash, status=0)
 
-        # 1. Validación positiva
-        is_valid, msg = verify_rfc3161_timestamp(valid_tsr, target_hash)
-        self.assertTrue(is_valid)
+        # 1. Validación positiva (con CA de confianza)
+        is_valid, msg = verify_rfc3161_timestamp(
+            valid_tsr, target_hash, trusted_ca_pem=trusted_ca_pem
+        )
+        self.assertTrue(is_valid, msg)
 
         # 2. Validación negativa: discrepancia de hash (manipulación)
         tampered_hash = bytes.fromhex("0000000000000000000000000000000000000000000000000000000000000000")
-        is_valid, msg = verify_rfc3161_timestamp(valid_tsr, tampered_hash)
+        is_valid, msg = verify_rfc3161_timestamp(
+            valid_tsr, tampered_hash, trusted_ca_pem=trusted_ca_pem
+        )
         self.assertFalse(is_valid)
         self.assertIn("no coincide", msg)
 
         # 3. Validación negativa: estado rechazado por la TSA (status = 2)
         rejected_tsr = _create_mock_tsr_bytes(target_hash, status=2)
-        is_valid, msg = verify_rfc3161_timestamp(rejected_tsr, target_hash)
+        is_valid, msg = verify_rfc3161_timestamp(
+            rejected_tsr, target_hash, trusted_ca_pem=trusted_ca_pem
+        )
         self.assertFalse(is_valid)
         self.assertIn("rechazó", msg)
 
-    @patch("arcamitte.timestamping.urllib.request.urlopen")
-    @override_settings(ARCAMITTE_RFC3161_ENABLED=True)
-    def test_audit_export_receipt_with_rfc3161_timestamp(self, mock_urlopen: MagicMock) -> None:
+    @patch("arcamitte.timestamping.urllib.request.build_opener")
+    def test_audit_export_receipt_with_rfc3161_timestamp(self, mock_build_opener: MagicMock) -> None:
         """Verifica que al generar una exportación de auditoría se ancla el sello RFC 3161 en el recibo."""
+        import os
+        import tempfile
+        from arcamitte.tests.rfc3161_helpers import get_test_tsa_pki
+
+        _, _, _, trusted_ca_pem = get_test_tsa_pki()
+
         # Simulamos respuesta TSA con firma CMS real y el nonce de la petición
-        def mock_response(req, timeout=10):
+        def mock_open(req, timeout=10):
             hash_bytes, req_nonce = extract_hash_and_nonce_from_tsq(req.data)
             resp = MagicMock()
             resp.read.return_value = _create_mock_tsr_bytes(
@@ -415,7 +429,9 @@ class AdvancedSecurityPhaseBTests(TestCase):
             resp.__enter__.return_value = resp
             return resp
 
-        mock_urlopen.side_effect = mock_response
+        mock_opener = MagicMock()
+        mock_opener.open.side_effect = mock_open
+        mock_build_opener.return_value = mock_opener
 
         # Crear registros de prueba
         DocumentAccessLog.objects.create(
@@ -424,23 +440,35 @@ class AdvancedSecurityPhaseBTests(TestCase):
             details="Registro de auditoría de prueba",
         )
 
-        csv_bytes, receipt = create_certified_audit_export(
-            user=self.user,
-            queryset=DocumentAccessLog.objects.all(),
-            reason="Inspección judicial oficial",
-            client_ip="192.0.2.1",
-        )
+        with tempfile.NamedTemporaryFile(suffix=".pem", delete=False) as ca_file:
+            ca_file.write(trusted_ca_pem)
+            ca_bundle_path = ca_file.name
 
-        self.assertIsNotNone(receipt.timestamp_token)
-        self.assertTrue(len(receipt.timestamp_token) > 0)
-        self.assertEqual(receipt.timestamp_authority, "https://timestamp.digicert.com")
+        try:
+            with override_settings(
+                ARCAMITTE_RFC3161_ENABLED=True,
+                ARCAMITTE_RFC3161_CA_BUNDLE=ca_bundle_path,
+            ):
+                csv_bytes, receipt = create_certified_audit_export(
+                    user=self.user,
+                    queryset=DocumentAccessLog.objects.all(),
+                    reason="Inspección judicial oficial",
+                    client_ip="192.0.2.1",
+                )
 
-        # Verificar que el servicio verify_export_receipt convalida el sello RFC 3161
-        verification = verify_export_receipt(receipt.receipt_id, file_bytes=csv_bytes)
-        self.assertTrue(verification["found"])
-        self.assertTrue(verification["is_valid"])
-        self.assertTrue(verification["timestamp_verification"]["has_timestamp"])
-        self.assertTrue(verification["timestamp_verification"]["is_valid"])
+                self.assertIsNotNone(receipt.timestamp_token)
+                self.assertTrue(len(receipt.timestamp_token) > 0)
+                self.assertEqual(receipt.timestamp_authority, "https://timestamp.digicert.com")
+
+                # Verificar que el servicio verify_export_receipt convalida el sello RFC 3161 con CA real
+                verification = verify_export_receipt(receipt.receipt_id, file_bytes=csv_bytes)
+                self.assertTrue(verification["found"])
+                self.assertTrue(verification["is_valid"])
+                self.assertTrue(verification["timestamp_verification"]["has_timestamp"])
+                self.assertTrue(verification["timestamp_verification"]["is_valid"])
+        finally:
+            if os.path.exists(ca_bundle_path):
+                os.remove(ca_bundle_path)
 
     def test_audit_receipt_tsr_download_view(self) -> None:
         """Verifica que la vista de descarga .tsr entrega el archivo binario DER con MIME correcto."""

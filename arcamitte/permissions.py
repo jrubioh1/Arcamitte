@@ -18,10 +18,10 @@ UserLike = AbstractBaseUser | AnonymousUser | None
 def is_global_admin(user: UserLike) -> bool:
     """
     Comprueba si el usuario tiene el rol de Administrador Global de Seguridad de Arcamitte.
-    Evaluado exclusivamente sobre el perfil institucional (UserProfile.is_global_admin),
-    completamente desacoplado de las marcas internas de Django (is_staff / is_superuser).
+    Evaluado exclusivamente sobre el perfil institucional (UserProfile.is_global_admin)
+    y exigiendo que la cuenta permanezca activa (is_active=True).
     """
-    if user is None or not user.is_authenticated:
+    if user is None or not user.is_authenticated or not getattr(user, "is_active", False):
         return False
     profile = getattr(user, "arcamitte_profile", None)
     return bool(profile and getattr(profile, "is_global_admin", False))
@@ -30,11 +30,13 @@ def is_global_admin(user: UserLike) -> bool:
 def _has_uo_role(
     user: UserLike, role: str, uo: Optional[OrganizationalUnit] = None
 ) -> bool:
-    if user is None or not user.is_authenticated:
+    if user is None or not user.is_authenticated or not getattr(user, "is_active", False):
         return False
     if is_global_admin(user):
         return True
-    qs = UserUOMembership.objects.filter(user=user, is_active=True, role=role)  # type: ignore[misc]
+    qs = UserUOMembership.objects.filter(  # type: ignore[misc]
+        user=user, is_active=True, uo__is_active=True, role=role
+    )
     if uo is not None:
         qs = qs.filter(uo=uo)
     return qs.exists()
@@ -74,23 +76,27 @@ def can_manage_uo_members(
 
 def can_view_document(user: UserLike, document: EncryptedDocument) -> bool:
     """Fuente única de verdad: determina si el usuario puede consultar un asiento documental."""
-    if user is None or not user.is_authenticated:
+    if user is None or not user.is_authenticated or not getattr(user, "is_active", False):
         return False
     if is_global_admin(user):
         return True
-    if document.uploaded_by_id and document.uploaded_by_id == getattr(user, "id", None):
+    if (
+        document.origin_uo_id is None
+        and document.uploaded_by_id
+        and document.uploaded_by_id == getattr(user, "id", None)
+    ):
         return True
     uo_ids = [uid for uid in (document.origin_uo_id, document.target_uo_id) if uid is not None]
     if not uo_ids:
         return False
     return UserUOMembership.objects.filter(  # type: ignore[misc]
-        user=user, uo_id__in=uo_ids, is_active=True
+        user=user, uo_id__in=uo_ids, is_active=True, uo__is_active=True
     ).exists()
 
 
 def can_burn_download(user: UserLike, document: EncryptedDocument) -> bool:
     """Determina si el usuario puede descargar y clausurar destructivamente un asiento."""
-    if user is None or not user.is_authenticated:
+    if user is None or not user.is_authenticated or not getattr(user, "is_active", False):
         return False
     if is_global_admin(user):
         return True
@@ -111,21 +117,21 @@ def can_terminate_document(user: UserLike, document: EncryptedDocument) -> bool:
 
 def can_audit_download(user: UserLike, document: EncryptedDocument) -> bool:
     """Determina si el usuario puede realizar descargas de auditoría administrativa preservada."""
-    if user is None or not user.is_authenticated:
+    if user is None or not user.is_authenticated or not getattr(user, "is_active", False):
         return False
     if is_global_admin(user):
         return True
-    origin_uo = document.origin_uo
-    target_uo = document.target_uo
-    if origin_uo is not None and (
-        is_uo_auditor(user, origin_uo) or is_uo_admin(user, origin_uo)
-    ):
-        return True
-    if target_uo is not None and (
-        is_uo_auditor(user, target_uo) or is_uo_admin(user, target_uo)
-    ):
-        return True
-    if origin_uo is None:
+    uo_ids = [uid for uid in (document.origin_uo_id, document.target_uo_id) if uid is not None]
+    if uo_ids:
+        if UserUOMembership.objects.filter(  # type: ignore[misc]
+            user=user,
+            uo_id__in=uo_ids,
+            is_active=True,
+            uo__is_active=True,
+            role__in=[UserUOMembership.Role.ADMIN, UserUOMembership.Role.AUDITOR],
+        ).exists():
+            return True
+    if document.origin_uo_id is None:
         return bool(
             document.uploaded_by_id
             and document.uploaded_by_id == getattr(user, "id", None)

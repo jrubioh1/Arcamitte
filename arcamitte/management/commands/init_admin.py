@@ -106,6 +106,21 @@ class Command(BaseCommand):
                 password = p1
                 break
 
+        from arcamitte.models import DocumentAccessLog
+        from arcamitte.services import record_audit_log
+        from arcamitte.validators import validate_safe_email
+
+        try:
+            email = validate_safe_email(email)
+        except ValidationError as exc:
+            raise CommandError(f"Correo electrónico inválido: {'; '.join(exc.messages)}") from None
+
+        # Validar política corporativa de contraseña en TODOS los modos (incl. --password y env var)
+        try:
+            validate_password(password)
+        except ValidationError as exc:
+            raise CommandError(f"La contraseña no cumple la política de seguridad: {'; '.join(exc.messages)}") from None
+
         # Crear o actualizar el usuario desacoplado de Django Admin
         user, created = User.objects.get_or_create(
             username=username,
@@ -125,9 +140,19 @@ class Command(BaseCommand):
 
         profile = get_or_create_user_profile(user)
         profile.is_global_admin = True
-        profile.must_change_password = False
+        profile.must_change_password = bool(gen_pass)
         profile.save(update_fields=["is_global_admin", "must_change_password"])
         record_password_change(user, password)
+        record_audit_log(
+            document=None,
+            action=DocumentAccessLog.Action.USUARIO_MODIFICADO,
+            email=email,
+            details={
+                "evento": "init_admin_ejecutado",
+                "username": username,
+                "created": created,
+            },
+        )
 
         status_msg = "creado exitosamente" if created else "actualizado exitosamente"
         self.stdout.write(

@@ -126,7 +126,7 @@ Arcamitte proporciona tres interfaces diseñadas para distintos propósitos oper
 
 | Interfaz | Ruta | Descripción |
 | :--- | :--- | :--- |
-| **Bespoke Cyber-Ops Dashboard** | `/dashboard/` | Panel de control moderno en tema oscuro (Tailwind CSS + Flowbite + Arcamitte Design System), estadísticas de custodia, subida de documentos, gestión de UOs, usuarios, directivas 2FA, auditoría y tokens de API. |
+| **Bespoke Cyber-Ops Dashboard** | `/dashboard/` | Panel de control moderno en tema oscuro/claro (*Arcamitte Design System* CSS nativo sin dependencias externas de Tailwind), estadísticas de custodia, subida de documentos, gestión de UOs, usuarios, directivas 2FA (TOTP HMAC-SHA256), auditoría y tokens de API. El panel nativo `/admin/` de Django permanece deshabilitado por defecto (`ARCAMITTE_ENABLE_DJANGO_ADMIN=false`). |
 | **Portal Público de Canje** | `/arcamitte/solicitar/` | Pasarela ligera y adaptada a móviles para que los destinatarios soliciten su OTP e introduzcan su código para descargar el archivo. |
 | **Machine-to-Machine REST API** | `/api/v1/` | Endpoints seguros para automatizaciones con autenticación por encabezado `X-API-Key: arca_live_...`. |
 
@@ -209,7 +209,7 @@ Acceda a:
 
 ## 8. Despliegue en Producción (Docker CIS Hardened + Compose)
 
-Arcamitte incluye un [`Dockerfile`](Dockerfile) multi-stage endurecido (usuario no-root UID `10001`, sistema de archivos de solo lectura, `HEALTHCHECK` nativo) y un [`docker-compose.yml`](docker-compose.yml) listo para producción con **PostgreSQL 16**, **Redis 7** (caché/throttling/IPBan multi-worker) y perfiles opcionales para **MinIO/S3** (`--profile s3`) y **ClamAV** (`--profile av`):
+Arcamitte incluye un [`Dockerfile`](Dockerfile) multi-stage endurecido (usuario no-root UID `10001`, sistema de archivos de solo lectura, `HEALTHCHECK` nativo) y un [`docker-compose.yml`](docker-compose.yml) listo para producción con **PostgreSQL 16**, **Redis 7** (caché/throttling/IPBan multi-worker), servicio dedicado **`worker`** (drenaje del Outbox transaccional cifrado para SMTP/SIEM y tareas periódicas de caducidad/purga) y perfiles opcionales para **MinIO/S3** (`--profile s3`) y **ClamAV** (`--profile av`):
 
 ```bash
 cp .env.example .env
@@ -227,7 +227,8 @@ docker compose --profile s3 --profile av up -d --build
 - **Sanitización Física + Crypto-Shredding:** Sobrescritura NIST SP 800-88 en local y destrucción irreversible de `encrypted_dek` en BD para cualquier storage (local o S3/MinIO).
 - **Concurrencia y Auditoría Inmutable:** Bloqueos `select_for_update()` en canje OTP y en cabeza de cadena (`AuditChainHead`) para prevenir bifurcaciones de hash chaining; verificación streaming desde génesis.
 - **API M2M Zero-Trust:** Validación estricta de `scopes`, IP allowlist CIDR opcional y `APITokenRateThrottle` compartido vía Redis.
-- **Hardening Perimetral y Fail-Secure:** `DEBUG=False` por defecto, validación obligatoria de `SECRET_KEY`, `ALLOWED_HOSTS`, `ARCAMITTE_FERNET_KEYS` y `ARCAMITTE_BASE_URL` HTTPS; cabeceras `CSP`, `Permissions-Policy`, `HSTS`, `CORP`; marca de agua PDF en modo fail-closed antes del burn; verificación criptográfica CMS/PKCS#7 en RFC 3161.
+- **Outbox Transaccional y Scheduler Integrado:** Los envíos SMTP y webhooks SIEM se persisten cifrados con `MultiFernet` en PostgreSQL (`OutboundJob`) dentro de la misma transacción y se despachan de forma resiliente con reintentos exponenciales desde el contenedor `worker` (`manage.py run_outbox_worker`), que también ejecuta periódicamente `close_expired_documents` y `purge_expired_tokens`.
+- **Hardening Perimetral y Fail-Secure:** `DEBUG=False` y `/admin/` deshabilitado por defecto, validación obligatoria de `SECRET_KEY`, `ALLOWED_HOSTS`, `ARCAMITTE_FERNET_KEYS`, `ARCAMITTE_RFC3161_CA_BUNDLE` (si RFC 3161 está activo) y `ARCAMITTE_BASE_URL` HTTPS; cabeceras `CSP` con nonce por petición, `Permissions-Policy`, `HSTS`, `CORP`; marca de agua PDF en streaming en modo fail-closed antes del burn; verificación estricta de cadena X.509 y EKU `TIME_STAMPING` en RFC 3161.
 - **Endurecimiento de Contenedores (CIS Docker Benchmark):** `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs` noexec/nosuid, límites de RAM/CPU/PIDs y red interna aislada (`arcamitte_internal`).
 
 ### Caché Multi-Worker y Uso de Redis (Docker vs. Local / Sin Docker)
@@ -287,7 +288,7 @@ curl -X GET http://127.0.0.1:8000/api/v1/documents/c5f590b2b80041d8e1f5f3e9c68c3
 
 ## 10. Verificación de Seguridad y Pruebas Unitarias
 
-La suite de pruebas incluye **211 tests automatizados** con verificación rigurosa de controles de seguridad, validación de formatos mágicos, sanitización NIST SP 800-88, aislamiento de mallas UO, ciclo de vida de usuarios/contraseñas, gobernanza jerárquica, defensas anti-fuerza bruta, autenticación multifactor 2FA (TOTP con HMAC-SHA256), control de secuestro de sesiones (Session Hijacking), rotación dinámica de claves maestras, marcas de agua forenses invisibles en metadatos y telemetría SIEM:
+La suite de pruebas incluye **254 tests automatizados** con verificación rigurosa de controles de seguridad, validación de formatos mágicos, sanitización NIST SP 800-88, aislamiento de mallas UO, Outbox transaccional cifrado, ciclo de vida de usuarios/contraseñas, gobernanza jerárquica, defensas anti-fuerza bruta, autenticación multifactor 2FA (TOTP con HMAC-SHA256 y anti-replay), control de secuestro de sesiones (Session Hijacking), rotación dinámica de claves maestras, marcas de agua forenses invisibles en metadatos y telemetría SIEM:
 
 ```bash
 poetry run pytest -v
@@ -295,7 +296,7 @@ poetry run pytest -v
 
 Resultado verificado:
 ```text
-============================= 211 passed in 92.69s =============================
+============================= 254 passed, 13 subtests passed =============================
 ```
 
 ### Casos de Prueba Avanzados y Escenarios de Abuso (Adversarial Testing)

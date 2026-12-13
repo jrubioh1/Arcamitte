@@ -13,7 +13,7 @@
 
 <div class="row">
 	<div class="col-12 col-xl-10 mx-auto">
-		<div class="card shadow-sm border-0">
+		<div class="card shadow-sm">
 			<div class="card-header bg-transparent border-bottom">
 				<h2 class="h5 card-title mb-0">{% trans "Datos del Asiento Criptográfico" %}</h2>
 			</div>
@@ -45,7 +45,7 @@
 							       name="original_file"
 							       class="visually-hidden"
 							       required
-							       accept=".pdf,.docx,.xlsx,.pptx,.odt,.ods,.odp,.doc,.xls,.ppt"
+							       accept=".pdf,.docx,.xlsx,.pptx,.odt,.ods,.odp,.odg,.doc,.xls,.ppt"
 							       aria-describedby="uploadFileHelp uploadFileStatus">
 							<label for="id_original_file" class="arca-dropzone-label">
 								<i data-feather="upload-cloud" style="width:28px;height:28px;" class="text-primary" aria-hidden="true"></i>
@@ -206,10 +206,10 @@
 <!-- Diálogo nativo de confirmación para Asiento Personal Privado -->
 <dialog class="arca-dialog" id="personalSeatConfirmModal" aria-labelledby="personalSeatConfirmModalLabel" closedby="closerequest">
 	<div class="modal-header bg-light border-bottom">
-		<h1 class="modal-title d-flex align-items-center gap-2 text-dark fs-6 fw-bold" id="personalSeatConfirmModalLabel">
+		<h2 class="modal-title d-flex align-items-center gap-2 text-dark fs-6 fw-bold" id="personalSeatConfirmModalLabel">
 			<i data-feather="user-check" style="width:18px;height:18px;" class="text-primary" aria-hidden="true"></i>
 			{% trans "Confirmación: Asiento Personal Privado" %}
-		</h1>
+		</h2>
 		<button type="button" class="btn-close" data-dialog-close aria-label="{% trans 'Cerrar diálogo' %}"></button>
 	</div>
 	<div class="modal-body p-4">
@@ -239,7 +239,7 @@
 </dialog>
 
 {{ allowed_emails_list|json_script:"initial-emails-data" }}
-<script>
+<script nonce="{{ csp_nonce }}">
 document.addEventListener("DOMContentLoaded", function() {
 	const originSelect = document.getElementById("id_origin_uo");
 	const targetSelect = document.getElementById("id_target_uo");
@@ -530,13 +530,13 @@ document.addEventListener("DOMContentLoaded", function() {
 	});
 
 	async function loadUOMembers() {
-		const targetVal = targetSelect ? targetSelect.value : "";
-		const originVal = originSelect ? originSelect.value : "";
-		const selectedUoId = targetVal || originVal;
-		const uoRoleLabel = targetVal ? "{% trans 'Personal de la UO Receptora:' %}" : "{% trans 'Personal de la UO Emisora:' %}";
+		const selectedUoId = targetSelect ? targetSelect.value : "";
+		const uoRoleLabel = "{% trans 'Personal de la UO Receptora:' %}";
 
 		if (!selectedUoId) {
 			staffBox.hidden = true;
+			staffList.textContent = "";
+			mailboxContainer.hidden = true;
 			currentStaffMembers = [];
 			currentMailboxEmail = "";
 			return;
@@ -584,7 +584,6 @@ document.addEventListener("DOMContentLoaded", function() {
 	}
 
 	if (targetSelect) targetSelect.addEventListener("change", loadUOMembers);
-	if (originSelect) originSelect.addEventListener("change", loadUOMembers);
 
 	btnSelectAll.addEventListener("click", function() {
 		document.querySelectorAll(".uo-staff-cb").forEach(function(cb) {
@@ -651,7 +650,7 @@ document.addEventListener("DOMContentLoaded", function() {
 		}
 	}
 
-	if ((targetSelect && targetSelect.value) || (originSelect && originSelect.value)) {
+	if (targetSelect && targetSelect.value) {
 		loadUOMembers();
 	}
 });

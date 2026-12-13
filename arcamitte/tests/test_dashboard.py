@@ -460,7 +460,27 @@ class DashboardTestCase(TestCase):
         prev_logs_count = DocumentAccessLog.objects.filter(document=doc).count()
         self.assertGreaterEqual(prev_logs_count, 1)
 
-        # 2. Segunda subida con el mismo archivo exacto (mismo hash SHA-256) y nuevos destinatarios
+        # 2. Segunda subida por un OPERADOR sobre asiento ya consumido: bloqueada (solo Admin UO o Global Admin)
+        second_pdf_op = SimpleUploadedFile(
+            "expediente_reapertura.pdf",
+            sample_pdf_bytes,
+            content_type="application/pdf",
+        )
+        post_data_op = {
+            "original_file": second_pdf_op,
+            "origin_uo": self.uo_security.id,
+            "target_uo": self.uo_legal.id,
+            "allowed_emails": "nuevo_destinatario_1@empresa.com",
+            "description": "Intento de operador sobre asiento consumido",
+            "burn_policy": EncryptedDocument.BurnPolicy.ALL_RECIPIENTS,
+        }
+        resp_op_blocked = self.client.post(
+            reverse("dashboard:document_upload"), post_data_op, follow=True
+        )
+        self.assertEqual(resp_op_blocked.status_code, 400)
+
+        # 3. Segunda subida por el Administrador de la UO emisora (o Global Admin): reactiva con éxito
+        self.client.force_login(self.admin_user)
         second_pdf = SimpleUploadedFile(
             "expediente_reapertura.pdf",
             sample_pdf_bytes,
@@ -1076,16 +1096,39 @@ class DashboardTestCase(TestCase):
         self.assertEqual(resp_get.status_code, 200)
         self.assertContains(resp_get, "Restablecer Contraseña")
 
-        # 2. POST con email existente
+        # 2. POST con email existente: NO sobrescribe contraseña prematuramente (anti-DoS),
+        # sino que envía enlace firmado de un solo uso por correo.
+        from django.core import mail
+        import re
+
+        mail.outbox.clear()
+        old_password_hash = self.operator_user.password
         resp_post = self.client.post(
             reverse("dashboard:password_reset_request"),
             {"identity": self.operator_user.email},
             follow=True,
         )
         self.assertEqual(resp_post.status_code, 200)
-        profile = get_or_create_user_profile(self.operator_user)
-        profile.refresh_from_db()
-        self.assertTrue(profile.must_change_password)
+        self.operator_user.refresh_from_db()
+        self.assertEqual(self.operator_user.password, old_password_hash)
+
+        self.assertEqual(len(mail.outbox), 1)
+        match = re.search(r"(/dashboard/restablecer-password/[^\s]+)", mail.outbox[0].body)
+        self.assertIsNotNone(match)
+        confirm_url = match.group(1)
+
+        # 3. Confirmar el enlace firmado y establecer una nueva contraseña robusta
+        resp_confirm = self.client.post(
+            confirm_url,
+            {
+                "new_password": "ResetStrong#Pass2026!",
+                "confirm_password": "ResetStrong#Pass2026!",
+            },
+            follow=True,
+        )
+        self.assertEqual(resp_confirm.status_code, 200)
+        self.operator_user.refresh_from_db()
+        self.assertTrue(self.operator_user.check_password("ResetStrong#Pass2026!"))
 
     def test_django_admin_links_completely_removed_from_ui(self) -> None:
         """Verifica que ningún enlace a Django Admin (/admin/) exista en la interfaz de usuario."""
@@ -1504,7 +1547,7 @@ class DashboardTestCase(TestCase):
             UserUOMembership.objects.filter(user=worker, uo=self.uo_legal).exists()
         )
         self.assertContains(
-            resp_add_blocked, "ya se encuentra asignado a la Unidad Organizativa"
+            resp_add_blocked, "ya se encuentra asignado a otra Unidad Organizativa"
         )
         self.assertContains(resp_add_blocked, "Debe ser desvinculado previamente")
 
@@ -1640,13 +1683,12 @@ class DashboardTestCase(TestCase):
         self.assertFalse(resp_detail.context["can_audit_download"])
         self.assertNotContains(resp_detail, "Descargar copia de auditoría")
 
-        # 2. Si intenta forzar la descarga de auditoría vía URL, debe ser denegado y redirigido
+        # 2. Si intenta forzar la descarga de auditoría vía URL, debe ser denegado con 403 antes de descifrar
         audit_download_url = reverse(
             "dashboard:document_audit_download", kwargs={"file_hash": doc.file_hash}
         )
-        resp_download = self.client.get(audit_download_url, follow=True)
-        self.assertEqual(resp_download.status_code, 200)
-        self.assertContains(resp_download, "No tiene permisos de auditoría")
+        resp_download = self.client.get(audit_download_url)
+        self.assertEqual(resp_download.status_code, 403)
 
     def test_physical_file_missing_auto_closes_asiento_with_vicisitud(self) -> None:
         """Verifica que si el archivo físico en disco no existe, el asiento se clausura automáticamente con vicisitud."""
@@ -1834,12 +1876,12 @@ class DashboardTestCase(TestCase):
         resp_detail = self.client.get(detail_url)
         self.assertEqual(resp_detail.status_code, 403)
 
-        # 3. El auditor NO puede realizar la descarga de auditoría de UO ajena
+        # 3. El auditor NO puede realizar la descarga de auditoría de UO ajena (403 PermissionDenied)
         audit_download_url = reverse(
             "dashboard:document_audit_download", kwargs={"file_hash": doc.file_hash}
         )
         resp_download = self.client.get(audit_download_url)
-        self.assertEqual(resp_download.status_code, 302)
+        self.assertEqual(resp_download.status_code, 403)
 
     def test_password_policy_enforcement_and_no_reuse(self) -> None:
         """

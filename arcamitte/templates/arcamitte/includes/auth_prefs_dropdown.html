@@ -1,0 +1,19 @@
+{% load i18n %}
+<div class="dropdown">
+	<button class="btn btn-sm btn-light border rounded-pill dropdown-toggle d-inline-flex align-items-center gap-1 px-3 py-1"
+			type="button"
+			id="{{ dropdown_btn_id|default:'authPrefsBtn' }}"
+			data-arca-toggle="dropdown"
+			aria-expanded="false"
+			aria-haspopup="menu"
+			aria-label="{% trans 'Preferencias' %}"
+			title="{% trans 'Preferencias' %}">
+		<i data-feather="sliders" style="width:14px;height:14px;" aria-hidden="true"></i>
+		<span class="small fw-semibold">{{ LANGUAGE_CODE|default:'es'|slice:':2'|upper }}</span>
+	</button>
+	<div class="dropdown-menu dropdown-menu-end shadow arca-dropdown-prefs"
+		 aria-labelledby="{{ dropdown_btn_id|default:'authPrefsBtn' }}"
+		 style="z-index: 1060; min-width: 268px;">
+		{% include "arcamitte/includes/preferences_controls.html" with lang_select_id=lang_select_id|default:"authLangSelect" %}
+	</div>
+</div>

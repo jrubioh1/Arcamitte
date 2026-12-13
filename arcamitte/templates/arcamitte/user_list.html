@@ -12,7 +12,7 @@
 		</p>
 	</div>
 	{% if can_create_user %}
-		<div class="d-flex align-items-center gap-2">
+		<div class="d-flex flex-wrap align-items-center gap-2">
 			{% if is_global_admin %}
 			<a href="{% url 'dashboard:batch_import' %}" class="btn btn-outline-primary d-flex align-items-center gap-1 shadow-sm">
 				<i data-feather="upload-cloud" style="width:16px;height:16px;"></i>
@@ -27,7 +27,7 @@
 	{% endif %}
 </div>
 
-<div class="card shadow-sm border-0">
+<div class="card shadow-sm">
 	<div class="card-body p-3 border-bottom">
 		<search>
 			<div class="input-group input-group-sm" style="max-width: 420px;">

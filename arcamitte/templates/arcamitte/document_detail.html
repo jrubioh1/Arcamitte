@@ -6,23 +6,23 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
 	<div>
-		<h1 class="h3 fw-bold mb-1 d-flex align-items-center gap-2">
+		<h1 class="h3 fw-bold mb-1 d-flex align-items-center flex-wrap gap-2">
 			<span>{{ doc.original_filename }}</span>
 			{% if doc.is_consumed %}
-				<span class="badge bg-secondary fs-6">{% trans "Consumido" %}</span>
+				<span class="arca-status-pill is-consumed"><span class="arca-status-dot" aria-hidden="true"></span>{% trans "Consumido" %}</span>
 			{% elif doc.is_expired %}
-				<span class="badge bg-danger fs-6">{% trans "Caducado" %}</span>
+				<span class="arca-status-pill is-expired"><span class="arca-status-dot" aria-hidden="true"></span>{% trans "Caducado" %}</span>
 			{% elif doc.is_active %}
-				<span class="badge bg-success fs-6">{% trans "Activo" %}</span>
+				<span class="arca-status-pill is-active"><span class="arca-status-dot" aria-hidden="true"></span>{% trans "Activo" %}</span>
 			{% else %}
-				<span class="badge bg-warning text-dark fs-6">{% trans "Inactivo" %}</span>
+				<span class="arca-status-pill is-inactive"><span class="arca-status-dot" aria-hidden="true"></span>{% trans "Inactivo" %}</span>
 			{% endif %}
 		</h1>
 		<div class="text-muted small font-mono">
 			{{ doc.file_hash }}
 		</div>
 	</div>
-	<div class="d-flex gap-2">
+	<div class="d-flex flex-wrap gap-2">
 		<a href="{% url 'dashboard:document_list' %}" class="btn btn-outline-secondary">
 			&larr; {% trans "Volver al listado" %}
 		</a>
@@ -273,7 +273,7 @@
 {% if can_terminate and not doc.is_consumed and doc.encrypted_file %}
 <div class="modal fade" id="downloadAndBurnModal" tabindex="-1" aria-labelledby="downloadAndBurnModalLabel" aria-hidden="true">
 	<div class="modal-dialog">
-		<div class="modal-content border-0 shadow">
+		<div class="modal-content shadow">
 			<form method="post" action="{% url 'dashboard:document_download_and_burn' doc.file_hash %}" data-download-modal-form="1">
 				{% csrf_token %}
 				<div class="modal-header bg-danger text-white">

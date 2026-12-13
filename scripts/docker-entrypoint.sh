@@ -52,8 +52,13 @@ if [[ "${ARCAMITTE_RUN_MIGRATIONS:-false}" == "true" ]]; then
     python manage.py migrate --noinput
 fi
 
-# Validación de arranque Django antes de aceptar tráfico
+# Validación de arranque Django antes de aceptar tráfico o iniciar worker
 python manage.py check --deploy --fail-level ERROR
+
+# Si se pasa un comando explícito (ej. worker outbox/scheduler), ejecutarlo tras esperar BD/Redis
+if [[ "$#" -gt 0 ]]; then
+    exec "$@"
+fi
 
 exec python -m gunicorn config.wsgi:application \
     --bind "0.0.0.0:${PORT:-8000}" \

@@ -85,22 +85,24 @@ def generate_totp_code(
     return f"{code:0{digits}d}"
 
 
-def verify_totp_code(
+def verify_totp_code_with_counter(
     secret: str,
     code: str,
     window: int = 1,
     interval: int = 30,
     timestamp: int | None = None,
-) -> bool:
+) -> Tuple[bool, int | None]:
     """
-    Verifica un código TOTP en tiempo constante contra una ventana de deriva (por defecto +/- 1 intervalo).
+    Verifica un código TOTP en tiempo constante contra una ventana de deriva
+    (por defecto +/- 1 intervalo) y retorna (es_valido, contador_aceptado) para
+    permitir protección anti-replay conforme a RFC 6238 §5.2.
     """
     if not secret or not code:
-        return False
+        return False, None
 
     clean_code = code.strip().replace(" ", "").replace("-", "")
     if len(clean_code) not in (6, 8) or not clean_code.isdigit():
-        return False
+        return False, None
 
     current_time = int(time.time()) if timestamp is None else timestamp
     current_counter = current_time // interval
@@ -108,7 +110,7 @@ def verify_totp_code(
     try:
         key_bytes = _normalize_b32_secret(secret)
     except Exception:
-        return False
+        return False, None
 
     digits = len(clean_code)
     modulo = 10**digits
@@ -124,9 +126,29 @@ def verify_totp_code(
         candidate = f"{(truncated_hash % modulo):0{digits}d}"
 
         if hmac.compare_digest(candidate, clean_code):
-            return True
+            return True, counter
 
-    return False
+    return False, None
+
+
+def verify_totp_code(
+    secret: str,
+    code: str,
+    window: int = 1,
+    interval: int = 30,
+    timestamp: int | None = None,
+) -> bool:
+    """
+    Verifica un código TOTP en tiempo constante contra una ventana de deriva (por defecto +/- 1 intervalo).
+    """
+    is_valid, _ = verify_totp_code_with_counter(
+        secret=secret,
+        code=code,
+        window=window,
+        interval=interval,
+        timestamp=timestamp,
+    )
+    return is_valid
 
 
 def normalize_scratch_code(code: str) -> str:
@@ -135,24 +157,46 @@ def normalize_scratch_code(code: str) -> str:
 
 
 def hash_scratch_code(code: str) -> str:
-    """Calcula el hash SHA-256 seguro de un código de rescate normalizado."""
+    """
+    Calcula un hash salteado PBKDF2-SHA256 seguro de un código de rescate normalizado
+    (protege frente a fuerza bruta offline en GPU ante una fuga de base de datos).
+    """
+    from django.contrib.auth.hashers import make_password
+
     clean = normalize_scratch_code(code)
-    return hashlib.sha256(clean.encode("utf-8")).hexdigest()
+    return make_password(clean)
+
+
+def verify_scratch_code(candidate_code: str, stored_hash: str) -> bool:
+    """
+    Verifica un código de rescate contra su hash almacenado en tiempo constante.
+    Soporta hashes salteados PBKDF2/Django (formato actual) y hashes hex SHA-256 heredados.
+    """
+    from django.contrib.auth.hashers import check_password
+
+    clean = normalize_scratch_code(candidate_code)
+    if not clean or not stored_hash:
+        return False
+    if "$" in stored_hash:
+        return bool(check_password(clean, stored_hash))
+    # Compatibilidad con hashes SHA-256 heredados de 64 caracteres hex
+    legacy_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
+    return hmac.compare_digest(legacy_hash, stored_hash)
 
 
 def generate_scratch_codes(count: int = 8) -> Tuple[list[str], list[str]]:
     """
-    Genera códigos de rescate unívocos para recuperación de emergencia en formato XXXX-XXXX.
-    Retorna una tupla: (códigos_en_claro_para_el_usuario, hashes_sha256_para_base_de_datos).
+    Genera códigos de rescate unívocos de 80 bits de entropía (32^16) en formato
+    XXXX-XXXX-XXXX-XXXX.
+    Retorna una tupla: (códigos_en_claro_para_el_usuario, hashes_salteados_para_bd).
     """
     alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"  # Excluye 0, O, 1, I para evitar ambigüedades
     plain_codes: list[str] = []
     hashed_codes: list[str] = []
 
     for _ in range(count):
-        part1 = "".join(secrets.choice(alphabet) for _ in range(4))
-        part2 = "".join(secrets.choice(alphabet) for _ in range(4))
-        code_str = f"{part1}-{part2}"
+        groups = ["".join(secrets.choice(alphabet) for _ in range(4)) for _ in range(4)]
+        code_str = "-".join(groups)
         plain_codes.append(code_str)
         hashed_codes.append(hash_scratch_code(code_str))
 

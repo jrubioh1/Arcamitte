@@ -5,6 +5,7 @@ import json
 import logging
 from typing import Any
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model, update_session_auth_hash
 from django.contrib.auth import views as auth_views
@@ -41,10 +42,13 @@ from arcamitte.models import (
     get_or_create_user_profile,
 )
 from arcamitte.permissions import (
+    can_audit_download,
+    can_burn_download,
     can_manage_api_tokens,
     can_manage_security_perimeter,
     is_global_admin,
     is_uo_admin,
+    is_uo_auditor,
 )
 from arcamitte.security_utils import (
     redirect_to_next_or_default,
@@ -129,9 +133,12 @@ class DashboardLoginView(auth_views.LoginView):
     lockout_seconds = 300
 
     def _get_bf_cache_key(self, request: HttpRequest) -> str:
+        import hashlib
+
         client_ip = get_client_ip(request) or "unknown"
         username = (request.POST.get("username") or "").strip().lower()
-        return f"arcamitte_login_bf_{client_ip}_{username}"
+        user_digest = hashlib.sha256(username.encode("utf-8")).hexdigest()[:24]
+        return f"arcamitte_login_bf_{client_ip}_{user_digest}"
 
     def post(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         username = (request.POST.get("username") or "").strip()
@@ -180,8 +187,13 @@ class DashboardLoginView(auth_views.LoginView):
 
     def form_invalid(self, form: Any) -> HttpResponse:
         bf_key = self._get_bf_cache_key(self.request)
-        attempts = cache.get(bf_key, 0) + 1
-        cache.set(bf_key, attempts, timeout=self.lockout_seconds)
+        if cache.add(bf_key, 1, timeout=self.lockout_seconds):
+            pass
+        else:
+            try:
+                cache.incr(bf_key)
+            except ValueError:
+                cache.set(bf_key, 1, timeout=self.lockout_seconds)
 
         client_ip = get_client_ip(self.request)
         username = (self.request.POST.get("username") or "").strip()
@@ -200,6 +212,9 @@ class DashboardLoginView(auth_views.LoginView):
         return super().form_invalid(form)
 
     def form_valid(self, form: Any) -> HttpResponse:
+        import time as _time
+        from django.contrib.sessions.models import Session
+
         bf_key = self._get_bf_cache_key(self.request)
         cache.delete(bf_key)
 
@@ -209,8 +224,11 @@ class DashboardLoginView(auth_views.LoginView):
         from arcamitte.services import is_totp_required_for_user
 
         if is_totp_required_for_user(user):
+            self.request.session.cycle_key()
             self.request.session["_totp_preauth_user_id"] = user.pk
             self.request.session["_totp_preauth_client_ip"] = client_ip
+            self.request.session["_totp_preauth_ts"] = int(_time.time())
+            self.request.session["_totp_preauth_attempts"] = 0
             return redirect("dashboard:totp_verify")
 
         from arcamitte.services import record_successful_login
@@ -219,8 +237,13 @@ class DashboardLoginView(auth_views.LoginView):
         response = super().form_valid(form)
 
         self.request.session["_arca_client_ip"] = client_ip
+        self.request.session["_arca_mfa_verified"] = False
+        self.request.session["_arca_session_initialized"] = True
         profile = getattr(user, "arcamitte_profile", None)
         if profile and self.request.session.session_key:
+            old_session_key = profile.current_session_key
+            if old_session_key and old_session_key != self.request.session.session_key:
+                Session.objects.filter(session_key=old_session_key).delete()
             profile.current_session_key = self.request.session.session_key
             profile.save(update_fields=["current_session_key", "updated_at"])
 
@@ -790,6 +813,10 @@ class DashboardDocumentAuditDownloadView(LoginRequiredMixin, View):
             ),
             file_hash=file_hash,
         )
+        if not can_audit_download(request.user, doc):
+            raise PermissionDenied(
+                _("No tiene permisos de auditoría sobre este documento.")
+            )
 
         client_ip = get_client_ip(request)
         user_agent = request.META.get("HTTP_USER_AGENT", "")[:255]
@@ -843,6 +870,10 @@ class DashboardDocumentDownloadAndBurnView(LoginRequiredMixin, View):
             ),
             file_hash=file_hash,
         )
+        if not can_burn_download(request.user, doc):
+            raise PermissionDenied(
+                _("No tiene autorización para clausurar este asiento documental.")
+            )
         reason = request.POST.get("reason", "").strip() or _(
             "Descarga y clausura definitiva de trámite"
         )
@@ -1009,21 +1040,16 @@ class DashboardAuditLogView(LoginRequiredMixin, ListView):
     paginate_by = 25
 
     def get_queryset(self) -> models.QuerySet[DocumentAccessLog]:
+        from arcamitte.selectors.audit import get_scoped_audit_logs_for_user
+
         user = self.request.user
-        if is_global_admin(user):
-            qs = (
-                DocumentAccessLog.objects.all()
-                .select_related("document", "origin_uo", "target_uo")
-                .order_by("-created_at")
+        if not (is_global_admin(user) or is_uo_admin(user) or is_uo_auditor(user)):
+            raise PermissionDenied(
+                _(
+                    "Se requieren privilegios de Administrador o Auditor para consultar los registros de auditoría."
+                )
             )
-        else:
-            docs_qs = get_scoped_documents_queryset(user)
-            qs = (
-                DocumentAccessLog.objects.filter(models.Q(document__in=docs_qs))
-                .select_related("document", "origin_uo", "target_uo")
-                .order_by("-created_at")
-                .distinct()
-            )
+        qs = get_scoped_audit_logs_for_user(user).order_by("-created_at")
 
         query = self.request.GET.get("q", "").strip()
         if query:
@@ -1108,7 +1134,8 @@ class DashboardApiTokenView(LoginRequiredMixin, View):
             "tokens": tokens,
             "new_raw_token": new_token,
         }
-        return render(request, self.template_name, context)
+        response = render(request, self.template_name, context)
+        return apply_no_store_headers(response) if new_token else response
 
     def post(self, request: HttpRequest) -> HttpResponse:
         if not can_manage_api_tokens(request.user):
@@ -1124,17 +1151,22 @@ class DashboardApiTokenView(LoginRequiredMixin, View):
             )
             return redirect("dashboard:api_tokens")
 
-        scopes = request.POST.getlist("scopes")
+        allowed_scopes = set(APIToken.Scope.values)
+        raw_scopes = request.POST.getlist("scopes")
+        scopes = [s for s in raw_scopes if s in allowed_scopes]
+        if raw_scopes and len(scopes) != len(raw_scopes):
+            messages.error(request, _("Se especificaron scopes de API no válidos."))
+            return redirect("dashboard:api_tokens")
         if not scopes:
             scopes = [APIToken.Scope.DOCUMENTS_CREATE, APIToken.Scope.DOCUMENTS_READ]
 
         try:
-            rate_limit = int(request.POST.get("rate_limit", 60))
+            rate_limit = max(1, min(10000, int(request.POST.get("rate_limit", 60))))
         except ValueError:
             rate_limit = 60
 
         try:
-            validity_days = int(request.POST.get("validity_days", 365))
+            validity_days = max(1, min(3650, int(request.POST.get("validity_days", 365))))
         except ValueError:
             validity_days = 365
 
@@ -1316,6 +1348,15 @@ class DashboardUOMembersAjaxView(LoginRequiredMixin, View):
     login_url = "dashboard:login"
 
     def get(self, request: HttpRequest, uo_id: int) -> JsonResponse:
+        # Exigir pertenencia activa a alguna UO (o Global Admin) para evitar scraping anónimo multi-tenant
+        if not is_global_admin(request.user) and not UserUOMembership.objects.filter(
+            user=request.user, is_active=True, uo__is_active=True
+        ).exists():
+            return JsonResponse(
+                {"error": _("No tiene autorización para consultar el directorio de Unidades Organizativas.")},
+                status=403,
+            )
+
         try:
             uo = OrganizationalUnit.objects.get(pk=uo_id, is_active=True)
         except OrganizationalUnit.DoesNotExist:
@@ -1330,6 +1371,10 @@ class DashboardUOMembersAjaxView(LoginRequiredMixin, View):
             .order_by("user__first_name", "user__last_name", "user__username")
         )
 
+        is_same_uo_or_global = is_global_admin(request.user) or UserUOMembership.objects.filter(
+            user=request.user, uo=uo, is_active=True
+        ).exists()
+
         members_list = []
         member_emails = []
         for m in memberships:
@@ -1338,16 +1383,16 @@ class DashboardUOMembersAjaxView(LoginRequiredMixin, View):
                 member_emails.append(em)
                 full_name = f"{m.user.first_name} {m.user.last_name}".strip()
                 display_name = full_name or m.user.username
-                members_list.append(
-                    {
-                        "id": m.user.id,
-                        "username": m.user.username,
-                        "name": display_name,
-                        "email": em,
-                        "role": m.role,
-                        "role_display": str(m.get_role_display()),
-                    }
-                )
+                item: dict[str, Any] = {
+                    "name": display_name,
+                    "email": em,
+                }
+                if is_same_uo_or_global:
+                    item["id"] = m.user.id
+                    item["username"] = m.user.username
+                    item["role"] = m.role
+                    item["role_display"] = str(m.get_role_display())
+                members_list.append(item)
 
         return JsonResponse(
             {
@@ -1530,19 +1575,30 @@ class DashboardUOMembersView(LoginRequiredMixin, View):
             .order_by("user__username")
         )
         current_user_ids = memberships.values_list("user_id", flat=True)
-        available_users = (
-            User.objects.exclude(id__in=current_user_ids)
-            .filter(is_active=True)
-            .order_by("username")
-        )
-
-        # Mapear membresías activas en otras UOs para detectar usuarios ocupados
-        other_active_memberships = {
-            m.user_id: m.uo
-            for m in UserUOMembership.objects.filter(is_active=True)
-            .exclude(uo=uo)
-            .select_related("uo")
-        }
+        caller_is_global = is_global_admin(request.user)
+        if caller_is_global:
+            available_users = (
+                User.objects.exclude(id__in=current_user_ids)
+                .filter(is_active=True)
+                .order_by("username")
+            )
+            other_active_memberships = {
+                m.user_id: m.uo
+                for m in UserUOMembership.objects.filter(is_active=True)
+                .exclude(uo=uo)
+                .select_related("uo")
+            }
+        else:
+            # Aislamiento multi-tenant: un UO Admin solo ve usuarios sin membresías ni privilegios globales
+            occupied_user_ids = UserUOMembership.objects.values_list("user_id", flat=True)
+            available_users = (
+                User.objects.exclude(id__in=current_user_ids)
+                .exclude(id__in=occupied_user_ids)
+                .exclude(arcamitte_profile__is_global_admin=True)
+                .filter(is_active=True, is_superuser=False)
+                .order_by("username")
+            )
+            other_active_memberships = {}
 
         available_users_data = [
             {
@@ -1584,11 +1640,27 @@ class DashboardUOMembersView(LoginRequiredMixin, View):
     def post(self, request: HttpRequest, uo_id: int) -> HttpResponse:
         uo = self.get_uo(request, uo_id)
         action = request.POST.get("action")
+        caller_is_global = is_global_admin(request.user)
 
         if action == "add_member":
             user_id = request.POST.get("user_id")
             role = request.POST.get("role", UserUOMembership.Role.OPERATOR)
-            target_user = get_object_or_404(User, pk=user_id)
+            if role not in dict(UserUOMembership.Role.choices):
+                messages.error(request, _("Rol de Unidad Organizativa inválido."))
+                return redirect("dashboard:uo_members", uo_id=uo.id)
+
+            target_user = get_object_or_404(User, pk=user_id, is_active=True)
+
+            # Salvaguarda jerárquica: un UO Admin no puede añadir Global Admins ni usuarios con vínculos en otras UOs
+            if not caller_is_global:
+                if is_global_admin(target_user) or target_user.is_superuser:
+                    raise PermissionDenied(
+                        _("No tiene privilegios para incorporar un Administrador Global a una UO.")
+                    )
+                if UserUOMembership.objects.filter(user=target_user).exclude(uo=uo).exists():
+                    raise PermissionDenied(
+                        _("El usuario pertenece o perteneció a otra Unidad Organizativa. Solicite la transferencia a un Administrador Global.")
+                    )
 
             # Salvaguarda de Exclusividad: Un usuario no puede asignarse si ya tiene otra UO activa asignada
             existing_other = (
@@ -1601,13 +1673,10 @@ class DashboardUOMembersView(LoginRequiredMixin, View):
                 messages.error(
                     request,
                     _(
-                        "El usuario %(username)s ya se encuentra asignado a la Unidad Organizativa %(alias)s. "
-                        "Debe ser desvinculado previamente por su UO correspondiente o por un superusuario para quedar libre."
+                        "El usuario %(username)s ya se encuentra asignado a otra Unidad Organizativa activa. "
+                        "Debe ser desvinculado previamente antes de reasignarlo."
                     )
-                    % {
-                        "username": target_user.username,
-                        "alias": existing_other.uo.alias,
-                    },
+                    % {"username": target_user.username},
                 )
                 return redirect("dashboard:uo_members", uo_id=uo.id)
 
@@ -1620,6 +1689,19 @@ class DashboardUOMembersView(LoginRequiredMixin, View):
                 membership.role = role
                 membership.is_active = True
                 membership.save(update_fields=["role", "is_active"])
+            record_audit_log(
+                document=None,
+                action=DocumentAccessLog.Action.UO_MODIFICADA,
+                email=request.user.email or request.user.username,
+                ip=get_client_ip(request),
+                origin_uo=uo,
+                details={
+                    "evento": "miembro_anadido",
+                    "target_username": target_user.username,
+                    "role": role,
+                    "uo_alias": uo.alias,
+                },
+            )
             messages.success(
                 request,
                 _("Usuario %(username)s asignado a %(alias)s.")
@@ -1632,7 +1714,7 @@ class DashboardUOMembersView(LoginRequiredMixin, View):
             membership = get_object_or_404(UserUOMembership, pk=membership_id, uo=uo)
 
             # Salvaguarda jerárquica: un no-superusuario no puede modificar el rol de un superusuario
-            if is_global_admin(membership.user) and not is_global_admin(request.user):
+            if is_global_admin(membership.user) and not caller_is_global:
                 messages.error(
                     request,
                     _(
@@ -1646,7 +1728,7 @@ class DashboardUOMembersView(LoginRequiredMixin, View):
                 membership.user == request.user
                 and membership.role == UserUOMembership.Role.ADMIN
                 and new_role != UserUOMembership.Role.ADMIN
-                and not is_global_admin(request.user)
+                and not caller_is_global
             ):
                 messages.error(
                     request,
@@ -1659,6 +1741,19 @@ class DashboardUOMembersView(LoginRequiredMixin, View):
             if new_role in dict(UserUOMembership.Role.choices):
                 membership.role = new_role
                 membership.save(update_fields=["role"])
+                record_audit_log(
+                    document=None,
+                    action=DocumentAccessLog.Action.UO_MODIFICADA,
+                    email=request.user.email or request.user.username,
+                    ip=get_client_ip(request),
+                    origin_uo=uo,
+                    details={
+                        "evento": "rol_actualizado",
+                        "target_username": membership.user.username,
+                        "new_role": new_role,
+                        "uo_alias": uo.alias,
+                    },
+                )
                 messages.success(
                     request,
                     _("Rol de %(username)s actualizado a %(role)s.")
@@ -1673,7 +1768,7 @@ class DashboardUOMembersView(LoginRequiredMixin, View):
             membership = get_object_or_404(UserUOMembership, pk=membership_id, uo=uo)
 
             # Salvaguarda jerárquica: un no-superusuario no puede desactivar la membresía de un superusuario
-            if is_global_admin(membership.user) and not is_global_admin(request.user):
+            if is_global_admin(membership.user) and not caller_is_global:
                 messages.error(
                     request,
                     _(
@@ -1683,7 +1778,7 @@ class DashboardUOMembersView(LoginRequiredMixin, View):
                 return redirect("dashboard:uo_members", uo_id=uo.id)
 
             # Salvaguarda: No es posible desactivar la propia membresía
-            if membership.user == request.user and not is_global_admin(request.user):
+            if membership.user == request.user and not caller_is_global:
                 messages.error(
                     request,
                     _(
@@ -1691,6 +1786,24 @@ class DashboardUOMembersView(LoginRequiredMixin, View):
                     ),
                 )
                 return redirect("dashboard:uo_members", uo_id=uo.id)
+
+            # Exclusividad al reactivar: impedir re-vincular a un usuario ya asignado a otra UO activa
+            if not membership.is_active:
+                other_active = (
+                    UserUOMembership.objects.filter(
+                        user=membership.user, is_active=True
+                    )
+                    .exclude(uo=uo)
+                    .exists()
+                )
+                if other_active:
+                    messages.error(
+                        request,
+                        _(
+                            "No se puede reactivar la membresía: el usuario pertenece actualmente a otra Unidad Organizativa activa."
+                        ),
+                    )
+                    return redirect("dashboard:uo_members", uo_id=uo.id)
 
             membership.is_active = not membership.is_active
             membership.save(update_fields=["is_active"])
@@ -1767,7 +1880,10 @@ class DashboardUserListView(LoginRequiredMixin, View):
                     )
                 )
             users = (
-                User.objects.filter(uo_memberships__uo__in=admin_uos)
+                User.objects.filter(
+                    uo_memberships__uo__in=admin_uos,
+                    uo_memberships__is_active=True,
+                )
                 .distinct()
                 .select_related("arcamitte_profile")
                 .prefetch_related("uo_memberships__uo")
@@ -1831,25 +1947,73 @@ class DashboardUserCreateView(LoginRequiredMixin, View):
             current_user=request.user,
         )
         if form.is_valid():
-            user = form.save()
-            user.set_unusable_password()
-            user.save(update_fields=["password"])
-
             uo_id = request.POST.get("initial_uo")
             initial_role = request.POST.get(
                 "initial_role", UserUOMembership.Role.OPERATOR
             )
+            if initial_role not in dict(UserUOMembership.Role.choices):
+                form.add_error(None, _("El rol inicial seleccionado no es válido."))
+                return render(
+                    request,
+                    self.template_name,
+                    {
+                        "form": form,
+                        "is_new": True,
+                        "admin_uos": admin_uos,
+                        "roles": UserUOMembership.Role.choices,
+                        "active_nav": "users",
+                    },
+                    status=400,
+                )
+
+            selected_uo = None
             if uo_id:
-                try:
-                    uo = admin_uos.get(pk=uo_id)
+                selected_uo = admin_uos.filter(pk=uo_id).first()
+                if selected_uo is None:
+                    form.add_error(
+                        None,
+                        _("No tiene permisos para asignar usuarios a la Unidad Organizativa indicada."),
+                    )
+                    return render(
+                        request,
+                        self.template_name,
+                        {
+                            "form": form,
+                            "is_new": True,
+                            "admin_uos": admin_uos,
+                            "roles": UserUOMembership.Role.choices,
+                            "active_nav": "users",
+                        },
+                        status=400,
+                    )
+            elif not is_global_admin(request.user):
+                selected_uo = admin_uos.first()
+
+            from django.db import transaction
+
+            with transaction.atomic():
+                user = form.save()
+                user.set_unusable_password()
+                user.save(update_fields=["password"])
+                if selected_uo is not None:
                     UserUOMembership.objects.create(
                         user=user,
-                        uo=uo,
+                        uo=selected_uo,
                         role=initial_role,
                         is_active=True,
                     )
-                except OrganizationalUnit.DoesNotExist:
-                    pass
+                record_audit_log(
+                    document=None,
+                    action=DocumentAccessLog.Action.USUARIO_MODIFICADO,
+                    email=request.user.email or request.user.username,
+                    ip=get_client_ip(request),
+                    origin_uo=selected_uo,
+                    details={
+                        "evento": "usuario_creado",
+                        "target_username": user.username,
+                        "initial_role": initial_role if selected_uo else "NONE",
+                    },
+                )
 
             if user.email:
                 reset_user_password_and_notify(user, requested_by=request.user)
@@ -1904,9 +2068,17 @@ class DashboardUserEditView(LoginRequiredMixin, View):
                 )
             )
         admin_uos = get_user_administered_uos(request.user)
-        if not UserUOMembership.objects.filter(user=target, uo__in=admin_uos).exists():
+        if not UserUOMembership.objects.filter(
+            user=target, uo__in=admin_uos, is_active=True, uo__is_active=True
+        ).exists():
             raise PermissionDenied(
                 _("No tiene permisos para administrar a este usuario.")
+            )
+        if UserUOMembership.objects.filter(
+            user=target, is_active=True
+        ).exclude(uo__in=admin_uos).exists():
+            raise PermissionDenied(
+                _("No puede administrar usuarios con membresía activa en otra Unidad Organizativa.")
             )
         return target
 
@@ -1930,6 +2102,7 @@ class DashboardUserEditView(LoginRequiredMixin, View):
 
     def post(self, request: HttpRequest, user_id: int) -> HttpResponse:
         target = self.get_target_user(request, user_id)
+        was_active = target.is_active
         form = UserManagementForm(
             request.POST,
             instance=target,
@@ -1937,7 +2110,28 @@ class DashboardUserEditView(LoginRequiredMixin, View):
             current_user=request.user,
         )
         if form.is_valid():
-            form.save()
+            updated_user = form.save()
+            if was_active and not updated_user.is_active:
+                from django.contrib.sessions.models import Session
+
+                profile = getattr(updated_user, "arcamitte_profile", None)
+                if profile and profile.current_session_key:
+                    Session.objects.filter(
+                        session_key=profile.current_session_key
+                    ).delete()
+                    profile.current_session_key = ""
+                    profile.save(update_fields=["current_session_key", "updated_at"])
+            record_audit_log(
+                document=None,
+                action=DocumentAccessLog.Action.USUARIO_MODIFICADO,
+                email=request.user.email or request.user.username,
+                ip=get_client_ip(request),
+                details={
+                    "evento": "usuario_actualizado",
+                    "target_username": updated_user.username,
+                    "is_active": updated_user.is_active,
+                },
+            )
             messages.success(
                 request,
                 _("Usuario %(username)s actualizado exitosamente.")
@@ -1976,8 +2170,10 @@ class DashboardUserResetPasswordView(LoginRequiredMixin, View):
                 )
             admin_uos = get_user_administered_uos(request.user)
             if not UserUOMembership.objects.filter(
-                user=target, uo__in=admin_uos
-            ).exists():
+                user=target, uo__in=admin_uos, is_active=True, uo__is_active=True
+            ).exists() or UserUOMembership.objects.filter(
+                user=target, is_active=True
+            ).exclude(uo__in=admin_uos).exists():
                 raise PermissionDenied(
                     _("No tiene permisos para resetear la contraseña de este usuario.")
                 )
@@ -1996,8 +2192,8 @@ class DashboardUserResetPasswordView(LoginRequiredMixin, View):
 class DashboardPasswordResetRequestView(View):
     """
     Autoservicio público «¿Olvidó su contraseña?».
-    Genera clave temporal y la envía al buzón registrado, forzando cambio en primer acceso.
-    Incluye control anti-flood por IP para evitar email bombing y DoS de cuentas.
+    Envía un enlace firmado de un solo uso y vigencia limitada (sin sobrescribir la
+    contraseña actual ni invalidar sesiones activas antes de verificar el correo).
     """
 
     template_name = "arcamitte/password_reset_request.html"
@@ -2011,8 +2207,16 @@ class DashboardPasswordResetRequestView(View):
     def post(self, request: HttpRequest) -> HttpResponse:
         client_ip = get_client_ip(request) or "unknown"
         flood_key = f"arcamitte_pwd_reset_flood_{client_ip}"
-        req_count = cache.get(flood_key, 0)
-        if req_count >= self.max_requests_per_window:
+        if cache.add(flood_key, 1, timeout=self.window_seconds):
+            req_count = 1
+        else:
+            try:
+                req_count = int(cache.incr(flood_key))
+            except ValueError:
+                cache.set(flood_key, 1, timeout=self.window_seconds)
+                req_count = 1
+
+        if req_count > self.max_requests_per_window:
             messages.error(
                 request,
                 _(
@@ -2022,8 +2226,6 @@ class DashboardPasswordResetRequestView(View):
             form = PasswordResetRequestForm(request.POST)
             return render(request, self.template_name, {"form": form}, status=429)
 
-        cache.set(flood_key, req_count + 1, timeout=self.window_seconds)
-
         form = PasswordResetRequestForm(request.POST)
         if form.is_valid():
             identity = form.cleaned_data["identity"]
@@ -2031,17 +2233,147 @@ class DashboardPasswordResetRequestView(View):
                 models.Q(username__iexact=identity) | models.Q(email__iexact=identity)
             ).first()
             if user and user.email and user.is_active:
-                reset_user_password_and_notify(user, requested_by=None)
+                from django.contrib.auth.tokens import default_token_generator
+                from django.utils.encoding import force_bytes
+                from django.utils.http import urlsafe_base64_encode
+
+                from arcamitte.models import OutboundJob
+                from arcamitte.outbox import enqueue_email_job
+
+                uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+                reset_token = default_token_generator.make_token(user)
+                confirm_path = reverse(
+                    "dashboard:password_reset_confirm",
+                    kwargs={"uidb64": uidb64, "token": reset_token},
+                )
+                base_url = getattr(settings, "ARCAMITTE_BASE_URL", "").rstrip("/")
+                reset_url = (
+                    f"{base_url}{confirm_path}"
+                    if base_url
+                    else request.build_absolute_uri(confirm_path)
+                )
+                enqueue_email_job(
+                    subject=str(_("Restablecimiento de contraseña - Arcamitte")),
+                    message=(
+                        f"Hola {user.get_full_name() or user.username},\n\n"
+                        f"Se ha solicitado el restablecimiento de contraseña para su cuenta en Arcamitte.\n"
+                        f"Su contraseña actual NO ha sido modificada.\n\n"
+                        f"Para establecer una nueva contraseña, utilice el siguiente enlace firmado de un solo uso:\n"
+                        f"{reset_url}\n\n"
+                        f"Si usted no solicitó este cambio, puede ignorar este mensaje con total seguridad.\n"
+                    ),
+                    from_email=getattr(
+                        settings, "DEFAULT_FROM_EMAIL", "no-reply@arcamitte.local"
+                    ),
+                    recipient_list=[user.email],
+                    priority=OutboundJob.Priority.HIGH,
+                    fail_silently=True,
+                )
 
             messages.success(
                 request,
                 _(
-                    "Si la cuenta indicada existe y dispone de un correo configurado, se ha enviado una clave temporal con instrucciones."
+                    "Si la cuenta indicada existe y dispone de un correo configurado, se ha enviado un enlace firmado de recuperación."
                 ),
             )
             return redirect("dashboard:login")
 
         return render(request, self.template_name, {"form": form})
+
+
+class DashboardPasswordResetConfirmView(View):
+    """
+    Confirma un enlace firmado de restablecimiento de contraseña (single-use token)
+    y actualiza la credencial validando políticas corporativas e historial.
+    """
+
+    template_name = "arcamitte/password_reset_confirm.html"
+
+    def _resolve_user_and_token(
+        self, uidb64: str, token: str
+    ) -> Any:
+        from django.contrib.auth.tokens import default_token_generator
+        from django.utils.encoding import force_str
+        from django.utils.http import urlsafe_base64_decode
+
+        try:
+            uid = force_str(urlsafe_base64_decode(uidb64))
+            user = User.objects.filter(pk=uid, is_active=True).first()
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if user and default_token_generator.check_token(user, token):
+            return user
+        return None
+
+    def get(self, request: HttpRequest, uidb64: str, token: str) -> HttpResponse:
+        user = self._resolve_user_and_token(uidb64, token)
+        if not user:
+            messages.error(
+                request,
+                _("El enlace de recuperación no es válido o ha caducado."),
+            )
+            return redirect("dashboard:password_reset_request")
+        response = render(
+            request,
+            self.template_name,
+            {"valid_link": True, "username": user.username},
+        )
+        return apply_no_store_headers(response)
+
+    def post(self, request: HttpRequest, uidb64: str, token: str) -> HttpResponse:
+        user = self._resolve_user_and_token(uidb64, token)
+        if not user:
+            messages.error(
+                request,
+                _("El enlace de recuperación no es válido o ha caducado."),
+            )
+            return redirect("dashboard:password_reset_request")
+
+        new_password = request.POST.get("new_password", "")
+        confirm_password = request.POST.get("confirm_password", "")
+        errors: list[str] = []
+        if not new_password or new_password != confirm_password:
+            errors.append(str(_("Las contraseñas no coinciden.")))
+        else:
+            from django.contrib.auth.password_validation import validate_password
+
+            try:
+                validate_password(new_password, user=user)
+            except ValidationError as exc:
+                errors.extend(exc.messages)
+
+        if errors:
+            response = render(
+                request,
+                self.template_name,
+                {"valid_link": True, "username": user.username, "errors": errors},
+                status=400,
+            )
+            return apply_no_store_headers(response)
+
+        from arcamitte.models import PasswordHistory
+
+        user.set_password(new_password)
+        user.save(update_fields=["password"])
+        PasswordHistory.objects.create(user=user, hashed_password=user.password)
+        profile = get_or_create_user_profile(user)
+        profile.must_change_password = False
+        profile.password_changed_at = timezone.now()
+        profile.reset_failed_logins()
+        profile.save(update_fields=["must_change_password", "password_changed_at", "updated_at"])
+
+        record_audit_log(
+            document=None,
+            action=DocumentAccessLog.Action.USUARIO_MODIFICADO,
+            email=user.email or user.username,
+            ip=get_client_ip(request),
+            details={"evento": "password_restablecida_con_token"},
+        )
+        messages.success(
+            request,
+            _("Su contraseña ha sido restablecida con éxito. Ya puede iniciar sesión."),
+        )
+        return redirect("dashboard:login")
 
 
 class DashboardPasswordChangeView(LoginRequiredMixin, View):
@@ -2167,14 +2499,55 @@ class DashboardAnalyticsView(LoginRequiredMixin, TemplateView):
         context["analytics_uos"] = analytics_uos
         context["analytics_users"] = analytics_users
         context["is_global_admin"] = is_global_admin(self.request.user)
-        context["selected_uo"] = self.request.GET.get("uo", "")
-        context["selected_uo_role"] = self.request.GET.get("uo_role", "all")
-        context["selected_user"] = self.request.GET.get("user", "")
-        context["selected_range"] = self.request.GET.get("range", "14d")
-        context["selected_burn_policy"] = self.request.GET.get("burn_policy", "")
-        context["selected_status"] = self.request.GET.get("status", "")
-        context["selected_date_from"] = self.request.GET.get("date_from", "")
-        context["selected_date_to"] = self.request.GET.get("date_to", "")
+
+        # Validación estricta por lista blanca de parámetros GET para prevenir XSS reflejado/DOM
+        valid_ranges = {"7d", "14d", "30d", "90d", "180d", "365d", "1y", "all", "custom"}
+        valid_uo_roles = {"all", "origin", "target"}
+        valid_statuses = {"", "active", "consumed", "expired"}
+        valid_policies = {
+            "",
+            EncryptedDocument.BurnPolicy.FIRST_ACCESS,
+            EncryptedDocument.BurnPolicy.ALL_RECIPIENTS,
+        }
+
+        raw_range = self.request.GET.get("range", "14d").strip().lower()
+        selected_range = raw_range if raw_range in valid_ranges else "14d"
+        raw_uo_role = self.request.GET.get("uo_role", "all").strip().lower()
+        selected_uo_role = raw_uo_role if raw_uo_role in valid_uo_roles else "all"
+        raw_status = self.request.GET.get("status", "").strip().lower()
+        selected_status = raw_status if raw_status in valid_statuses else ""
+        raw_policy = self.request.GET.get("burn_policy", "").strip().upper()
+        selected_burn_policy = raw_policy if raw_policy in valid_policies else ""
+
+        def _clean_iso_date(val: str) -> str:
+            try:
+                return datetime.date.fromisoformat(val.strip()).isoformat()
+            except ValueError:
+                return ""
+
+        selected_date_from = _clean_iso_date(self.request.GET.get("date_from", ""))
+        selected_date_to = _clean_iso_date(self.request.GET.get("date_to", ""))
+        selected_uo = self.request.GET.get("uo", "").strip()[:64]
+        selected_user = self.request.GET.get("user", "").strip()[:150]
+
+        context["selected_uo"] = selected_uo
+        context["selected_uo_role"] = selected_uo_role
+        context["selected_user"] = selected_user
+        context["selected_range"] = selected_range
+        context["selected_burn_policy"] = selected_burn_policy
+        context["selected_status"] = selected_status
+        context["selected_date_from"] = selected_date_from
+        context["selected_date_to"] = selected_date_to
+        context["initial_filters"] = {
+            "range": selected_range,
+            "uo": selected_uo,
+            "uo_role": selected_uo_role,
+            "user": selected_user,
+            "burn_policy": selected_burn_policy,
+            "status": selected_status,
+            "date_from": selected_date_from,
+            "date_to": selected_date_to,
+        }
         context["burn_policy_choices"] = EncryptedDocument.BurnPolicy.choices
         return context
 
@@ -2200,24 +2573,38 @@ def filter_analytics_querysets(
     filter_no_origin_uo = requested_uo == "NONE"
 
     if requested_uo and not filter_no_origin_uo:
-        target_uo_obj = OrganizationalUnit.objects.filter(
-            alias__iexact=requested_uo, is_active=True
-        ).first()
+        # Búsqueda estrictamente acotada al perímetro autorizado del usuario (anti-oráculo cross-tenant)
+        uo_search_pool = (
+            OrganizationalUnit.objects.filter(is_active=True)
+            if is_global_admin(request.user)
+            else analytics_uos
+        )
+        target_uo_obj = uo_search_pool.filter(alias=requested_uo.upper()).first()
         if not target_uo_obj and requested_uo.isdigit():
-            target_uo_obj = OrganizationalUnit.objects.filter(
-                numeric_code=int(requested_uo), is_active=True
+            target_uo_obj = uo_search_pool.filter(
+                numeric_code=int(requested_uo)
             ).first()
         if not target_uo_obj:
-            uo_search_pool = (
-                OrganizationalUnit.objects.filter(is_active=True)
-                if is_global_admin(request.user)
-                else analytics_uos
-            )
             target_uo_obj = uo_search_pool.filter(
                 models.Q(alias__icontains=requested_uo)
                 | models.Q(name__icontains=requested_uo)
             ).first()
         if not target_uo_obj:
+            if not is_global_admin(request.user):
+                return (
+                    None,
+                    None,
+                    None,
+                    {},
+                    JsonResponse(
+                        {
+                            "error": _(
+                                "No tiene permisos para consultar métricas de esta Unidad Organizativa."
+                            )
+                        },
+                        status=403,
+                    ),
+                )
             return (
                 None,
                 None,
@@ -2225,25 +2612,6 @@ def filter_analytics_querysets(
                 {},
                 JsonResponse(
                     {"error": _("Unidad Organizativa no encontrada.")}, status=404
-                ),
-            )
-
-        if (
-            not is_global_admin(request.user)
-            and not analytics_uos.filter(pk=target_uo_obj.pk).exists()
-        ):
-            return (
-                None,
-                None,
-                None,
-                {},
-                JsonResponse(
-                    {
-                        "error": _(
-                            "No tiene permisos sobre la Unidad Organizativa solicitada."
-                        )
-                    },
-                    status=403,
                 ),
             )
 
@@ -2310,12 +2678,19 @@ def filter_analytics_querysets(
             | models.Q(document__target_uo__in=analytics_uos)
         )
 
-    # 1.b Filtro por Usuario (uploaded_by / actor, exacto o por coincidencia escrita)
+    # 1.b Filtro por Usuario acotado al perímetro de UOs del solicitante
     requested_user = request.GET.get("user", "").strip()
     if requested_user:
-        target_user = User.objects.filter(username__iexact=requested_user).first()
+        user_pool = (
+            User.objects.all()
+            if is_global_admin(request.user)
+            else User.objects.filter(
+                uo_memberships__uo__in=analytics_uos, uo_memberships__is_active=True
+            ).distinct()
+        )
+        target_user = user_pool.filter(username__iexact=requested_user).first()
         if not target_user and requested_user.isdigit():
-            target_user = User.objects.filter(pk=int(requested_user)).first()
+            target_user = user_pool.filter(pk=int(requested_user)).first()
         if target_user:
             docs_qs = docs_qs.filter(uploaded_by=target_user)
             user_log_q = models.Q(document__uploaded_by=target_user) | models.Q(
@@ -2325,7 +2700,7 @@ def filter_analytics_querysets(
                 user_log_q |= models.Q(email__iexact=target_user.email)
             logs_qs = logs_qs.filter(user_log_q)
         else:
-            matching_users = User.objects.filter(
+            matching_users = user_pool.filter(
                 models.Q(username__icontains=requested_user)
                 | models.Q(first_name__icontains=requested_user)
                 | models.Q(last_name__icontains=requested_user)
@@ -2374,6 +2749,13 @@ def filter_analytics_querysets(
             end_date = datetime.date.fromisoformat(date_to_str)
             if start_date > end_date:
                 start_date, end_date = end_date, start_date
+            # Acotar rango personalizado (anti-DoS / anti-Overflow de año 9999)
+            min_allowed = datetime.date(2020, 1, 1)
+            max_allowed = now.date() + datetime.timedelta(days=1)
+            start_date = max(min_allowed, min(start_date, max_allowed))
+            end_date = max(start_date, min(end_date, max_allowed))
+            if (end_date - start_date).days > 1826:
+                start_date = end_date - datetime.timedelta(days=1826)
             range_val = "custom"
         except ValueError:
             start_date = None
@@ -3153,10 +3535,18 @@ class DashboardUserUnlockView(LoginRequiredMixin, View):
     def post(self, request: HttpRequest, user_id: int) -> HttpResponse:
         target = get_object_or_404(User, pk=user_id)
         if not is_global_admin(request.user):
+            if is_global_admin(target):
+                raise PermissionDenied(
+                    _(
+                        "No tiene privilegios suficientes para desbloquear a un Administrador Global."
+                    )
+                )
             admin_uos = get_user_administered_uos(request.user)
             if not UserUOMembership.objects.filter(
-                user=target, uo__in=admin_uos
-            ).exists():
+                user=target, uo__in=admin_uos, is_active=True, uo__is_active=True
+            ).exists() or UserUOMembership.objects.filter(
+                user=target, is_active=True
+            ).exclude(uo__in=admin_uos).exists():
                 raise PermissionDenied(
                     _("No tiene permisos para desbloquear a este usuario.")
                 )
@@ -3349,12 +3739,37 @@ class Dashboard2FAGovernanceView(LoginRequiredMixin, View):
             round((totp_enabled_count / total_users * 100), 1) if total_users > 0 else 0
         )
 
+        mfa_staff_required = bool(
+            getattr(settings, "ARCAMITTE_MFA_REQUIRED_FOR_STAFF", False)
+        )
         user_list = []
         for u in users_qs.order_by("username"):
             profile = getattr(u, "arcamitte_profile", None)
             is_enabled = bool(profile and profile.is_totp_enabled)
-            is_required = is_totp_required_for_user(u)
             is_enforced = bool(profile and getattr(profile, "is_mfa_enforced", False))
+            user_is_global = bool(
+                u.is_active and profile and getattr(profile, "is_global_admin", False)
+            )
+            active_roles = {
+                m.role
+                for m in u.uo_memberships.all()
+                if m.is_active and m.uo.is_active
+            }
+            is_required = (
+                is_enabled
+                or user_is_global
+                or is_enforced
+                or (UserUOMembership.Role.ADMIN in active_roles)
+                or (mfa_staff_required and (u.is_staff or u.is_superuser))
+                or (
+                    policy.mfa_enforced_for_auditors
+                    and (UserUOMembership.Role.AUDITOR in active_roles)
+                )
+                or (
+                    policy.mfa_enforced_for_operators
+                    and (UserUOMembership.Role.OPERATOR in active_roles)
+                )
+            )
 
             if status_filter == "active" and not is_enabled:
                 continue
@@ -3412,6 +3827,27 @@ class Dashboard2FAGovernanceView(LoginRequiredMixin, View):
                     "updated_at",
                 ]
             )
+            client_ip = get_client_ip(request)
+            record_audit_log(
+                document=None,
+                action=DocumentAccessLog.Action.GOBERNANZA_MODIFICADA,
+                email=request.user.email or request.user.username,
+                ip=client_ip,
+                details={
+                    "evento": "politica_2fa_global_actualizada",
+                    "mfa_enforced_for_auditors": policy.mfa_enforced_for_auditors,
+                    "mfa_enforced_for_operators": policy.mfa_enforced_for_operators,
+                },
+            )
+            dispatch_siem_event(
+                event_type="governance_policy_updated",
+                details={
+                    "mfa_enforced_for_auditors": policy.mfa_enforced_for_auditors,
+                    "mfa_enforced_for_operators": policy.mfa_enforced_for_operators,
+                },
+                actor=request.user.username,
+                ip=client_ip,
+            )
             messages.success(
                 request,
                 _(
@@ -3427,6 +3863,17 @@ class Dashboard2FAGovernanceView(LoginRequiredMixin, View):
         new_enforced_state = not profile.is_mfa_enforced
         profile.is_mfa_enforced = new_enforced_state
         profile.save(update_fields=["is_mfa_enforced"])
+        record_audit_log(
+            document=None,
+            action=DocumentAccessLog.Action.GOBERNANZA_MODIFICADA,
+            email=request.user.email or request.user.username,
+            ip=get_client_ip(request),
+            details={
+                "evento": "politica_2fa_individual_actualizada",
+                "target_username": target_user.username,
+                "is_mfa_enforced": new_enforced_state,
+            },
+        )
 
         action_name = (
             _("exigido")
@@ -3465,18 +3912,6 @@ class DashboardUserReset2FAView(LoginRequiredMixin, View):
         reset_user_totp(target, operator=request.user, reason=reason)
 
         client_ip = get_client_ip(request)
-        record_audit_log(
-            document=None,
-            action=DocumentAccessLog.Action.TOTP_CONFIGURADO,
-            email=target.email or target.username,
-            ip=client_ip,
-            details={
-                "target_username": target.username,
-                "operator": request.user.username,
-                "reason": reason,
-                "action": "admin_reset_totp",
-            },
-        )
         dispatch_siem_event(
             event_type="totp_admin_reset",
             details={"target_username": target.username, "reason": reason},
@@ -3622,21 +4057,16 @@ class DashboardAuditExportView(LoginRequiredMixin, View):
     login_url = "dashboard:login"
 
     def post(self, request: HttpRequest) -> HttpResponse:
+        from arcamitte.selectors.audit import get_scoped_audit_logs_for_user
+
         user = request.user
-        if is_global_admin(user):
-            qs = (
-                DocumentAccessLog.objects.all()
-                .select_related("document", "origin_uo", "target_uo")
-                .order_by("-created_at")
+        if not (is_global_admin(user) or is_uo_admin(user) or is_uo_auditor(user)):
+            raise PermissionDenied(
+                _(
+                    "Se requieren privilegios de Administrador o Auditor para exportar auditorías certificadas."
+                )
             )
-        else:
-            docs_qs = get_scoped_documents_queryset(user)
-            qs = (
-                DocumentAccessLog.objects.filter(models.Q(document__in=docs_qs))
-                .select_related("document", "origin_uo", "target_uo")
-                .order_by("-created_at")
-                .distinct()
-            )
+        qs = get_scoped_audit_logs_for_user(user).order_by("-created_at")
 
         query = request.POST.get("q", "").strip()
         if query:
@@ -3687,6 +4117,12 @@ class DashboardAuditVerifyChainView(LoginRequiredMixin, View):
     template_name = "arcamitte/audit_verify_chain.html"
 
     def get(self, request: HttpRequest) -> HttpResponse:
+        if not is_global_admin(request.user):
+            raise PermissionDenied(
+                _(
+                    "Solo el Administrador Global de Seguridad puede verificar la cadena criptográfica global de auditoría."
+                )
+            )
         from arcamitte.services import verify_audit_log_chain
 
         result = verify_audit_log_chain()
@@ -3700,6 +4136,33 @@ class DashboardAuditVerifyChainView(LoginRequiredMixin, View):
         )
 
 
+def _get_scoped_audit_receipts_for_user(user: Any) -> Any:
+    """Restringe el acceso a AuditExportReceipt al perímetro autorizado del usuario."""
+    from arcamitte.models import AuditExportReceipt
+
+    if not (is_global_admin(user) or is_uo_admin(user) or is_uo_auditor(user)):
+        raise PermissionDenied(
+            _(
+                "Se requieren privilegios de Administrador o Auditor para consultar recibos de auditoría."
+            )
+        )
+    qs = AuditExportReceipt.objects.select_related("exported_by", "scope_uo")
+    if is_global_admin(user):
+        return qs
+    audited_uos = OrganizationalUnit.objects.filter(
+        memberships__user=user,
+        memberships__is_active=True,
+        memberships__role__in=[
+            UserUOMembership.Role.ADMIN,
+            UserUOMembership.Role.AUDITOR,
+        ],
+        is_active=True,
+    )
+    return qs.filter(
+        models.Q(exported_by=user) | models.Q(scope_uo__in=audited_uos)
+    ).distinct()
+
+
 class DashboardAuditReceiptListView(LoginRequiredMixin, ListView):
     """
     Directorio histórico de recibos oficiales de exportación de auditoría (AuditExportReceipt).
@@ -3711,12 +4174,8 @@ class DashboardAuditReceiptListView(LoginRequiredMixin, ListView):
     paginate_by = 25
 
     def get_queryset(self) -> Any:
-        from arcamitte.models import AuditExportReceipt
-
-        qs = (
-            AuditExportReceipt.objects.all()
-            .select_related("exported_by")
-            .order_by("-created_at")
+        qs = _get_scoped_audit_receipts_for_user(self.request.user).order_by(
+            "-created_at"
         )
         q = self.request.GET.get("q", "").strip()
         if q:
@@ -3743,14 +4202,36 @@ class DashboardAuditVerifyReceiptView(LoginRequiredMixin, View):
 
     login_url = "dashboard:login"
     template_name = "arcamitte/audit_verify_receipt.html"
+    MAX_VERIFY_CSV_BYTES = 25 * 1024 * 1024  # 25 MB
+
+    def _verify_scoped(
+        self, user: Any, term: str, file_bytes: bytes | None = None
+    ) -> dict[str, Any]:
+        scoped_qs = _get_scoped_audit_receipts_for_user(user)
+        clean_term = (term or "").strip()
+        if not scoped_qs.filter(
+            models.Q(receipt_id=clean_term.upper())
+            | models.Q(export_hash=clean_term.lower())
+        ).exists():
+            return {
+                "found": False,
+                "is_valid": False,
+                "error": str(
+                    _(
+                        "No se encontró ningún recibo oficial autorizado con el identificador o hash indicado."
+                    )
+                ),
+            }
+        from arcamitte.services import verify_export_receipt
+
+        return verify_export_receipt(clean_term, file_bytes=file_bytes)
 
     def get(self, request: HttpRequest) -> HttpResponse:
+        _get_scoped_audit_receipts_for_user(request.user)
         initial_term = request.GET.get("term", "").strip()
         result = None
         if initial_term:
-            from arcamitte.services import verify_export_receipt
-
-            result = verify_export_receipt(initial_term)
+            result = self._verify_scoped(request.user, initial_term)
         return render(
             request,
             self.template_name,
@@ -3762,15 +4243,38 @@ class DashboardAuditVerifyReceiptView(LoginRequiredMixin, View):
         )
 
     def post(self, request: HttpRequest) -> HttpResponse:
+        _get_scoped_audit_receipts_for_user(request.user)
         receipt_id_or_hash = request.POST.get("term", "").strip()
         uploaded_file = request.FILES.get("csv_file")
         file_bytes = None
         if uploaded_file:
-            file_bytes = uploaded_file.read()
+            if getattr(uploaded_file, "size", 0) > self.MAX_VERIFY_CSV_BYTES:
+                messages.error(
+                    request,
+                    _("El archivo CSV supera el tamaño máximo permitido para verificación (25 MB)."),
+                )
+                return render(
+                    request,
+                    self.template_name,
+                    {"active_nav": "audit", "term": receipt_id_or_hash, "result": None},
+                    status=400,
+                )
+            file_bytes = uploaded_file.read(self.MAX_VERIFY_CSV_BYTES + 1)
+            if len(file_bytes) > self.MAX_VERIFY_CSV_BYTES:
+                messages.error(
+                    request,
+                    _("El archivo CSV supera el tamaño máximo permitido para verificación (25 MB)."),
+                )
+                return render(
+                    request,
+                    self.template_name,
+                    {"active_nav": "audit", "term": receipt_id_or_hash, "result": None},
+                    status=400,
+                )
 
-        from arcamitte.services import verify_export_receipt
-
-        result = verify_export_receipt(receipt_id_or_hash, file_bytes=file_bytes)
+        result = self._verify_scoped(
+            request.user, receipt_id_or_hash, file_bytes=file_bytes
+        )
         return render(
             request,
             self.template_name,
@@ -3785,13 +4289,14 @@ class DashboardAuditVerifyReceiptView(LoginRequiredMixin, View):
 class DashboardAuditReceiptTSRDownloadView(LoginRequiredMixin, View):
     """
     Descarga el token criptográfico de sellado de tiempo RFC 3161 (.TSR)
-    asociado a un recibo de auditoría certificado.
+    asociado a un recibo de auditoría certificado dentro del perímetro autorizado.
     """
 
     login_url = "dashboard:login"
 
     def get(self, request: HttpRequest, receipt_id: str) -> HttpResponse:
-        receipt = get_object_or_404(AuditExportReceipt, receipt_id=receipt_id)
+        scoped_qs = _get_scoped_audit_receipts_for_user(request.user)
+        receipt = get_object_or_404(scoped_qs, receipt_id=receipt_id)
         if not receipt.timestamp_token:
             raise Http404(
                 _("El recibo no dispone de un sello de tiempo RFC 3161 asociado.")
@@ -3823,20 +4328,50 @@ class DashboardTOTPVerifyView(View):
     """
 
     template_name = "arcamitte/totp_verify.html"
+    PREAUTH_TTL_SECONDS = 300
+    MAX_PREAUTH_ATTEMPTS = 5
 
-    def get(self, request: HttpRequest) -> HttpResponse:
+    def _clear_preauth_session(self, request: HttpRequest) -> None:
+        for key in (
+            "_totp_preauth_user_id",
+            "_totp_preauth_client_ip",
+            "_totp_preauth_ts",
+            "_totp_preauth_attempts",
+            "_totp_pending_secret",
+        ):
+            request.session.pop(key, None)
+
+    def _validate_preauth_context(self, request: HttpRequest) -> Any:
+        import time as _time
+
         user_id = request.session.get("_totp_preauth_user_id")
         if not user_id:
-            return redirect("dashboard:login")
+            return None
 
-        user = User.objects.filter(pk=user_id, is_active=True).first()
+        # Validar TTL de sesión pre-auth (5 min) si existe timestamp
+        preauth_ts = request.session.get("_totp_preauth_ts")
+        if preauth_ts is not None and (int(_time.time()) - int(preauth_ts)) > self.PREAUTH_TTL_SECONDS:
+            self._clear_preauth_session(request)
+            return None
+
+        # Validar vinculación de IP pre-auth si está activa
+        if getattr(settings, "ARCAMITTE_SESSION_IP_BINDING", True):
+            expected_ip = request.session.get("_totp_preauth_client_ip")
+            current_ip = get_client_ip(request)
+            if expected_ip and current_ip and expected_ip != current_ip:
+                self._clear_preauth_session(request)
+                return None
+
+        return User.objects.filter(pk=user_id, is_active=True).first()
+
+    def get(self, request: HttpRequest) -> HttpResponse:
+        user = self._validate_preauth_context(request)
         if not user:
             return redirect("dashboard:login")
 
-        profile = getattr(user, "arcamitte_profile", None)
-        must_setup_first = bool(profile and not profile.is_totp_enabled)
+        profile = get_or_create_user_profile(user)
+        must_setup_first = not profile.is_totp_enabled
 
-        # Si debe configurarlo por primera vez (por política mfa_required_for_staff)
         setup_qr_data_uri = None
         setup_secret = None
         if must_setup_first:
@@ -3853,7 +4388,7 @@ class DashboardTOTPVerifyView(View):
             uri = get_totp_uri(secret=setup_secret, username=user.username)
             setup_qr_data_uri = generate_qr_svg_data_uri(uri)
 
-        return render(
+        response = render(
             request,
             self.template_name,
             {
@@ -3863,22 +4398,36 @@ class DashboardTOTPVerifyView(View):
                 "setup_secret": setup_secret,
             },
         )
+        return apply_no_store_headers(response)
 
     def post(self, request: HttpRequest) -> HttpResponse:
-        user_id = request.session.get("_totp_preauth_user_id")
-        if not user_id:
-            return redirect("dashboard:login")
+        from django.contrib.sessions.models import Session
 
-        user = User.objects.filter(pk=user_id, is_active=True).first()
+        user = self._validate_preauth_context(request)
         if not user:
             return redirect("dashboard:login")
 
-        profile = getattr(user, "arcamitte_profile", None)
+        profile = get_or_create_user_profile(user)
         client_ip = get_client_ip(request)
         code = request.POST.get("code", "").strip()
 
-        # Caso 1: Activación inicial obligatoria para staff
-        if profile and not profile.is_totp_enabled:
+        # Control anti-fuerza bruta sobre intentos fallidos de TOTP en sesión pre-auth
+        attempts = int(request.session.get("_totp_preauth_attempts", 0))
+        if attempts >= self.MAX_PREAUTH_ATTEMPTS:
+            self._clear_preauth_session(request)
+            from arcamitte.services import record_failed_login
+
+            record_failed_login(username=user.username, client_ip=client_ip)
+            messages.error(
+                request,
+                _(
+                    "Se ha superado el número máximo de intentos de verificación 2FA. Inicie sesión nuevamente."
+                ),
+            )
+            return redirect("dashboard:login")
+
+        # Caso 1: Activación inicial obligatoria (fail-closed: siempre existe profile)
+        if not profile.is_totp_enabled:
             setup_secret = request.session.get("_totp_pending_secret")
             from arcamitte.totp import (
                 generate_qr_svg_data_uri,
@@ -3888,8 +4437,9 @@ class DashboardTOTPVerifyView(View):
             )
 
             if not setup_secret or not verify_totp_code(setup_secret, code):
+                request.session["_totp_preauth_attempts"] = attempts + 1
                 uri = get_totp_uri(secret=setup_secret or "", username=user.username)
-                return render(
+                response = render(
                     request,
                     self.template_name,
                     {
@@ -3905,10 +4455,11 @@ class DashboardTOTPVerifyView(View):
                     },
                     status=400,
                 )
+                return apply_no_store_headers(response)
 
             plain_codes, hashed_codes = generate_scratch_codes(8)
             profile.enable_totp(secret=setup_secret, scratch_hashes=hashed_codes)
-            request.session.pop("_totp_pending_secret", None)
+            self._clear_preauth_session(request)
             from arcamitte.models import DocumentAccessLog
             from arcamitte.services import record_audit_log
 
@@ -3922,21 +4473,22 @@ class DashboardTOTPVerifyView(View):
                     "evento": "2fa_activado_inicial_obligatorio",
                 },
             )
-            # Login formal
             from django.contrib.auth import login as auth_login
 
+            old_session_key = profile.current_session_key
             auth_login(request, user)
-            request.session.pop("_totp_preauth_user_id", None)
-            request.session.pop("_totp_preauth_client_ip", None)
             request.session["_arca_client_ip"] = client_ip
+            request.session["_arca_mfa_verified"] = True
+            request.session["_arca_session_initialized"] = True
             if request.session.session_key:
+                if old_session_key and old_session_key != request.session.session_key:
+                    Session.objects.filter(session_key=old_session_key).delete()
                 profile.current_session_key = request.session.session_key
                 profile.save(update_fields=["current_session_key", "updated_at"])
 
             from arcamitte.services import record_successful_login
 
             record_successful_login(user=user, client_ip=client_ip)
-            # Guardamos scratch codes en sesión para mostrárselos al usuario
             request.session["_just_generated_scratch_codes"] = plain_codes
             messages.success(
                 request,
@@ -3946,14 +4498,28 @@ class DashboardTOTPVerifyView(View):
             )
             return redirect("dashboard:totp_setup")
 
-        # Caso 2: Verificación normal de TOTP o código de rescate
+        # Caso 2: Verificación normal de TOTP o código de rescate (fail-closed)
         from arcamitte.services import verify_user_totp_or_scratch
 
         is_valid, method = verify_user_totp_or_scratch(
             user=user, code=code, client_ip=client_ip
         )
-        if not is_valid:
-            return render(
+        if not is_valid or method not in ("totp", "scratch"):
+            new_attempts = attempts + 1
+            request.session["_totp_preauth_attempts"] = new_attempts
+            if new_attempts >= self.MAX_PREAUTH_ATTEMPTS:
+                self._clear_preauth_session(request)
+                from arcamitte.services import record_failed_login
+
+                record_failed_login(username=user.username, client_ip=client_ip)
+                messages.error(
+                    request,
+                    _(
+                        "Se ha superado el número máximo de intentos de verificación 2FA. Inicie sesión nuevamente."
+                    ),
+                )
+                return redirect("dashboard:login")
+            response = render(
                 request,
                 self.template_name,
                 {
@@ -3965,16 +4531,21 @@ class DashboardTOTPVerifyView(View):
                 },
                 status=400,
             )
+            return apply_no_store_headers(response)
 
         # Autenticación completada con éxito
         from django.contrib.auth import login as auth_login
 
+        old_session_key = profile.current_session_key
         auth_login(request, user)
-        request.session.pop("_totp_preauth_user_id", None)
-        request.session.pop("_totp_preauth_client_ip", None)
+        self._clear_preauth_session(request)
         request.session["_arca_client_ip"] = client_ip
+        request.session["_arca_mfa_verified"] = True
+        request.session["_arca_session_initialized"] = True
 
-        if profile and request.session.session_key:
+        if request.session.session_key:
+            if old_session_key and old_session_key != request.session.session_key:
+                Session.objects.filter(session_key=old_session_key).delete()
             profile.current_session_key = request.session.session_key
             profile.save(update_fields=["current_session_key", "updated_at"])
 
@@ -4016,7 +4587,7 @@ class DashboardTOTPSetupView(LoginRequiredMixin, View):
         just_generated = request.session.pop("_just_generated_scratch_codes", None)
 
         if profile.is_totp_enabled:
-            return render(
+            response = render(
                 request,
                 self.template_name,
                 {
@@ -4025,6 +4596,7 @@ class DashboardTOTPSetupView(LoginRequiredMixin, View):
                     "just_generated_scratch_codes": just_generated,
                 },
             )
+            return apply_no_store_headers(response)
 
         from arcamitte.totp import (
             generate_qr_svg_data_uri,
@@ -4040,7 +4612,7 @@ class DashboardTOTPSetupView(LoginRequiredMixin, View):
         uri = get_totp_uri(secret=secret, username=request.user.username)
         qr_data_uri = generate_qr_svg_data_uri(uri)
 
-        return render(
+        response = render(
             request,
             self.template_name,
             {
@@ -4051,6 +4623,7 @@ class DashboardTOTPSetupView(LoginRequiredMixin, View):
                 "just_generated_scratch_codes": just_generated,
             },
         )
+        return apply_no_store_headers(response)
 
     def post(self, request: HttpRequest) -> HttpResponse:
         profile = getattr(request.user, "arcamitte_profile", None)
@@ -4069,14 +4642,14 @@ class DashboardTOTPSetupView(LoginRequiredMixin, View):
             confirm_code = request.POST.get("confirmation_code", "").strip()
             from arcamitte.services import verify_user_totp_or_scratch
 
-            is_valid, _is_scratch = verify_user_totp_or_scratch(
+            is_valid, method = verify_user_totp_or_scratch(
                 request.user, confirm_code
             )
-            if not is_valid and not request.user.check_password(confirm_code):
+            if not is_valid or method not in ("totp", "scratch"):
                 messages.error(
                     request,
                     _(
-                        "Debe confirmar la operación introduciendo un código TOTP actual o su contraseña."
+                        "Debe confirmar la regeneración introduciendo un código TOTP vigente (o código de rescate)."
                     ),
                 )
                 return redirect("dashboard:totp_setup")
@@ -4106,7 +4679,7 @@ class DashboardTOTPSetupView(LoginRequiredMixin, View):
                     "Se han generado nuevos códigos de rescate. Guarde los nuevos códigos inmediatamente."
                 ),
             )
-            return render(
+            response = render(
                 request,
                 self.template_name,
                 {
@@ -4115,6 +4688,7 @@ class DashboardTOTPSetupView(LoginRequiredMixin, View):
                     "just_generated_scratch_codes": plain_codes,
                 },
             )
+            return apply_no_store_headers(response)
 
         # Activación inicial voluntaria
         secret = request.session.get("_totp_pending_secret")
@@ -4155,6 +4729,7 @@ class DashboardTOTPSetupView(LoginRequiredMixin, View):
         plain_codes, hashed_codes = generate_scratch_codes(8)
         profile.enable_totp(secret=secret, scratch_hashes=hashed_codes)
         request.session.pop("_totp_pending_secret", None)
+        request.session["_arca_mfa_verified"] = True
 
         from arcamitte.models import DocumentAccessLog
         from arcamitte.services import record_audit_log
@@ -4172,7 +4747,7 @@ class DashboardTOTPSetupView(LoginRequiredMixin, View):
                 "¡Autenticación de Doble Factor activada exitosamente! Guarde sus códigos de rescate en un lugar seguro."
             ),
         )
-        return render(
+        response = render(
             request,
             self.template_name,
             {
@@ -4181,20 +4756,21 @@ class DashboardTOTPSetupView(LoginRequiredMixin, View):
                 "just_generated_scratch_codes": plain_codes,
             },
         )
+        return apply_no_store_headers(response)
 
 
 class DashboardTOTPDisableView(LoginRequiredMixin, View):
     """
-    Vista para desactivar la Autenticación de Doble Factor (2FA).
-    Requiere confirmación expresa de contraseña o código TOTP vigente.
+    Vista para desactivar la Autenticación de Doble Factor (2FA) voluntaria.
+    Exige verificación de un código TOTP vigente (o código de rescate).
     """
 
     login_url = "dashboard:login"
 
     def post(self, request: HttpRequest) -> HttpResponse:
-        from arcamitte.services import is_totp_required_for_user
+        from arcamitte.services import is_totp_mandatory_for_user
 
-        if is_totp_required_for_user(request.user):
+        if is_totp_mandatory_for_user(request.user):
             messages.error(
                 request,
                 _(
@@ -4207,12 +4783,12 @@ class DashboardTOTPDisableView(LoginRequiredMixin, View):
         confirm_input = request.POST.get("confirmation_code", "").strip()
         from arcamitte.services import verify_user_totp_or_scratch
 
-        is_valid, _is_scratch = verify_user_totp_or_scratch(request.user, confirm_input)
-        if not is_valid and not request.user.check_password(confirm_input):
+        is_valid, method = verify_user_totp_or_scratch(request.user, confirm_input)
+        if not is_valid or method not in ("totp", "scratch"):
             messages.error(
                 request,
                 _(
-                    "Debe proporcionar un código TOTP vigente o su contraseña actual para desactivar 2FA."
+                    "Debe proporcionar un código TOTP vigente (o código de rescate) para desactivar 2FA."
                 ),
             )
             return redirect("dashboard:totp_setup")

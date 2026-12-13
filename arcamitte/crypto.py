@@ -43,7 +43,7 @@ MAX_CHUNK_INDEX: int = 0xFFFFFFFF
 HEADER_STRUCT = struct.Struct(">5sI8s")
 CHUNK_LEN_STRUCT = struct.Struct(">I")
 CHUNK_INDEX_STRUCT = struct.Struct(">I")
-AAD_STRUCT = struct.Struct(">5sIB")
+AAD_STRUCT = struct.Struct(">5sIIB")
 
 
 class ArcamitteCryptoError(Exception):
@@ -82,8 +82,8 @@ def _build_chunk_nonce(nonce_prefix: bytes, chunk_index: int) -> bytes:
     return nonce_prefix + CHUNK_INDEX_STRUCT.pack(chunk_index)
 
 
-def _build_chunk_aad(chunk_index: int, is_final: bool) -> bytes:
-    return AAD_STRUCT.pack(MAGIC_HEADER, chunk_index, 1 if is_final else 0)
+def _build_chunk_aad(chunk_index: int, is_final: bool, chunk_size: int = DEFAULT_CHUNK_SIZE) -> bytes:
+    return AAD_STRUCT.pack(MAGIC_HEADER, chunk_size, chunk_index, 1 if is_final else 0)
 
 
 def encrypt_stream(
@@ -117,7 +117,7 @@ def encrypt_stream(
     if not current_chunk:
         # Archivo vacío: emitir un bloque final autenticado de 0 bytes
         nonce = _build_chunk_nonce(nonce_prefix, 0)
-        aad = _build_chunk_aad(0, is_final=True)
+        aad = _build_chunk_aad(0, is_final=True, chunk_size=chunk_size)
         ct = aesgcm.encrypt(nonce, b"", aad)
         output_stream.write(CHUNK_LEN_STRUCT.pack(len(ct)))
         output_stream.write(ct)
@@ -127,7 +127,7 @@ def encrypt_stream(
         next_chunk = _read_exact(input_stream, chunk_size)
         is_final = len(next_chunk) == 0
         nonce = _build_chunk_nonce(nonce_prefix, chunk_index)
-        aad = _build_chunk_aad(chunk_index, is_final=is_final)
+        aad = _build_chunk_aad(chunk_index, is_final=is_final, chunk_size=chunk_size)
         ct = aesgcm.encrypt(nonce, current_chunk, aad)
         output_stream.write(CHUNK_LEN_STRUCT.pack(len(ct)))
         output_stream.write(ct)
@@ -205,7 +205,7 @@ def iter_decrypt_stream(input_stream: Any, dek: bytes) -> Iterator[bytes]:
 
         is_final = len(next_len_bytes) == 0
         nonce = _build_chunk_nonce(nonce_prefix, chunk_index)
-        aad = _build_chunk_aad(chunk_index, is_final=is_final)
+        aad = _build_chunk_aad(chunk_index, is_final=is_final, chunk_size=chunk_size)
 
         try:
             plaintext = aesgcm.decrypt(nonce, ct_chunk, aad)

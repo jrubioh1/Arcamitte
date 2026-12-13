@@ -1,20 +1,20 @@
-import sys
+import getpass
 from typing import Any
-from django.core.management.base import BaseCommand
-from django.db.models import Q
+
+from django.core.management.base import BaseCommand, CommandError
 
 from arcamitte.models import EncryptedDocument
 
 
 class Command(BaseCommand):
-    help = "Permite listar o eliminar documentos confidenciales de la base de datos y de disco."
+    help = "Permite listar o finalizar/triturar documentos confidenciales por hash SHA-256 exacto."
 
     def add_arguments(self, parser: Any) -> None:
         parser.add_argument(
             "target",
             nargs="?",
             type=str,
-            help="Nombre del archivo o hash SHA-256 del documento a eliminar.",
+            help="Hash SHA-256 exacto (64 hex) del documento a finalizar.",
         )
         parser.add_argument(
             "--list",
@@ -25,10 +25,31 @@ class Command(BaseCommand):
         parser.add_argument(
             "--all",
             action="store_true",
-            help="Elimina TODOS los documentos registrados (y tritura sus archivos físicos asociados).",
+            help="Finaliza y tritura TODOS los documentos activos (requiere --yes).",
+        )
+        parser.add_argument(
+            "--yes",
+            action="store_true",
+            help="Confirmación explícita obligatoria para operaciones destructivas masivas.",
+        )
+        parser.add_argument(
+            "--dry-run",
+            action="store_true",
+            help="Muestra los documentos que serían finalizados sin modificar ni triturar archivos.",
+        )
+        parser.add_argument(
+            "--reason",
+            type=str,
+            default="Finalización administrativa vía CLI",
+            help="Motivo legal u operativo registrado en DocumentAccessLog.",
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
+        operator = f"cli:{getpass.getuser()}"
+        reason = (options.get("reason") or "Finalización administrativa vía CLI").strip()
+        dry_run = bool(options.get("dry_run"))
+        confirmed = bool(options.get("yes"))
+
         if options["list"]:
             docs = EncryptedDocument.objects.all().order_by("-created_at")
             if not docs.exists():
@@ -52,34 +73,53 @@ class Command(BaseCommand):
             return
 
         if options["all"]:
-            count = EncryptedDocument.objects.count()
-            if count == 0:
-                self.stdout.write(self.style.WARNING("No hay documentos para finalizar."))
+            active_qs = EncryptedDocument.objects.filter(is_consumed=False)
+            active_count = active_qs.count()
+            if active_count == 0:
+                self.stdout.write(self.style.WARNING("No hay documentos activos para finalizar."))
                 return
+            if dry_run:
+                self.stdout.write(
+                    self.style.WARNING(f"[DRY-RUN] Se finalizarían {active_count} documento(s) activo(s).")
+                )
+                return
+            if not confirmed:
+                raise CommandError(
+                    f"Operación masiva destructiva ({active_count} documentos activos). Confirme pasando '--yes'."
+                )
             from arcamitte.services import terminate_document_manually
-            for doc in EncryptedDocument.objects.all():
-                if not doc.is_consumed:
-                    terminate_document_manually(doc, admin_user="CLI", reason="Finalización masiva CLI")
-            self.stdout.write(self.style.SUCCESS(f"✅ Se han finalizado y triturado los archivos físicos de los {count} documentos."))
+
+            terminated = 0
+            for doc in active_qs.iterator(chunk_size=100):
+                ok, _ = terminate_document_manually(doc, admin_user=operator, reason=reason)
+                if ok:
+                    terminated += 1
+            self.stdout.write(
+                self.style.SUCCESS(f"✅ Se han finalizado y triturado {terminated} de {active_count} documento(s) activo(s).")
+            )
             return
 
-        target = options.get("target")
+        target = (options.get("target") or "").strip().lower()
         if not target:
-            self.stdout.write(self.style.ERROR("Error: Debe especificar el nombre del archivo o hash, o usar --list."))
-            sys.exit(1)
+            raise CommandError("Debe especificar el hash SHA-256 exacto del documento, o usar --list.")
 
-        docs = EncryptedDocument.objects.filter(
-            Q(original_filename__icontains=target) | Q(file_hash__icontains=target)
-        )
+        doc = EncryptedDocument.objects.filter(file_hash=target).first()
+        if not doc:
+            raise CommandError(
+                f"No se encontró ningún documento con el hash SHA-256 exacto '{target}' (use --list para obtener el hash completo)."
+            )
 
-        if not docs.exists():
-            self.stdout.write(self.style.ERROR(f"❌ No se encontró ningún documento que coincida con '{target}'."))
-            sys.exit(1)
+        if dry_run:
+            self.stdout.write(
+                self.style.WARNING(f"[DRY-RUN] Se finalizaría '{doc.original_filename}' (hash {doc.file_hash[:12]}...).")
+            )
+            return
 
         from arcamitte.services import terminate_document_manually
-        for doc in docs:
-            name = doc.original_filename
-            h = doc.file_hash[:12]
-            if not doc.is_consumed:
-                terminate_document_manually(doc, admin_user="CLI", reason=f"Finalización CLI para {target}")
-            self.stdout.write(self.style.SUCCESS(f"✅ Asiento '{name}' (hash {h}...) finalizado y archivo triturado con éxito."))
+
+        ok, msg = terminate_document_manually(doc, admin_user=operator, reason=reason)
+        if not ok:
+            raise CommandError(f"No se pudo finalizar el documento: {msg}")
+        self.stdout.write(
+            self.style.SUCCESS(f"✅ Asiento '{doc.original_filename}' (hash {doc.file_hash[:12]}...) finalizado y archivo triturado con éxito.")
+        )

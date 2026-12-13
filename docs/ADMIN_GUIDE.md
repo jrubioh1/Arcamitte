@@ -9,10 +9,10 @@ Esta guía está dirigida a Oficiales de Seguridad de la Información (CISO), Ad
 Arcamitte centraliza toda su gobernanza a través de su portal bespoke:
 
 ### 1.1 Cyber-Ops Bespoke Dashboard (`/dashboard/`)
-Panel de control visual moderno desarrollado con **Tailwind CSS + Flowbite** y arquitectura de componentes propia de Arcamitte, optimizado para operaciones de alta seguridad (ENS ALTO / Zero Trust):
+Panel de control visual moderno desarrollado con el **Arcamitte Design System** (CSS nativo sin dependencias externas de Tailwind ni CDNs de scripts), optimizado para operaciones de alta seguridad (ENS ALTO / Zero Trust). El panel nativo `/admin/` de Django permanece **deshabilitado por defecto** (`ARCAMITTE_ENABLE_DJANGO_ADMIN=false`):
 - **Resumen Ejecutivo (KPIs):** Conteo de documentos bajo custodia activa, archivos consumidos y sanitizados, UOs registradas y volumen de eventos.
 - **Gestor Documental:** Listado paginado con filtros por UO y estado, buscador en tiempo real por nombre de archivo o hash SHA-256.
-- **Subida Segura:** Asistente de custodia con cálculo de hash en cliente, selección de UO emisora/receptora y política de destrucción.
+- **Subida Segura:** Asistente de custodia con cálculo de hash SHA-256 en streaming en servidor durante el cifrado, selección de UO emisora/receptora y política de destrucción.
 - **Detalle y Auditoría:** Inspección de metadatos, línea temporal de eventos y finalización anticipada por vicisitud.
 - **Gestión de UOs y Miembros:** Alta y edición de unidades organizativas y asignación de usuarios con roles de Operador, Auditor o Administrador de UO.
 - **Directorio de Usuarios:** Creación y modificación de cuentas con contraseñas temporales automáticas de alta entropía.
@@ -137,9 +137,19 @@ Si un emisor detecta un error en el archivo custodiado (ej. destinatario erróne
 
 ---
 
-## 4. Tareas Programadas y Servicios Recurrentes (Daemons & Cron Jobs)
+## 4. Worker Outbox Transaccional y Tareas Programadas
 
-Para garantizar la higiene criptográfica, el saneamiento de almacenamiento y el cumplimiento de las fechas de caducidad, Arcamitte incluye comandos de gestión diseñados para ejecutarse de forma desatendida mediante `crontab`, `systemd.timer` o tareas programadas de Celery/Dramatiq:
+Para garantizar entrega duradera de correos OTP/alertas y webhooks SIEM (sin pérdida por reinicios de Gunicorn ni dependencia de Redis LRU como broker) junto con la higiene criptográfica periódica, Arcamitte incluye el worker integrado `run_outbox_worker` (desplegado automáticamente como servicio `worker` en `docker-compose.yml`):
+
+```bash
+poetry run python manage.py run_outbox_worker --poll-interval 2.0 --batch-size 20
+```
+
+Este proceso:
+1. Drena de forma atómica (`SELECT ... FOR UPDATE SKIP LOCKED`) la tabla `OutboundJob` en PostgreSQL (con payloads cifrados en reposo mediante `MultiFernet`, reintentos con backoff exponencial y paso a `DEAD_LETTER` tras agotar intentos).
+2. Ejecuta automáticamente `close_expired_documents` cada 15 minutos y `purge_expired_tokens --days 30` cada 24 horas.
+
+En despliegues sin el servicio `worker`, ambos comandos de mantenimiento pueden seguir ejecutándose manualmente o vía `crontab`/`systemd.timer`:
 
 ### 4.1 Cierre y Sanitización de Documentos Caducados
 Ejecutar periódicamente (ej. cada 15 o 30 minutos):

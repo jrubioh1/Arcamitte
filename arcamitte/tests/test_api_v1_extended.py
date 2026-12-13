@@ -207,7 +207,7 @@ class APIV1ExtendedTestCase(TestCase):
         self.assertTrue(data["accessible"])
         self.assertEqual(data["original_filename"], "contrato.pdf")
 
-        # Consulta hash fuera del perímetro de UO1
+        # Consulta hash fuera del perímetro de UO1 (anti-oráculo: indistinguible de inexistente)
         resp_out_of_scope = self.client.post(
             "/api/v1/documents/check-hash/",
             data={"file_hash": self.doc_uo3.file_hash},
@@ -215,9 +215,8 @@ class APIV1ExtendedTestCase(TestCase):
         )
         self.assertEqual(resp_out_of_scope.status_code, status.HTTP_200_OK)
         data_out = resp_out_of_scope.json()
-        self.assertTrue(data_out["exists"])
-        self.assertFalse(data_out["accessible"])
-        self.assertNotIn("original_filename", data_out)  # Cero fuga de metadatos
+        self.assertFalse(data_out["exists"])
+        self.assertNotIn("original_filename", data_out)  # Cero fuga de metadatos ni existencia
 
         # Consulta hash inexistente
         fake_hash = "a" * 64
@@ -246,12 +245,12 @@ class APIV1ExtendedTestCase(TestCase):
         self.assertEqual(resp_status_ok.status_code, status.HTTP_200_OK)
         self.assertFalse(resp_status_ok.json()["is_consumed"])
 
-        # Fuera de perímetro para UO1
+        # Fuera de perímetro para UO1 (404 uniforme anti-oráculo)
         resp_forbidden = self.client.get(
             f"/api/v1/documents/{self.doc_uo3.file_hash}/",
             HTTP_X_API_KEY=self.token_uo1_raw,
         )
-        self.assertEqual(resp_forbidden.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(resp_forbidden.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_upload_document_endpoint(self) -> None:
         """POST /api/v1/documents/ permite la ingesta de documentos cifrados por API."""

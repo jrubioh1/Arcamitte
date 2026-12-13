@@ -156,6 +156,7 @@ class APIDocumentUploadSerializer(serializers.Serializer):
     )
     description = serializers.CharField(
         required=False,
+        max_length=2000,
         default="Documento confidencial tramitado a través de la pasarela segura Arcamitte.",
         help_text="Descripción informativa o motivo confidencial del trámite.",
     )
@@ -171,7 +172,8 @@ class APIDocumentUploadSerializer(serializers.Serializer):
     )
     expires_at = serializers.DateTimeField(
         required=False,
-        default=default_document_expiry,
+        allow_null=True,
+        default=None,
         help_text="Fecha y hora de expiración en formato ISO 8601 (por defecto, 2 semanas).",
     )
     origin_uo = serializers.CharField(
@@ -193,8 +195,11 @@ class APIDocumentUploadSerializer(serializers.Serializer):
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         hours = attrs.pop("validity_hours", None)
-        if hours is not None and "expires_at" not in attrs:
+        explicit_expires = attrs.get("expires_at")
+        if hours is not None and explicit_expires is None:
             attrs["expires_at"] = timezone.now() + timezone.timedelta(hours=hours)
+        elif explicit_expires is None:
+            attrs["expires_at"] = default_document_expiry()
         return attrs
 
     def validate_original_file(self, value: Any) -> Any:
@@ -222,11 +227,11 @@ class APIDocumentUploadSerializer(serializers.Serializer):
             raise serializers.ValidationError(_("La fecha de caducidad debe ser posterior al momento actual."))
         return value
 
-    def validate_origin_uo(self, value: Optional[str]) -> Optional[OrganizationalUnit]:
+    def _resolve_active_uo(self, value: Optional[str]) -> Optional[OrganizationalUnit]:
         if not value:
             return None
         val_str = str(value).strip()
-        uo = OrganizationalUnit.objects.filter(alias__iexact=val_str, is_active=True).first()
+        uo = OrganizationalUnit.objects.filter(alias=val_str.upper(), is_active=True).first()
         if not uo and val_str.isdigit():
             uo = OrganizationalUnit.objects.filter(numeric_code=int(val_str), is_active=True).first()
         if not uo:
@@ -236,19 +241,11 @@ class APIDocumentUploadSerializer(serializers.Serializer):
             )
         return uo
 
+    def validate_origin_uo(self, value: Optional[str]) -> Optional[OrganizationalUnit]:
+        return self._resolve_active_uo(value)
+
     def validate_target_uo(self, value: Optional[str]) -> Optional[OrganizationalUnit]:
-        if not value:
-            return None
-        val_str = str(value).strip()
-        uo = OrganizationalUnit.objects.filter(alias__iexact=val_str, is_active=True).first()
-        if not uo and val_str.isdigit():
-            uo = OrganizationalUnit.objects.filter(numeric_code=int(val_str), is_active=True).first()
-        if not uo:
-            raise serializers.ValidationError(
-                _("No existe ninguna Unidad Organizativa activa con alias o código '%(val)s'.")
-                % {"val": val_str}
-            )
-        return uo
+        return self._resolve_active_uo(value)
 
 
 class APIDocumentCheckHashSerializer(serializers.Serializer):

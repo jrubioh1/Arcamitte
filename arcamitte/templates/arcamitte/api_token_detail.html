@@ -4,7 +4,7 @@
 {% block title %}{% trans "Detalles de API Token" %} - {{ token.name }}{% endblock %}
 
 {% block content %}
-<div class="mb-4 d-flex justify-content-between align-items-center">
+<div class="mb-4 d-flex justify-content-between align-items-center flex-wrap gap-2">
 	<div>
 		<div class="mb-1">
 			<a href="{% url 'dashboard:api_tokens' %}" class="text-decoration-none text-muted small d-inline-flex align-items-center gap-1">
@@ -213,7 +213,7 @@
 {% if token.is_active and not token.is_expired %}
 <div class="modal fade" id="revokeTokenModal" tabindex="-1" aria-labelledby="revokeTokenModalLabel" aria-hidden="true">
 	<div class="modal-dialog">
-		<div class="modal-content border-0 shadow">
+		<div class="modal-content shadow">
 			<form method="post" action="{% url 'dashboard:api_token_revoke' token.id %}">
 				{% csrf_token %}
 				<div class="modal-header bg-danger text-white">

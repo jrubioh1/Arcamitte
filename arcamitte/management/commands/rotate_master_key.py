@@ -21,14 +21,27 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser: Any) -> None:
         parser.add_argument(
+            "--use-current-primary",
+            action="store_true",
+            help=(
+                "Modo recomendado en dos fases (NIST SP 800-57): recifra la BD usando "
+                "settings.ARCAMITTE_FERNET_KEYS[0] ya desplegada en todos los workers."
+            ),
+        )
+        parser.add_argument(
             "--new-key",
             type=str,
-            help="Nueva clave maestra Fernet (32 bytes url-safe base64).",
+            help="Nueva clave maestra Fernet (32 bytes url-safe base64; preferir --use-current-primary).",
         )
         parser.add_argument(
             "--generate",
             action="store_true",
-            help="Genera automáticamente una nueva clave maestra Fernet criptográficamente segura.",
+            help="Genera automáticamente una nueva clave maestra Fernet (solo desarrollo o con --force-offline).",
+        )
+        parser.add_argument(
+            "--force-offline",
+            action="store_true",
+            help="Permite rotar a una clave aún no cargada en ARCAMITTE_FERNET_KEYS en producción (solo mantenimiento offline).",
         )
         parser.add_argument(
             "--dry-run",
@@ -37,20 +50,33 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
+        import hashlib
+
         dry_run = options.get("dry_run", False)
+        use_current_primary = options.get("use_current_primary", False)
         generate = options.get("generate", False)
+        force_offline = options.get("force_offline", False)
         new_key = options.get("new_key")
 
-        if generate:
-            new_key = Fernet.generate_key().decode("utf-8")
-            self.stdout.write(
-                self.style.SUCCESS(
-                    f"[ROTACIÓN] Nueva clave maestra generada criptográficamente: {new_key}"
+        current_keys = list(
+            getattr(settings, "ARCAMITTE_FERNET_KEYS", [settings.ARCAMITTE_FERNET_KEY])
+        )
+
+        if use_current_primary:
+            if not current_keys:
+                raise CommandError("ARCAMITTE_FERNET_KEYS no contiene ninguna clave activa.")
+            new_key = current_keys[0]
+        elif generate:
+            if not settings.DEBUG and not force_offline and not dry_run:
+                raise CommandError(
+                    "En producción (DEBUG=False) utilice rotación en dos fases: genere la clave "
+                    "en su gestor de secretos, despliéguela primero en ARCAMITTE_FERNET_KEYS y "
+                    "ejecute '--use-current-primary' (o pase '--force-offline' en ventana de mantenimiento)."
                 )
-            )
+            new_key = Fernet.generate_key().decode("utf-8")
         elif not new_key:
             raise CommandError(
-                "Debe proporcionar una nueva clave con '--new-key <KEY>' o usar la bandera '--generate'."
+                "Debe usar '--use-current-primary' (recomendado), '--new-key <KEY>' o '--generate'."
             )
 
         new_key = new_key.strip()
@@ -61,6 +87,9 @@ class Command(BaseCommand):
                 f"La clave maestra proporcionada no es una clave Fernet válida de 32 bytes base64 url-safe: {exc}"
             ) from None
 
+        key_fp = hashlib.sha256(new_key.encode("utf-8")).hexdigest()[:16]
+        require_in_keyring = use_current_primary or (not settings.DEBUG and not force_offline)
+
         doc_count = EncryptedDocument.objects.exclude(encrypted_dek="").count()
         totp_count = UserProfile.objects.exclude(totp_secret="").count()
 
@@ -70,14 +99,14 @@ class Command(BaseCommand):
                     f"[DRY-RUN] Simulación de rotación:\n"
                     f"  • Documentos con DEK activa a recifrar: {doc_count}\n"
                     f"  • Perfiles con secreto 2FA a recifrar : {totp_count}\n"
-                    f"  • Clave objetivo: {new_key[:8]}...{new_key[-8:]}\n"
+                    f"  • Huella SHA-256 clave objetivo       : {key_fp}...\n"
                     f"No se han realizado cambios en la base de datos."
                 )
             )
             return
 
         self.stdout.write(
-            f"Iniciando rotación atómica de claves maestras sobre {doc_count} documentos y {totp_count} perfiles..."
+            f"Iniciando rotación por lotes de claves maestras sobre {doc_count} documentos y {totp_count} perfiles..."
         )
 
         try:
@@ -85,16 +114,11 @@ class Command(BaseCommand):
                 new_primary_key=new_key,
                 operator=None,
                 client_ip="127.0.0.1",
+                require_in_keyring=require_in_keyring,
             )
         except Exception as exc:
             logger.exception("Error crítico durante la rotación de clave maestra")
             raise CommandError(f"Error al ejecutar la rotación de clave maestra: {exc}") from None
-
-        current_keys = getattr(
-            settings, "ARCAMITTE_FERNET_KEYS", [settings.ARCAMITTE_FERNET_KEY]
-        )
-        updated_ring = [new_key] + [k for k in current_keys if k != new_key]
-        ring_str = ",".join(updated_ring)
 
         self.stdout.write(
             self.style.SUCCESS(
@@ -102,9 +126,7 @@ class Command(BaseCommand):
                 f"  • Documentos recifrados : {result['rotated_documents']}\n"
                 f"  • Perfiles 2FA recifrados: {result['rotated_profiles']}\n"
                 f"  • Huella de clave nueva : {result['new_key_fingerprint']}...\n\n"
-                f"ACCIONES REQUERIDAS:\n"
-                f"1. Actualice la variable de entorno 'ARCAMITTE_FERNET_KEYS' (en '.env' o su gestor de secretos):\n\n"
-                f"   ARCAMITTE_FERNET_KEYS={ring_str}\n\n"
-                f"2. Reinicie el servidor o servicio de Arcamitte para aplicar el nuevo llavero en memoria."
+                f"NOTA DE SEGURIDAD: Por política anti-fuga, el llavero en texto claro no se imprime en consola.\n"
+                f"Verifique que ARCAMITTE_FERNET_KEYS en su gestor de secretos contiene la clave primaria ({result['new_key_fingerprint']}...) y recargue los workers."
             )
         )

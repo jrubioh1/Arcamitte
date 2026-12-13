@@ -1,0 +1,46 @@
+{% load i18n %}
+{% get_current_language as CURRENT_LANG %}
+{% get_available_languages as AVAILABLE_LANGUAGES %}
+{% get_language_info_list for AVAILABLE_LANGUAGES as LANG_INFO_LIST %}
+<div class="arca-pref-row">
+	<label class="arca-pref-label" for="{{ lang_select_id|default:'arcaLangSelect' }}">
+		<i data-feather="globe" style="width:13px;height:13px;" aria-hidden="true"></i>
+		<span>{% trans "Idioma" %}</span>
+	</label>
+	<select id="{{ lang_select_id|default:'arcaLangSelect' }}"
+			class="form-select form-select-sm arca-pref-select"
+			data-arca-lang-select="1"
+			data-lang-url="{% url 'arcamitte:set-language' %}"
+			data-lang-next="{{ request.get_full_path }}"
+			aria-label="{% trans 'Idioma' %}">
+		{% for lang in LANG_INFO_LIST %}
+			<option value="{{ lang.code }}" lang="{{ lang.code }}" {% if CURRENT_LANG|slice:':2' == lang.code|slice:':2' %}selected{% endif %}>
+				{{ lang.name_local|capfirst }} ({{ lang.code|upper }})
+			</option>
+		{% endfor %}
+	</select>
+</div>
+<div class="arca-pref-row">
+	<span class="arca-pref-label">
+		<i data-feather="sun" style="width:13px;height:13px;" aria-hidden="true"></i>
+		<span>{% trans "Tema" %}</span>
+	</span>
+	<div class="arca-segmented-control arca-segmented-control--sm" role="group" aria-label="{% trans 'Tema' %}">
+		<button type="button"
+				class="arca-segmented-item active-operational"
+				data-arca-theme="light"
+				aria-pressed="true"
+				title="{% trans 'Claro' %}">
+			<i data-feather="sun" style="width:12px;height:12px;" aria-hidden="true"></i>
+			<span>{% trans "Claro" %}</span>
+		</button>
+		<button type="button"
+				class="arca-segmented-item"
+				data-arca-theme="dark"
+				aria-pressed="false"
+				title="{% trans 'Oscuro' %}">
+			<i data-feather="moon" style="width:12px;height:12px;" aria-hidden="true"></i>
+			<span>{% trans "Oscuro" %}</span>
+		</button>
+	</div>
+</div>

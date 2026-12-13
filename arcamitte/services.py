@@ -105,6 +105,16 @@ def shutdown_email_executor(wait: bool = True) -> None:
         executor.shutdown(wait=wait, cancel_futures=False)
 
 
+def _reset_email_executor_after_fork() -> None:
+    """Reinicia el estado del pool en procesos hijos tras fork() para evitar deadlocks."""
+    global _EMAIL_EXECUTOR, _EMAIL_EXECUTOR_LOCK
+    _EMAIL_EXECUTOR = None
+    _EMAIL_EXECUTOR_LOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_email_executor_after_fork)
+
 atexit.register(shutdown_email_executor)
 
 
@@ -177,15 +187,16 @@ def dispatch_email(
                 raise
         return None
     else:
-        executor = get_email_executor()
-        return executor.submit(
-            _send_mail_worker,
-            subject,
-            message,
-            sender,
-            recipients,
-            fail_silently,
+        from arcamitte.outbox import enqueue_email_job
+
+        enqueue_email_job(
+            subject=subject,
+            message=message,
+            from_email=sender,
+            recipient_list=recipients,
+            fail_silently=fail_silently,
         )
+        return None
 
 
 def get_uo_recipient_emails(
@@ -258,7 +269,8 @@ def shred_and_delete_file(file_field: Any) -> bool:
         if path and os.path.exists(path):
             file_size = os.path.getsize(path)
             if file_size > 0:
-                with open(path, "ba+", buffering=0) as f:
+                # Modo "r+b" (sin O_APPEND) para sobrescribir bloques reales in-place (NIST SP 800-88)
+                with open(path, "r+b", buffering=0) as f:
                     f.seek(0)
                     remaining = file_size
                     while remaining > 0:
@@ -266,6 +278,8 @@ def shred_and_delete_file(file_field: Any) -> bool:
                         f.write(os.urandom(to_write))
                         remaining -= to_write
                     f.flush()
+                    os.fsync(f.fileno())
+                    f.truncate(0)
                     os.fsync(f.fileno())
             os.remove(path)
             logger.info(
@@ -393,6 +407,44 @@ def reactivate_document(
     y preservando todo el historial previo en DocumentAccessLog.
     """
     validate_document_file(original_file)
+    max_file_size = getattr(settings, "ARCAMITTE_MAX_FILE_SIZE", 50 * 1024 * 1024)
+    if getattr(original_file, "size", 0) > max_file_size:
+        raise ValidationError(
+            _("El archivo excede el tamaño máximo permitido de %(max_mb).0f MB.")
+            % {"max_mb": max_file_size / (1024 * 1024)}
+        )
+
+    # Validar destinatarios antes de tocar almacenamiento
+    normalized_emails = (
+        normalize_and_validate_email_list(new_emails)
+        if new_emails is not None
+        else document.allowed_emails
+    )
+
+    # Escaneo antivirus ClamAV en memoria también en reactivación
+    if getattr(settings, "ARCAMITTE_CLAMAV_ENABLED", False):
+        import socket
+        from arcamitte.antivirus import AntivirusError, scan_file_stream
+
+        try:
+            is_clean, threat_name = scan_file_stream(original_file)
+            if not is_clean:
+                raise ValidationError(
+                    _(
+                        "Amenaza de malware detectada por el motor antivirus: %(threat)s. "
+                        "La reactivación ha sido bloqueada."
+                    )
+                    % {"threat": threat_name}
+                )
+        except (AntivirusError, socket.error) as av_exc:
+            if not getattr(settings, "ARCAMITTE_CLAMAV_FAIL_OPEN", False):
+                raise ValidationError(
+                    _(
+                        "El motor antivirus ClamAV no está disponible para inspeccionar el archivo. "
+                        "Por política de seguridad estricta (Fail-Secure), la subida ha sido bloqueada."
+                    )
+                ) from av_exc
+
     new_hash = calculate_file_sha256(original_file)
     if new_hash != document.file_hash:
         raise ValidationError(
@@ -405,10 +457,6 @@ def reactivate_document(
     engine = get_fernet_engine()
     encrypted_dek_str = engine.encrypt(dek).decode("utf-8")
 
-    # Triturar archivo anterior en almacenamiento
-    if document.encrypted_file:
-        shred_and_delete_file(document.encrypted_file)
-
     filename = (
         getattr(original_file, "name", document.original_filename)
         or document.original_filename
@@ -416,61 +464,93 @@ def reactivate_document(
     clean_filename = os.path.basename(filename)
     enc_filename = f"{clean_filename}.enc"
 
-    with encrypt_stream_to_spooled_file(original_file, dek=dek, chunk_size=CHUNK_SIZE) as encrypted_tmp:
-        document.encrypted_file.save(enc_filename, File(encrypted_tmp), save=False)
-
-        normalized_emails = (
-            normalize_and_validate_email_list(new_emails)
-            if new_emails is not None
-            else document.allowed_emails
+    old_file_name: str | None = None
+    old_file_storage: Any = None
+    saved_new_name: str | None = None
+    with transaction.atomic():
+        locked_doc = (
+            EncryptedDocument.objects.select_for_update(of=("self",))
+            .filter(pk=document.pk)
+            .first()
         )
-        document.encrypted_dek = encrypted_dek_str
-        document.allowed_emails = normalized_emails
-        if burn_policy:
-            document.burn_policy = burn_policy
-        if new_description is not None:
-            document.description = new_description
-        if origin_uo is not None:
-            document.origin_uo = origin_uo
-        if target_uo is not None:
-            document.target_uo = target_uo
-        if uploaded_by is not None:
-            document.uploaded_by = uploaded_by
+        if not locked_doc:
+            raise ValidationError(_("El documento a reactivar ya no existe."))
 
-        if expires_at is not None:
-            document.expires_at = expires_at
-        elif document.is_expired():
-            document.expires_at = default_document_expiry()
+        if locked_doc.encrypted_file and locked_doc.encrypted_file.name:
+            old_file_name = locked_doc.encrypted_file.name
+            old_file_storage = locked_doc.encrypted_file.storage
 
-        document.is_consumed = False
-        document.consumed_by = None
-        document.consumed_at = None
-        document.consumed_recipients = []
-        document.save()
+        try:
+            with encrypt_stream_to_spooled_file(original_file, dek=dek, chunk_size=CHUNK_SIZE) as encrypted_tmp:
+                locked_doc.encrypted_file.save(enc_filename, File(encrypted_tmp), save=False)
+                saved_new_name = locked_doc.encrypted_file.name
 
-    # Invalidar tokens pendientes previos de este documento
-    AccessVerificationToken.objects.filter(document=document, is_used=False).update(
-        is_used=True
-    )
+            locked_doc.encrypted_dek = encrypted_dek_str
+            locked_doc.allowed_emails = normalized_emails
+            if burn_policy:
+                locked_doc.burn_policy = burn_policy
+            if new_description is not None:
+                locked_doc.description = new_description
+            if origin_uo is not None:
+                locked_doc.origin_uo = origin_uo
+            if target_uo is not None:
+                locked_doc.target_uo = target_uo
+            if uploaded_by is not None:
+                locked_doc.uploaded_by = uploaded_by
 
-    admin_identifier = (
-        getattr(admin_user, "email", None)
-        or getattr(admin_user, "username", None)
-        or str(admin_user or "admin")
-    )
-    DocumentAccessLog.objects.create(
-        document=document,
-        email=admin_identifier,
-        action=DocumentAccessLog.Action.REACTIVACION_DOCUMENTO,
-        origin_uo=document.origin_uo,
-        target_uo=document.target_uo,
-        ip_address=client_ip,
-        user_agent=user_agent,
-    )
+            if expires_at is not None:
+                locked_doc.expires_at = expires_at
+            elif locked_doc.is_expired():
+                locked_doc.expires_at = default_document_expiry()
+
+            locked_doc.is_consumed = False
+            locked_doc.consumed_by = None
+            locked_doc.consumed_at = None
+            locked_doc.consumed_recipients = []
+            locked_doc.save()
+        except Exception:
+            if saved_new_name:
+                try:
+                    locked_doc.encrypted_file.storage.delete(saved_new_name)
+                except Exception:
+                    pass
+            raise
+
+        # Invalidar tokens pendientes previos de este documento
+        AccessVerificationToken.objects.filter(document=locked_doc, is_used=False).update(
+            is_used=True
+        )
+
+        admin_identifier = (
+            getattr(admin_user, "email", None)
+            or getattr(admin_user, "username", None)
+            or str(admin_user or "admin")
+        )
+        DocumentAccessLog.objects.create(
+            document=locked_doc,
+            email=admin_identifier,
+            action=DocumentAccessLog.Action.REACTIVACION_DOCUMENTO,
+            origin_uo=locked_doc.origin_uo,
+            target_uo=locked_doc.target_uo,
+            ip_address=client_ip,
+            user_agent=user_agent,
+        )
+
+    if old_file_name and old_file_name != saved_new_name and old_file_storage is not None:
+        from django.db.models.fields.files import FieldFile
+
+        old_field_file = FieldFile(
+            None,
+            EncryptedDocument._meta.get_field("encrypted_file"),
+            old_file_name,
+        )
+        old_field_file.storage = old_file_storage
+        _schedule_post_commit_shred(old_field_file)
+
     logger.info(
-        f"[ARCAMITTE AUDIT] Documento {document.file_hash[:12]}... reactivado exitosamente por '{admin_identifier}'."
+        f"[ARCAMITTE AUDIT] Documento {locked_doc.file_hash[:12]}... reactivado exitosamente por '{admin_identifier}'."
     )
-    return document
+    return locked_doc
 
 
 def terminate_document_manually(
@@ -497,17 +577,31 @@ def terminate_document_manually(
     user_identifier = getattr(admin_user, "username", str(admin_user))
     user_email = getattr(admin_user, "email", user_identifier) or user_identifier
 
+    file_to_shred: Any = None
     with transaction.atomic():
-        if document.encrypted_file:
-            shred_and_delete_file(document.encrypted_file)
+        locked_doc = (
+            EncryptedDocument.objects.select_for_update(of=("self",))
+            .filter(pk=document.pk)
+            .first()
+        )
+        if not locked_doc or locked_doc.is_consumed:
+            return False, str(
+                _(
+                    "El asiento ya se encuentra finalizado y el archivo ha sido retirado."
+                )
+            )
 
-        # Crypto-Shredding: destrucción irreversible de la DEK en base de datos
-        document.encrypted_dek = ""
-        document.is_consumed = True
-        document.consumed_at = timezone.now()
-        document.consumed_by = f"Finalizado manualmente por {user_identifier}"
-        document.save(
+        file_to_shred = locked_doc.encrypted_file if locked_doc.encrypted_file else None
+
+        # Crypto-Shredding: destrucción irreversible de la DEK y referencia física en BD
+        locked_doc.encrypted_file = None
+        locked_doc.encrypted_dek = ""
+        locked_doc.is_consumed = True
+        locked_doc.consumed_at = timezone.now()
+        locked_doc.consumed_by = f"Finalizado manualmente por {user_identifier}"
+        locked_doc.save(
             update_fields=[
+                "encrypted_file",
                 "encrypted_dek",
                 "is_consumed",
                 "consumed_at",
@@ -516,6 +610,11 @@ def terminate_document_manually(
             ]
         )
 
+        # Invalidar cualquier token OTP pendiente del documento terminado
+        AccessVerificationToken.objects.filter(
+            document=locked_doc, is_used=False
+        ).update(is_used=True)
+
         detail_text = (
             f"Asiento finalizado manualmente por {user_identifier} ({user_email})."
         )
@@ -523,19 +622,28 @@ def terminate_document_manually(
             detail_text += f" Motivo: {reason.strip()}"
 
         DocumentAccessLog.objects.create(
-            document=document,
+            document=locked_doc,
             email=user_email,
             action=DocumentAccessLog.Action.FINALIZACION_MANUAL,
-            origin_uo=document.origin_uo,
-            target_uo=document.target_uo,
+            origin_uo=locked_doc.origin_uo,
+            target_uo=locked_doc.target_uo,
             ip_address=client_ip,
             user_agent=user_agent,
             details=detail_text,
         )
 
+        document.encrypted_file = None
+        document.encrypted_dek = ""
+        document.is_consumed = True
+        document.consumed_at = locked_doc.consumed_at
+        document.consumed_by = locked_doc.consumed_by
+
         logger.info(
-            f"[ARCAMITTE AUDIT] Asiento {document.file_hash[:12]}... finalizado manualmente por {user_identifier}."
+            f"[ARCAMITTE AUDIT] Asiento {locked_doc.file_hash[:12]}... finalizado manualmente por {user_identifier}."
         )
+
+    if file_to_shred:
+        _schedule_post_commit_shred(file_to_shred)
 
     return True, str(
         _(
@@ -560,29 +668,37 @@ def check_and_expire_document(
     if document.is_consumed or not document.is_expired():
         return False
 
+    file_to_shred: Any = None
     with transaction.atomic():
         doc = (
-            EncryptedDocument.objects.select_for_update().filter(pk=document.pk).first()
+            EncryptedDocument.objects.select_for_update(of=("self",))
+            .filter(pk=document.pk)
+            .first()
         )
         if not doc or doc.is_consumed or not doc.is_expired():
             return False
 
-        if doc.encrypted_file:
-            shred_and_delete_file(doc.encrypted_file)
+        file_to_shred = doc.encrypted_file if doc.encrypted_file else None
 
         # Crypto-Shredding: destrucción irreversible de la DEK en base de datos
+        doc.encrypted_file = None
         doc.encrypted_dek = ""
         doc.is_consumed = True
         doc.consumed_at = timezone.now()
         doc.consumed_by = "Sistema (Caducidad automática sin acceso en plazo)"
         doc.save(
             update_fields=[
+                "encrypted_file",
                 "encrypted_dek",
                 "is_consumed",
                 "consumed_at",
                 "consumed_by",
                 "updated_at",
             ]
+        )
+
+        AccessVerificationToken.objects.filter(document=doc, is_used=False).update(
+            is_used=True
         )
 
         expiry_str = (
@@ -605,6 +721,11 @@ def check_and_expire_document(
             f"[ARCAMITTE AUDIT] Asiento {doc.file_hash[:12]}... cerrado automáticamente por caducidad vencida."
         )
 
+    if file_to_shred:
+        _schedule_post_commit_shred(file_to_shred)
+
+    document.encrypted_file = None
+    document.encrypted_dek = ""
     document.is_consumed = True
     document.consumed_at = doc.consumed_at
     document.consumed_by = doc.consumed_by
@@ -619,11 +740,11 @@ def process_expired_documents() -> int:
     Retorna el número de asientos cerrados por caducidad.
     """
     now = timezone.now()
-    expired_docs = list(
-        EncryptedDocument.objects.filter(is_consumed=False, expires_at__lte=now)
-    )
+    qs = EncryptedDocument.objects.filter(
+        is_consumed=False, expires_at__lte=now
+    ).order_by("id")
     count = 0
-    for doc in expired_docs:
+    for doc in qs.iterator(chunk_size=100):
         if check_and_expire_document(doc):
             count += 1
     logger.info(
@@ -754,13 +875,32 @@ def upload_and_encrypt_document(
             ):
                 if existing_doc.origin_uo is not None:
                     if not UserUOMembership.objects.filter(
-                        user=uploaded_by, uo=existing_doc.origin_uo, is_active=True
+                        user=uploaded_by,
+                        uo=existing_doc.origin_uo,
+                        is_active=True,
+                        uo__is_active=True,
                     ).exists():
                         raise ValidationError(
                             _(
-                                "Ya existe un documento registrado con este mismo hash pero pertenece a otra Unidad Organizativa (%(alias)s). No tiene autorización para reactivarlo."
+                                "Ya existe un documento registrado con este mismo hash pero pertenece a otra Unidad Organizativa. No tiene autorización para reactivarlo."
                             )
-                            % {"alias": existing_doc.origin_uo.alias}
+                        )
+                    # Solo un ADMIN de la UO emisora puede reactivar un documento ya cerrado o sobrescribir uno ajeno
+                    is_origin_admin = UserUOMembership.objects.filter(
+                        user=uploaded_by,
+                        uo=existing_doc.origin_uo,
+                        is_active=True,
+                        uo__is_active=True,
+                        role=UserUOMembership.Role.ADMIN,
+                    ).exists()
+                    if not is_origin_admin and (
+                        existing_doc.is_consumed
+                        or (existing_doc.uploaded_by_id and existing_doc.uploaded_by_id != uploaded_by.id)
+                    ):
+                        raise ValidationError(
+                            _(
+                                "Solo un Administrador de la Unidad Organizativa emisora puede reactivar o sobrescribir un asiento documental ya existente."
+                            )
                         )
                 elif existing_doc.uploaded_by != uploaded_by:
                     raise ValidationError(
@@ -849,9 +989,19 @@ def upload_and_encrypt_document(
             )
 
     document = EncryptedDocument(**doc_kwargs)
-    with encrypt_stream_to_spooled_file(original_file, dek=dek, chunk_size=CHUNK_SIZE) as encrypted_tmp:
-        document.encrypted_file.save(encrypted_filename, File(encrypted_tmp), save=False)
-        document.save()
+    saved_blob_name: str | None = None
+    try:
+        with encrypt_stream_to_spooled_file(original_file, dek=dek, chunk_size=CHUNK_SIZE) as encrypted_tmp:
+            document.encrypted_file.save(encrypted_filename, File(encrypted_tmp), save=False)
+            saved_blob_name = document.encrypted_file.name
+            document.save()
+    except Exception:
+        if saved_blob_name:
+            try:
+                document.encrypted_file.storage.delete(saved_blob_name)
+            except Exception:
+                pass
+        raise
 
     logger.info(
         f"[ARCAMITTE AUDIT] Documento registrado exitosamente: id={document.pk} "
@@ -990,25 +1140,10 @@ def request_document_access(
         )
         return True, str(GENERIC_ACCESS_MESSAGE)
 
-    # Caso 3: Documento activo y correo en lista blanca
+    # Caso 3: Documento activo y correo en lista blanca (operación atómica con Outbox cifrado)
     if document.is_email_authorized(normalized_email):
-        AccessVerificationToken.objects.filter(
-            document=document,
-            email=normalized_email,
-            is_used=False,
-        ).update(is_used=True)
-
         otp_code = "".join(secrets.choice("0123456789") for _ in range(6))
         expires_at = timezone.now() + timedelta(minutes=15)
-
-        AccessVerificationToken.objects.create(
-            document=document,
-            email=normalized_email,
-            otp_code=otp_code,
-            expires_at=expires_at,
-            is_used=False,
-            failed_attempts=0,
-        )
 
         try:
             redeem_path = reverse("arcamitte:redeem-otp")
@@ -1032,9 +1167,10 @@ def request_document_access(
         desc_part = (
             f"• Descripción: {document.description}\n" if document.description else ""
         )
-        email_subject = _("Código de verificación para '%(filename)s' - Arcamitte") % {
-            "filename": doc_name
-        }
+        email_subject = str(
+            _("Código de verificación para '%(filename)s' - Arcamitte")
+            % {"filename": doc_name}
+        )
         email_body = (
             f"Estimado/a usuario/a,\n\n"
             f"Ha solicitado el acceso al siguiente documento:\n"
@@ -1053,25 +1189,50 @@ def request_document_access(
             f"Servicio de Entrega Segura - Arcamitte"
         )
 
-        dispatch_email(
-            subject=email_subject,
-            message=email_body,
-            from_email=getattr(
-                settings, "DEFAULT_FROM_EMAIL", "no-reply@arcamitte.local"
-            ),
-            recipient_list=[normalized_email],
-            fail_silently=False,
-        )
+        from arcamitte.models import OutboundJob
+        from arcamitte.outbox import enqueue_email_job
 
-        DocumentAccessLog.objects.create(
-            document=document,
-            email=normalized_email,
-            action=DocumentAccessLog.Action.OTP_ENVIADO,
-            origin_uo=document.origin_uo,
-            target_uo=document.target_uo,
-            ip_address=client_ip,
-            user_agent=user_agent,
-        )
+        with transaction.atomic():
+            locked_doc = (
+                EncryptedDocument.objects.select_for_update(of=("self",))
+                .filter(pk=document.pk)
+                .first()
+            )
+            if not locked_doc or locked_doc.is_consumed or locked_doc.is_expired():
+                return True, str(GENERIC_ACCESS_MESSAGE)
+
+            AccessVerificationToken.objects.filter(
+                document=locked_doc,
+                email=normalized_email,
+                is_used=False,
+            ).update(is_used=True)
+
+            new_token = AccessVerificationToken(
+                document=locked_doc,
+                email=normalized_email,
+                expires_at=expires_at,
+                is_used=False,
+                failed_attempts=0,
+            )
+            new_token.set_otp_code(otp_code)
+            new_token.save()
+
+            enqueue_email_job(
+                subject=email_subject,
+                message=email_body,
+                from_email=getattr(
+                    settings, "DEFAULT_FROM_EMAIL", "no-reply@arcamitte.local"
+                ),
+                recipient_list=[normalized_email],
+                priority=OutboundJob.Priority.HIGH,
+                audit_action=DocumentAccessLog.Action.OTP_ENVIADO,
+                audit_document=locked_doc,
+                audit_email=normalized_email,
+                audit_ip=client_ip,
+                audit_user_agent=user_agent or "",
+                fail_silently=False,
+            )
+
         return True, str(GENERIC_ACCESS_MESSAGE)
 
     # Correo no autorizado: PBKDF2 simulado y respuesta neutra
@@ -1247,19 +1408,38 @@ def _prepare_delivery_stream_with_watermark(
         decrypted_stream.seek(0)
         return True, decrypted_stream, False, ""
 
-    decrypted_stream.seek(0)
-    pdf_bytes = decrypted_stream.read()
-    decrypted_stream.close()
+    from arcamitte.watermark import WatermarkError, apply_watermark_to_pdf_stream
 
-    wm_ok, final_bytes, wm_applied, wm_error = _apply_forensic_watermark_if_needed(
-        document=document,
-        decrypted_bytes=pdf_bytes,
-        recipient_label=recipient_label,
-        client_ip=client_ip,
-    )
-    if not wm_ok:
-        return False, None, False, wm_error
-    return True, io.BytesIO(final_bytes), wm_applied, ""
+    fail_open = getattr(settings, "ARCAMITTE_WATERMARK_FAIL_OPEN", False)
+    try:
+        watermarked_stream = apply_watermark_to_pdf_stream(
+            pdf_stream=decrypted_stream,
+            recipient_email=recipient_label,
+            client_ip=client_ip or "N/A",
+            doc_hash=document.file_hash,
+        )
+        decrypted_stream.close()
+        return True, watermarked_stream, True, ""
+    except WatermarkError as wm_exc:
+        if fail_open:
+            logger.warning(
+                "[ARCAMITTE WATERMARK] Error aplicando marca forense (fail-open): %s",
+                wm_exc,
+            )
+            decrypted_stream.seek(0)
+            return True, decrypted_stream, False, ""
+        decrypted_stream.close()
+        return (
+            False,
+            None,
+            False,
+            str(
+                _(
+                    "No se pudo aplicar la marca de agua forense obligatoria al PDF. "
+                    "Por política de seguridad Fail-Closed el documento no ha sido destruido."
+                )
+            ),
+        )
 
 
 def _schedule_post_commit_shred(file_field: Any) -> None:
@@ -1323,14 +1503,16 @@ def consume_document_stream_with_otp(
 
     try:
         # ----------------------------------------------------------------------
-        # FASE A (Transacción corta): validación y bloqueo de intentos fallidos
+        # FASE A (Transacción corta): validación, bloqueo de fila (PostgreSQL-safe)
+        # y reserva atómica (claimed_at) para evitar carreras Burn-After-Read.
         # ----------------------------------------------------------------------
+        token_id: int | None = None
         with transaction.atomic():
             token = (
-                AccessVerificationToken.objects.select_for_update()
+                AccessVerificationToken.objects.select_for_update(of=("self",))
                 .filter(
-                    document__file_hash__iexact=clean_hash,
-                    email__iexact=clean_email,
+                    document__file_hash=clean_hash,
+                    email=clean_email,
                     is_used=False,
                 )
                 .order_by("-created_at")
@@ -1345,9 +1527,18 @@ def consume_document_stream_with_otp(
                     str(_("El código de verificación no es válido o ha expirado.")),
                 )
 
+            # Evitar que dos peticiones paralelas con el mismo OTP ejecuten Fase B a la vez
+            lease_cutoff = timezone.now() - timedelta(seconds=60)
+            if token.claimed_at and token.claimed_at > lease_cutoff:
+                return (
+                    False,
+                    None,
+                    "",
+                    str(_("Existe una descarga en curso para este código de verificación. Espere unos segundos.")),
+                )
+
             document = (
-                EncryptedDocument.objects.select_for_update()
-                .select_related("origin_uo", "target_uo")
+                EncryptedDocument.objects.select_for_update(of=("self",))
                 .filter(pk=token.document_id)
                 .first()
             )
@@ -1401,9 +1592,7 @@ def consume_document_stream_with_otp(
                     ),
                 )
 
-            is_match = secrets.compare_digest(
-                token.otp_code.encode("utf-8"), clean_otp.encode("utf-8")
-            )
+            is_match = token.verify_otp_code(clean_otp)
 
             if not is_match:
                 token.register_failed_attempt()
@@ -1427,15 +1616,11 @@ def consume_document_stream_with_otp(
                             )
                         ),
                     )
-                remaining = 3 - token.failed_attempts
                 return (
                     False,
                     None,
                     "",
-                    _(
-                        "Código de verificación incorrecto. Intentos restantes: %(remaining)d."
-                    )
-                    % {"remaining": remaining},
+                    str(_("El código de verificación no es válido o ha expirado.")),
                 )
 
             if not document.encrypted_file:
@@ -1446,6 +1631,10 @@ def consume_document_stream_with_otp(
                     str(_("El archivo cifrado no está disponible en el servidor.")),
                 )
 
+            # Reclamo atómico del token durante la Fase B
+            token.claimed_at = timezone.now()
+            token.save(update_fields=["claimed_at"])
+
             token_id = token.pk
             doc_id = document.pk
             token_email = token.email
@@ -1454,15 +1643,21 @@ def consume_document_stream_with_otp(
         # ----------------------------------------------------------------------
         # FASE B (FUERA de transacción BD): I/O de descifrado + CPU watermark
         # ----------------------------------------------------------------------
-        decrypted_stream = _decrypt_document_to_spooled_file(doc_snapshot)
-        wm_ok, delivery_stream, wm_applied, wm_error = _prepare_delivery_stream_with_watermark(
-            document=doc_snapshot,
-            decrypted_stream=decrypted_stream,
-            recipient_label=token_email,
-            client_ip=client_ip,
-        )
-        if not wm_ok:
-            return False, None, "", wm_error
+        try:
+            decrypted_stream = _decrypt_document_to_spooled_file(doc_snapshot)
+            wm_ok, delivery_stream, wm_applied, wm_error = _prepare_delivery_stream_with_watermark(
+                document=doc_snapshot,
+                decrypted_stream=decrypted_stream,
+                recipient_label=token_email,
+                client_ip=client_ip,
+            )
+            if not wm_ok:
+                AccessVerificationToken.objects.filter(pk=token_id).update(claimed_at=None)
+                return False, None, "", wm_error
+        except Exception:
+            if token_id is not None:
+                AccessVerificationToken.objects.filter(pk=token_id).update(claimed_at=None)
+            raise
 
         # ----------------------------------------------------------------------
         # FASE C (Transacción corta): re-verificación, consumo y Crypto-Shredding
@@ -1472,13 +1667,12 @@ def consume_document_stream_with_otp(
 
         with transaction.atomic():
             locked_token = (
-                AccessVerificationToken.objects.select_for_update()
+                AccessVerificationToken.objects.select_for_update(of=("self",))
                 .filter(pk=token_id)
                 .first()
             )
             locked_doc = (
-                EncryptedDocument.objects.select_for_update()
-                .select_related("origin_uo", "target_uo")
+                EncryptedDocument.objects.select_for_update(of=("self",))
                 .filter(pk=doc_id)
                 .first()
             )
@@ -1502,7 +1696,8 @@ def consume_document_stream_with_otp(
                 )
 
             locked_token.is_used = True
-            locked_token.save(update_fields=["is_used"])
+            locked_token.claimed_at = None
+            locked_token.save(update_fields=["is_used", "claimed_at"])
 
             consumed_list = list(locked_doc.consumed_recipients or [])
             if token_email not in [
@@ -1530,11 +1725,13 @@ def consume_document_stream_with_otp(
 
             if should_burn:
                 file_to_shred = locked_doc.encrypted_file
+                locked_doc.encrypted_file = None
                 locked_doc.encrypted_dek = ""
                 locked_doc.is_consumed = True
                 locked_doc.consumed_at = timezone.now()
                 locked_doc.save(
                     update_fields=[
+                        "encrypted_file",
                         "encrypted_dek",
                         "is_consumed",
                         "consumed_by",
@@ -1651,39 +1848,58 @@ def check_and_auto_close_if_file_missing(
             file_exists = bool(
                 document.encrypted_file.storage.exists(document.encrypted_file.name)
             )
-        except Exception:
-            file_exists = False
+        except Exception as exc:
+            # Fail-safe ante errores transitorios de almacenamiento (p.ej. S3/MinIO timeout):
+            # NUNCA destruir encrypted_dek por un error de red/E/S.
+            logger.error(
+                "[ARCAMITTE STORAGE] Error transitorio verificando existencia de '%s'; "
+                "se preserva el asiento sin crypto-shredding: %s",
+                document.encrypted_file.name,
+                exc,
+            )
+            return True
 
     if not file_exists and (document.is_active or not document.is_consumed):
-        document.encrypted_dek = ""
-        document.is_consumed = True
-        if not document.consumed_at:
-            document.consumed_at = timezone.now()
-        document.save(update_fields=["encrypted_dek", "is_consumed", "consumed_at"])
+        with transaction.atomic():
+            locked_doc = (
+                EncryptedDocument.objects.select_for_update(of=("self",))
+                .filter(pk=document.pk)
+                .first()
+            )
+            if not locked_doc or locked_doc.is_consumed:
+                return False
+            locked_doc.encrypted_dek = ""
+            locked_doc.is_consumed = True
+            if not locked_doc.consumed_at:
+                locked_doc.consumed_at = timezone.now()
+            locked_doc.save(update_fields=["encrypted_dek", "is_consumed", "consumed_at"])
+            document.encrypted_dek = ""
+            document.is_consumed = True
+            document.consumed_at = locked_doc.consumed_at
 
-        action = (
-            DocumentAccessLog.Action.CADUCIDAD_AUTOMATICA
-            if document.is_expired()
-            else DocumentAccessLog.Action.FINALIZACION_MANUAL
-        )
-        DocumentAccessLog.objects.create(
-            document=document,
-            email=user_identifier or "sistema@arcamitte.local",
-            action=action,
-            details=str(
-                _(
-                    "Cierre automático del asiento: el archivo físico cifrado ya no se encuentra en el almacenamiento seguro (retirada física consumada)."
-                )
-            ),
-            origin_uo=document.origin_uo,
-            target_uo=document.target_uo,
-            ip_address=client_ip or "127.0.0.1",
-            user_agent=user_agent or "Arcamitte-Integrity-Guard",
-        )
-        logger.warning(
-            f"[ARCAMITTE INTEGRITY] Asiento {document.file_hash[:12]} clausurado automáticamente: "
-            f"el archivo físico cifrado no existe en almacenamiento seguro."
-        )
+            action = (
+                DocumentAccessLog.Action.CADUCIDAD_AUTOMATICA
+                if locked_doc.is_expired()
+                else DocumentAccessLog.Action.FINALIZACION_MANUAL
+            )
+            DocumentAccessLog.objects.create(
+                document=locked_doc,
+                email=user_identifier or "sistema@arcamitte.local",
+                action=action,
+                details=str(
+                    _(
+                        "Cierre automático del asiento: el archivo físico cifrado ya no se encuentra en el almacenamiento seguro (retirada física consumada)."
+                    )
+                ),
+                origin_uo=locked_doc.origin_uo,
+                target_uo=locked_doc.target_uo,
+                ip_address=client_ip or "127.0.0.1",
+                user_agent=user_agent or "Arcamitte-Integrity-Guard",
+            )
+            logger.warning(
+                f"[ARCAMITTE INTEGRITY] Asiento {locked_doc.file_hash[:12]} clausurado automáticamente: "
+                f"el archivo físico cifrado no existe en almacenamiento seguro."
+            )
 
     return file_exists
 
@@ -1699,6 +1915,20 @@ def admin_decrypt_document(
     Permite al personal de auditoría descargar una copia descifrada mientras el documento
     NO haya sido consumido, SIN destruir el archivo ni marcar is_consumed = True.
     """
+    # Autorización SIEMPRE antes de inspeccionar/mutar estado del documento
+    if (
+        admin_user
+        and hasattr(admin_user, "is_authenticated")
+        and admin_user.is_authenticated
+        and not can_audit_download(admin_user, document)
+    ):
+        return (
+            False,
+            b"",
+            "",
+            str(_("No tiene permisos de auditoría en la UO asociada a este documento.")),
+        )
+
     file_present = check_and_auto_close_if_file_missing(
         document=document,
         user_identifier=str(
@@ -1731,19 +1961,6 @@ def admin_decrypt_document(
 
     if not document.encrypted_file:
         return False, b"", "", str(_("El archivo cifrado no está disponible."))
-
-    if (
-        admin_user
-        and hasattr(admin_user, "is_authenticated")
-        and admin_user.is_authenticated
-        and not can_audit_download(admin_user, document)
-    ):
-        return (
-            False,
-            b"",
-            "",
-            str(_("No tiene permisos de auditoría en la UO asociada a este documento.")),
-        )
 
     try:
         admin_identifier = (
@@ -1827,18 +2044,7 @@ def admin_download_and_burn_document(
     del almacenamiento seguro en disco (shred_and_delete_file) y finaliza el asiento con
     constancia legal de vicisitud y justificación legal (ENS ALTO / NIST SP 800-88).
     """
-    if document.is_consumed:
-        return (
-            False,
-            b"",
-            "",
-            str(_("El documento ya ha sido consumido y destruido del servidor.")),
-        )
-
-    if not document.encrypted_file:
-        return False, b"", "", str(_("El archivo cifrado no está disponible."))
-
-    # Control de autorización estricto (Global Admin o Admin de la UO emisora)
+    # Control de autorización estricto ANTES de revelar estado del documento
     if (
         admin_user
         and hasattr(admin_user, "is_authenticated")
@@ -1852,6 +2058,17 @@ def admin_download_and_burn_document(
             str(_("No tiene autorización para clausurar este asiento documental.")),
         )
 
+    if document.is_consumed:
+        return (
+            False,
+            b"",
+            "",
+            str(_("El documento ya ha sido consumido y destruido del servidor.")),
+        )
+
+    if not document.encrypted_file:
+        return False, b"", "", str(_("El archivo cifrado no está disponible."))
+
     try:
         admin_identifier = (
             getattr(admin_user, "email", None)
@@ -1859,11 +2076,10 @@ def admin_download_and_burn_document(
             or str(admin_user or "admin_operador")
         )
 
-        # FASE A (Transacción corta): comprobar disponibilidad y leer snapshot
+        # FASE A (Transacción corta): comprobar disponibilidad y leer snapshot (PostgreSQL-safe)
         with transaction.atomic():
             doc_snapshot = (
-                EncryptedDocument.objects.select_for_update()
-                .select_related("origin_uo", "target_uo")
+                EncryptedDocument.objects.select_for_update(of=("self",))
                 .filter(pk=document.pk)
                 .first()
             )
@@ -1894,12 +2110,11 @@ def admin_download_and_burn_document(
         finally:
             delivery_stream.close()
 
-        # FASE C (Transacción corta): re-verificar, Crypto-Shredding y auditoría atómica
+        # FASE C (Transacción corta): re-verificar, Crypto-Shredding y auditoría atómica (PostgreSQL-safe)
         file_to_shred: Any = None
         with transaction.atomic():
             locked_doc = (
-                EncryptedDocument.objects.select_for_update()
-                .select_related("origin_uo", "target_uo")
+                EncryptedDocument.objects.select_for_update(of=("self",))
                 .filter(pk=document.pk)
                 .first()
             )
@@ -2199,11 +2414,15 @@ def process_batch_import_json(data: Any) -> tuple[int, int, list[str]]:
             raw_password = u_data.get("password")
 
             if not username or not email:
+                redacted_entry = {
+                    k: ("[REDACTED]" if any(s in str(k).lower() for s in ("pass", "secret", "token")) else v)
+                    for k, v in u_data.items()
+                }
                 raise ValidationError(
                     _(
                         "Cada usuario debe incluir obligatoriamente 'username' y 'email'. Entrada inválida: %(data)s"
                     )
-                    % {"data": u_data}
+                    % {"data": redacted_entry}
                 )
 
             clean_email = validate_safe_email(email)
@@ -2686,12 +2905,18 @@ def record_failed_login(username: str, client_ip: str | None = None) -> dict[str
         "user_exists": False,
     }
 
-    # 1. Control por IP
+    # 1. Control por IP (incremento atómico cache.add + cache.incr)
     if client_ip:
         ip_cache_key = f"arcamitte_ip_fails_{client_ip}"
         window_secs = getattr(settings, "ARCAMITTE_IP_BAN_WINDOW_MINUTES", 10) * 60
-        ip_fails = cache.get(ip_cache_key, 0) + 1
-        cache.set(ip_cache_key, ip_fails, timeout=window_secs)
+        if cache.add(ip_cache_key, 1, timeout=window_secs):
+            ip_fails = 1
+        else:
+            try:
+                ip_fails = int(cache.incr(ip_cache_key))
+            except ValueError:
+                cache.set(ip_cache_key, 1, timeout=window_secs)
+                ip_fails = 1
 
         ip_threshold = getattr(
             settings, "ARCAMITTE_IP_BAN_FAILED_ATTEMPTS_THRESHOLD", 10
@@ -3026,45 +3251,22 @@ def create_certified_audit_export(
     import hashlib
     import io
     import uuid
-    from arcamitte.models import AuditExportReceipt, DocumentAccessLog
-    from arcamitte.validators import sanitize_csv_cell
+    from arcamitte.models import AuditExportReceipt, DocumentAccessLog, OrganizationalUnit
+    from arcamitte.validators import sanitize_csv_cell, sanitize_csv_header_value
 
     receipt_code = (
         f"ARCA-EXP-{timezone.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:8].upper()}"
     )
     timestamp_str = timezone.now().strftime("%Y-%m-%d %H:%M:%S UTC")
-    operator_str = getattr(user, "username", str(user))
-    operator_email = getattr(user, "email", "") or operator_str
+    operator_str = sanitize_csv_header_value(getattr(user, "username", str(user)))
+    operator_email = sanitize_csv_header_value(getattr(user, "email", "") or operator_str)
+    safe_reason = sanitize_csv_header_value(reason) or "Sin justificación declarada"
 
-    count = queryset.count()
+    max_rows = int(getattr(settings, "ARCAMITTE_MAX_AUDIT_EXPORT_ROWS", 50000) or 50000)
     applied_filters = filters or {}
 
-    buffer = io.StringIO()
-    writer = csv.writer(buffer, delimiter=";", quoting=csv.QUOTE_MINIMAL)
-
-    # Cabecera Institucional Oficial
-    buffer.write(
-        "# ==============================================================================\n"
-    )
-    buffer.write(
-        "# ARCAMITTE - INFORME OFICIAL CERTIFICADO DE AUDITORÍA Y NO REPUDIO\n"
-    )
-    buffer.write(
-        "# ==============================================================================\n"
-    )
-    buffer.write(f"# Identificador de Recibo : {receipt_code}\n")
-    buffer.write(f"# Fecha de Generación     : {timestamp_str}\n")
-    buffer.write(f"# Operador Responsable    : {operator_str} ({operator_email})\n")
-    buffer.write(f"# Dirección IP Solicitud  : {client_ip or 'No registrada'}\n")
-    buffer.write(
-        f"# Justificación Legal     : {reason or 'Sin justificación declarada'}\n"
-    )
-    buffer.write(f"# Total de Registros      : {count}\n")
-    buffer.write(
-        "# ==============================================================================\n"
-    )
-
-    # Columnas CSV
+    rows_buffer = io.StringIO()
+    writer = csv.writer(rows_buffer, delimiter=";", quoting=csv.QUOTE_MINIMAL)
     writer.writerow(
         [
             "ID",
@@ -3081,9 +3283,12 @@ def create_certified_audit_export(
         ]
     )
 
-    for log in queryset.iterator():
+    exported_count = 0
+    for log in queryset.select_related("document").iterator(chunk_size=1000):
+        if exported_count >= max_rows:
+            break
         doc_filename = log.document.original_filename if log.document else ""
-        doc_hash = log.document.file_hash if log.document else ""
+        doc_hash = log.document_file_hash or (log.document.file_hash if log.document else "")
         writer.writerow(
             [
                 sanitize_csv_cell(log.id),
@@ -3099,10 +3304,35 @@ def create_certified_audit_export(
                 sanitize_csv_cell(log.log_hash or ""),
             ]
         )
+        exported_count += 1
 
-    csv_content = buffer.getvalue()
-    csv_bytes = ("\ufeff" + csv_content).encode("utf-8")
+    count = exported_count
+    header_lines = (
+        "# ==============================================================================\n"
+        "# ARCAMITTE - INFORME OFICIAL CERTIFICADO DE AUDITORÍA Y NO REPUDIO\n"
+        "# ==============================================================================\n"
+        f"# Identificador de Recibo : {receipt_code}\n"
+        f"# Fecha de Generación     : {timestamp_str}\n"
+        f"# Operador Responsable    : {operator_str} ({operator_email})\n"
+        f"# Dirección IP Solicitud  : {sanitize_csv_header_value(client_ip) or 'No registrada'}\n"
+        f"# Justificación Legal     : {safe_reason}\n"
+        f"# Total de Registros      : {count}\n"
+        "# ==============================================================================\n"
+    )
+    csv_bytes = ("\ufeff" + header_lines + rows_buffer.getvalue()).encode("utf-8")
     export_hash = hashlib.sha256(csv_bytes).hexdigest()
+
+    scope_uo_obj = None
+    if not is_global_admin(user):
+        scope_uo_obj = (
+            OrganizationalUnit.objects.filter(
+                memberships__user=user,
+                memberships__is_active=True,
+                is_active=True,
+            )
+            .order_by("id")
+            .first()
+        )
 
     # --------------------------------------------------------------------------
     # FASE B: Sellado Criptográfico Cualificado RFC 3161 para Recibo de Exportación
@@ -3131,10 +3361,11 @@ def create_certified_audit_export(
         receipt_id=receipt_code,
         export_hash=export_hash,
         exported_by=user,
+        scope_uo=scope_uo_obj,
         records_count=count,
         filter_criteria=applied_filters,
         client_ip=client_ip,
-        reason=reason,
+        reason=safe_reason if reason else "",
         timestamp_token=timestamp_token_b64,
         timestamp_authority=tsa_authority,
         created_at=timezone.now(),
@@ -3189,8 +3420,8 @@ def verify_export_receipt(
 
     clean_term = (receipt_id_or_hash or "").strip()
     receipt = AuditExportReceipt.objects.filter(
-        models.Q(receipt_id__iexact=clean_term)
-        | models.Q(export_hash__iexact=clean_term)
+        models.Q(receipt_id=clean_term.upper())
+        | models.Q(export_hash=clean_term.lower())
     ).first()
 
     if not receipt:
@@ -3233,9 +3464,16 @@ def verify_export_receipt(
                 "authority": receipt.timestamp_authority,
             }
 
+    ts_ok = (
+        True
+        if not timestamp_verification.get("has_timestamp")
+        else bool(timestamp_verification.get("is_valid"))
+    )
+    overall_valid = (True if hash_match is None else bool(hash_match)) and ts_ok
+
     return {
         "found": True,
-        "is_valid": True if hash_match is None else hash_match,
+        "is_valid": overall_valid,
         "receipt": receipt,
         "hash_match": hash_match,
         "computed_hash": computed_hash,
@@ -3330,7 +3568,8 @@ def dispatch_siem_event(
     from urllib.parse import urlparse
 
     parsed_webhook = urlparse(webhook_url)
-    if parsed_webhook.scheme not in ("http", "https") or not parsed_webhook.netloc:
+    allowed_schemes = ("http", "https") if getattr(settings, "DEBUG", False) else ("https",)
+    if parsed_webhook.scheme not in allowed_schemes or not parsed_webhook.netloc:
         logger.warning(
             "[ARCAMITTE SIEM] URL de webhook SIEM rechazada por esquema no permitido: %s",
             parsed_webhook.scheme or "<vacío>",
@@ -3352,49 +3591,28 @@ def dispatch_siem_event(
     }
 
     token = getattr(settings, "ARCAMITTE_SIEM_WEBHOOK_TOKEN", "")
+    from arcamitte.outbox import enqueue_siem_job
 
-    def _send_webhook() -> None:
-        try:
-            import json
-            import urllib.request
-
-            headers = {
-                "Content-Type": "application/json",
-                "User-Agent": "Arcamitte-SIEM-Connector/2.0",
-            }
-            if token:
-                headers["Authorization"] = f"Bearer {token}"
-
-            req = urllib.request.Request(  # noqa: S310
-                webhook_url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers=headers,
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310  # nosec B310
-                if resp.status not in (200, 201, 202, 204):
-                    logger.warning(
-                        f"[ARCAMITTE SIEM] Respuesta inusual del webhook SIEM ({resp.status})"
-                    )
-        except Exception as exc:
-            logger.warning(
-                f"[ARCAMITTE SIEM] Error al enviar evento de seguridad a {webhook_url}: {exc}"
-            )
-
-    executor = get_email_executor()
-    if executor:
-        executor.submit(_send_webhook)
-    else:
-        _send_webhook()
+    try:
+        enqueue_siem_job(
+            webhook_url=webhook_url,
+            webhook_token=token,
+            body=payload,
+        )
+    except Exception as exc:
+        logger.warning(
+            "[ARCAMITTE SIEM] Error al encolar evento de seguridad en Outbox: %s", exc
+        )
 
 
 def rotate_master_keys(
     new_primary_key: str,
     operator: Any = None,
     client_ip: str | None = None,
+    require_in_keyring: bool = False,
 ) -> dict[str, Any]:
     """
-    Ejecuta el recifrado atómico de todas las claves de datos (DEK) de documentos
+    Ejecuta el recifrado atómico por lotes ordenados de todas las claves de datos (DEK)
     y secretos TOTP en base de datos con una nueva clave maestra Fernet primaria
     (NIST SP 800-57 Part 1 Rev. 5 / ENS op.sec.4).
     """
@@ -3408,9 +3626,15 @@ def rotate_master_keys(
             f"La clave maestra proporcionada no es una clave Fernet válida: {exc}"
         ) from None
 
-    existing_keys = getattr(
-        settings, "ARCAMITTE_FERNET_KEYS", [settings.ARCAMITTE_FERNET_KEY]
+    existing_keys = list(
+        getattr(settings, "ARCAMITTE_FERNET_KEYS", [settings.ARCAMITTE_FERNET_KEY])
     )
+    if require_in_keyring and clean_key not in existing_keys:
+        raise ValidationError(
+            "Rotación en dos fases (NIST SP 800-57): despliegue primero la nueva clave "
+            "como primaria en ARCAMITTE_FERNET_KEYS en todos los workers antes de recifrar la BD."
+        )
+
     all_keys = [clean_key] + [k for k in existing_keys if k != clean_key]
     rotation_engine = MultiFernet(
         [Fernet(k.encode("utf-8") if isinstance(k, str) else k) for k in all_keys]
@@ -3418,44 +3642,74 @@ def rotate_master_keys(
 
     rotated_docs_count = 0
     rotated_profiles_count = 0
+    batch_size = 200
 
-    with transaction.atomic():
-        # 1. Recifrado de DEKs de documentos
-        docs = EncryptedDocument.objects.select_for_update().exclude(encrypted_dek="")
-        for doc in docs:
-            rotated_dek = rotation_engine.rotate(
-                doc.encrypted_dek.encode("utf-8")
-            ).decode("utf-8")
-            doc.encrypted_dek = rotated_dek
-            doc.save(update_fields=["encrypted_dek", "updated_at"])
-            rotated_docs_count += 1
+    # 1. Recifrado por lotes deterministas (ordenados por PK para evitar deadlocks)
+    doc_ids = list(
+        EncryptedDocument.objects.exclude(encrypted_dek="")
+        .order_by("id")
+        .values_list("id", flat=True)
+    )
+    for start in range(0, len(doc_ids), batch_size):
+        chunk_ids = doc_ids[start : start + batch_size]
+        with transaction.atomic():
+            docs = list(
+                EncryptedDocument.objects.select_for_update(of=("self",))
+                .filter(pk__in=chunk_ids)
+                .exclude(encrypted_dek="")
+                .order_by("id")
+            )
+            now = timezone.now()
+            for doc in docs:
+                doc.encrypted_dek = rotation_engine.rotate(
+                    doc.encrypted_dek.encode("utf-8")
+                ).decode("utf-8")
+                doc.updated_at = now
+            if docs:
+                EncryptedDocument.objects.bulk_update(docs, ["encrypted_dek", "updated_at"])
+                rotated_docs_count += len(docs)
 
-        # 2. Recifrado de secretos TOTP de perfiles de usuario
-        profiles = UserProfile.objects.select_for_update().exclude(totp_secret="")
-        for profile in profiles:
-            rotated_totp = rotation_engine.rotate(
-                profile.totp_secret.encode("utf-8")
-            ).decode("utf-8")
-            profile.totp_secret = rotated_totp
-            profile.save(update_fields=["totp_secret", "updated_at"])
-            rotated_profiles_count += 1
+    # 2. Recifrado por lotes de secretos TOTP de perfiles de usuario
+    profile_ids = list(
+        UserProfile.objects.exclude(totp_secret="")
+        .order_by("id")
+        .values_list("id", flat=True)
+    )
+    for start in range(0, len(profile_ids), batch_size):
+        chunk_ids = profile_ids[start : start + batch_size]
+        with transaction.atomic():
+            profiles = list(
+                UserProfile.objects.select_for_update(of=("self",))
+                .filter(pk__in=chunk_ids)
+                .exclude(totp_secret="")
+                .order_by("id")
+            )
+            now = timezone.now()
+            for profile in profiles:
+                profile.totp_secret = rotation_engine.rotate(
+                    profile.totp_secret.encode("utf-8")
+                ).decode("utf-8")
+                profile.updated_at = now
+            if profiles:
+                UserProfile.objects.bulk_update(profiles, ["totp_secret", "updated_at"])
+                rotated_profiles_count += len(profiles)
 
-        operator_email = getattr(operator, "email", "") or getattr(
-            operator, "username", "Sistema"
-        )
-        key_fingerprint = hashlib.sha256(clean_key.encode("utf-8")).hexdigest()[:16]
+    operator_email = getattr(operator, "email", "") or getattr(
+        operator, "username", "Sistema"
+    )
+    key_fingerprint = hashlib.sha256(clean_key.encode("utf-8")).hexdigest()[:16]
 
-        DocumentAccessLog.objects.create(
-            document=None,
-            email=operator_email,
-            action=DocumentAccessLog.Action.ROTACION_CLAVE_MAESTRA,
-            details=(
-                f"Rotación de clave maestra completada exitosamente. "
-                f"Documentos recifrados: {rotated_docs_count}. Perfiles TOTP recifrados: {rotated_profiles_count}. "
-                f"Huella nueva clave maestra (SHA-256): {key_fingerprint}..."
-            ),
-            ip_address=client_ip,
-        )
+    DocumentAccessLog.objects.create(
+        document=None,
+        email=operator_email,
+        action=DocumentAccessLog.Action.ROTACION_CLAVE_MAESTRA,
+        details=(
+            f"Rotación de clave maestra completada exitosamente. "
+            f"Documentos recifrados: {rotated_docs_count}. Perfiles TOTP recifrados: {rotated_profiles_count}. "
+            f"Huella nueva clave maestra (SHA-256): {key_fingerprint}..."
+        ),
+        ip_address=client_ip,
+    )
 
     dispatch_siem_event(
         event_type="master_key_rotated",
@@ -3476,21 +3730,14 @@ def rotate_master_keys(
     }
 
 
-def is_totp_required_for_user(user: Any) -> bool:
+def is_totp_mandatory_for_user(user: Any) -> bool:
     """
-    Determina si el usuario debe pasar obligatoriamente por el segundo factor (2FA / TOTP).
-    Criterios de seguridad estricta (Zero Trust / ENS ALTO):
-    1. Si el usuario ya tiene 2FA configurado y activo (is_totp_enabled).
-    2. Si es Administrador Global de Seguridad (is_global_admin).
-    3. Si cuenta con rol de Administrador de Unidad Organizativa (UserUOMembership.Role.ADMIN).
-    4. Si tiene la directiva individual forzada por un administrador (is_mfa_enforced).
+    Determina si el 2FA es estrictamente obligatorio por política/rol (ignorando
+    si el usuario lo activó voluntariamente). Utilizado para decidir si un usuario
+    puede desactivar su 2FA voluntario.
     """
     if not user or not user.is_authenticated:
         return False
-
-    profile = getattr(user, "arcamitte_profile", None)
-    if profile and profile.is_totp_enabled:
-        return True
 
     from arcamitte.permissions import (
         is_global_admin,
@@ -3499,7 +3746,8 @@ def is_totp_required_for_user(user: Any) -> bool:
         is_uo_operator,
     )
 
-    # 0. Compatibilidad con directiva institucional ARCAMITTE_MFA_REQUIRED_FOR_STAFF
+    profile = getattr(user, "arcamitte_profile", None)
+
     if getattr(settings, "ARCAMITTE_MFA_REQUIRED_FOR_STAFF", False):
         if (
             getattr(user, "is_staff", False)
@@ -3509,19 +3757,12 @@ def is_totp_required_for_user(user: Any) -> bool:
         ):
             return True
 
-    # 1. Superusuario Global / Administrador de Seguridad (siempre obligatorio por ENS ALTO)
-    if is_global_admin(user):
+    if is_global_admin(user) or is_uo_admin(user):
         return True
 
-    # 2. Administrador de Unidad Organizativa (siempre obligatorio)
-    if is_uo_admin(user):
-        return True
-
-    # 3. Usuario Estándar con directiva individual forzada por superusuario
     if profile and getattr(profile, "is_mfa_enforced", False):
         return True
 
-    # 4. Directivas dinámicas de rol configuradas por UI (PlatformSecurityPolicy)
     try:
         from arcamitte.models import PlatformSecurityPolicy
 
@@ -3530,35 +3771,65 @@ def is_totp_required_for_user(user: Any) -> bool:
             return True
         if policy.mfa_enforced_for_operators and is_uo_operator(user):
             return True
-    except Exception:
-        logger.debug("No se pudo leer PlatformSecurityPolicy para verificar MFA", exc_info=True)
+    except Exception as exc:
+        # Fail-closed en seguridad: si no se puede leer la directiva, exigir 2FA
+        logger.error(
+            "[ARCAMITTE SECURITY] Error al leer PlatformSecurityPolicy; aplicando fail-closed MFA: %s",
+            exc,
+            exc_info=True,
+        )
+        return True
 
     return False
 
 
+def is_totp_required_for_user(user: Any) -> bool:
+    """
+    Determina si el usuario debe pasar por el segundo factor (2FA / TOTP) al iniciar sesión:
+    1. Si ya tiene 2FA configurado y activo (voluntario u obligatorio).
+    2. Si es obligatorio por rol, perfil individual o directiva de plataforma.
+    """
+    if not user or not user.is_authenticated:
+        return False
+
+    profile = getattr(user, "arcamitte_profile", None)
+    if profile and profile.is_totp_enabled:
+        return True
+
+    return is_totp_mandatory_for_user(user)
+
+
 def reset_user_totp(user: Any, operator: Any = None, reason: str = "") -> None:
     """
-    Resetea administrativamente las credenciales de segundo factor (2FA / TOTP) de un usuario.
-    Permite restaurar el acceso a un operador que haya extraviado su dispositivo móvil o códigos,
-    obligándole a vincular un nuevo autenticador en su siguiente inicio de sesión.
+    Resetea administrativamente las credenciales de segundo factor (2FA / TOTP) de un usuario
+    y revoca su sesión activa para forzar un nuevo enrolamiento seguro.
     """
+    from django.contrib.sessions.models import Session
+
     profile = getattr(user, "arcamitte_profile", None)
     if not profile:
         from arcamitte.models import get_or_create_user_profile
 
         profile = get_or_create_user_profile(user)
 
+    old_session_key = profile.current_session_key
     profile.is_totp_enabled = False
     profile.totp_secret = ""
     profile.totp_scratch_codes = []
+    profile.last_totp_step = None
+    profile.current_session_key = ""
     profile.save(
         update_fields=[
             "is_totp_enabled",
             "totp_secret",
             "totp_scratch_codes",
+            "last_totp_step",
+            "current_session_key",
             "updated_at",
         ]
     )
+    if old_session_key:
+        Session.objects.filter(session_key=old_session_key).delete()
 
     operator_name = getattr(operator, "username", "sistema") if operator else "sistema"
     record_audit_log(
@@ -3581,11 +3852,12 @@ def verify_user_totp_or_scratch(
     client_ip: str | None = None,
 ) -> tuple[bool, str]:
     """
-    Valida un código de segundo factor (TOTP de 6 dígitos o código de rescate).
+    Valida un código de segundo factor (TOTP de 6 dígitos con anti-replay RFC 6238 §5.2
+    o código de rescate de un solo uso).
     Retorna (es_valido, tipo_resultado: 'totp' | 'scratch' | 'not_required' | 'invalid').
     """
-    from arcamitte.models import DocumentAccessLog, get_or_create_user_profile
-    from arcamitte.totp import verify_totp_code
+    from arcamitte.models import DocumentAccessLog, UserProfile, get_or_create_user_profile
+    from arcamitte.totp import verify_totp_code_with_counter
 
     profile = get_or_create_user_profile(user)
     if not profile.is_totp_enabled:
@@ -3595,11 +3867,28 @@ def verify_user_totp_or_scratch(
     if not clean_code:
         return False, "invalid"
 
-    # 1. Comprobar si es un código numérico TOTP de 6 dígitos
+    # 1. Comprobar si es un código numérico TOTP de 6 dígitos con protección anti-replay atómica
     if len(clean_code) == 6 and clean_code.isdigit():
         secret = profile.get_totp_secret()
-        if secret and verify_totp_code(secret, clean_code):
-            return True, "totp"
+        if secret:
+            is_valid, matched_counter = verify_totp_code_with_counter(secret, clean_code)
+            if is_valid and matched_counter is not None:
+                with transaction.atomic():
+                    locked_profile = (
+                        UserProfile.objects.select_for_update(of=("self",))
+                        .filter(pk=profile.pk)
+                        .first()
+                    )
+                    if not locked_profile:
+                        return False, "invalid"
+                    if (
+                        locked_profile.last_totp_step is not None
+                        and matched_counter <= locked_profile.last_totp_step
+                    ):
+                        return False, "invalid"
+                    locked_profile.last_totp_step = matched_counter
+                    locked_profile.save(update_fields=["last_totp_step", "updated_at"])
+                return True, "totp"
 
     # 2. Comprobar si es un código de rescate (scratch code)
     if profile.consume_scratch_code(clean_code):

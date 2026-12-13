@@ -35,7 +35,10 @@ TEST_FERNET_KEY = Fernet.generate_key().decode()
 MINIMAL_TEST_PDF = make_valid_pdf_bytes("views-test")
 
 
-@override_settings(ARCAMITTE_FERNET_KEY=TEST_FERNET_KEY)
+@override_settings(
+    ARCAMITTE_FERNET_KEY=TEST_FERNET_KEY,
+    ROOT_URLCONF="arcamitte.tests.test_helpers",
+)
 class ArcamitteViewsSecurityTestCase(TestCase):
     """
     Pruebas funcionales y de seguridad de controladores, vistas web GUI, API REST y Django Admin.
@@ -167,7 +170,9 @@ class ArcamitteViewsSecurityTestCase(TestCase):
         """
         # Generar OTP solicitando acceso previamente
         request_document_access(self.document.file_hash, self.allowed_email)
-        token = AccessVerificationToken.objects.get(document=self.document, email=self.allowed_email)
+        from arcamitte.tests.test_helpers import extract_latest_otp
+
+        plain_otp = extract_latest_otp()
 
         physical_path = self.document.encrypted_file.path
         self.assertTrue(os.path.exists(physical_path))
@@ -175,7 +180,7 @@ class ArcamitteViewsSecurityTestCase(TestCase):
         post_data = {
             "file_hash": self.document.file_hash,
             "email": self.allowed_email,
-            "otp_code": token.otp_code,
+            "otp_code": plain_otp,
         }
         resp = self.client.post(reverse("arcamitte:redeem-otp"), post_data)
         self.assertEqual(resp.status_code, 200)
@@ -212,7 +217,7 @@ class ArcamitteViewsSecurityTestCase(TestCase):
         }
         resp = self.client.post(reverse("arcamitte:redeem-otp"), post_data)
         self.assertEqual(resp.status_code, 400)
-        self.assertContains(resp, "Código de verificación incorrecto", status_code=400)
+        self.assertContains(resp, "no es válido o ha expirado", status_code=400)
 
     # --------------------------------------------------------------------------
     # 3. PANEL DE ADMINISTRACIÓN (arcamitte/admin.py)
@@ -277,8 +282,10 @@ class ArcamitteViewsSecurityTestCase(TestCase):
         self.assertEqual(resp1.status_code, 200)
         self.assertEqual(resp1.json()["status"], "processed")
 
-        # 2. Obtener OTP
-        token = AccessVerificationToken.objects.get(document=self.document, email=self.allowed_email)
+        # 2. Obtener OTP del correo despachado (almacenado hasheado en BD)
+        from arcamitte.tests.test_helpers import extract_latest_otp
+
+        plain_otp = extract_latest_otp()
 
         # 3. Consumir vía API
         api_consume_url = reverse("arcamitte:api-v1-consume")
@@ -287,7 +294,7 @@ class ArcamitteViewsSecurityTestCase(TestCase):
             {
                 "file_hash": self.document.file_hash,
                 "email": self.allowed_email,
-                "otp_code": token.otp_code,
+                "otp_code": plain_otp,
             },
             content_type="application/json",
         )
@@ -355,9 +362,11 @@ class ArcamitteViewsSecurityTestCase(TestCase):
         self.assertIn("user2@empresa.com", data_all["pending_recipients"])
 
         # Si user1 consume su copia en ALL_RECIPIENTS, solo user2 queda pendiente
+        from arcamitte.tests.test_helpers import extract_latest_otp
+
         request_document_access(doc_all.file_hash, "user1@empresa.com")
-        token = AccessVerificationToken.objects.filter(document=doc_all, email="user1@empresa.com", is_used=False).latest("created_at")
-        consume_document_with_otp(doc_all.file_hash, "user1@empresa.com", token.otp_code)
+        plain_otp = extract_latest_otp()
+        consume_document_with_otp(doc_all.file_hash, "user1@empresa.com", plain_otp)
         doc_all.refresh_from_db()
         self.assertFalse(doc_all.is_consumed)
 

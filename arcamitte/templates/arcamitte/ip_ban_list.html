@@ -68,7 +68,7 @@
 	</div>
 </div>
 
-<div class="card shadow-sm border-0 mb-4">
+<div class="card shadow-sm mb-4">
 	<div class="card-body p-3">
 		<search>
 			<form method="get" class="row g-2 align-items-center"
@@ -150,7 +150,7 @@
 						</td>
 						<td class="text-end text-nowrap">
 							{% if b.is_active %}
-								<form method="post" action="{% url 'dashboard:ip_ban_unban' b.id %}" class="d-inline" onsubmit="return confirm('{% trans '¿Desea levantar el bloqueo para la IP ' %}{{ b.ip_address }}?');">
+								<form method="post" action="{% url 'dashboard:ip_ban_unban' b.id %}" class="d-inline" data-confirm-form="{% trans '¿Desea levantar el bloqueo para la IP ' %}{{ b.ip_address }}?">
 									{% csrf_token %}
 									<button type="submit" class="btn btn-sm btn-outline-success" title="{% trans 'Desbloquear IP' %}">
 										<i data-feather="check" style="width:14px;height:14px;"></i>

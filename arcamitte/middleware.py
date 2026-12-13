@@ -4,6 +4,7 @@ import logging
 from collections.abc import Callable
 
 from django.conf import settings
+from django.core.exceptions import ObjectDoesNotExist
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -24,10 +25,16 @@ class SecurityHeadersMiddleware:
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
+        import secrets as _secrets
+
+        nonce = _secrets.token_urlsafe(16)
+        request.csp_nonce = nonce  # type: ignore[attr-defined]
         response = self.get_response(request)
 
         csp = getattr(settings, "ARCAMITTE_CSP_POLICY", "")
         if csp and "Content-Security-Policy" not in response:
+            if "script-src " in csp and f"'nonce-{nonce}'" not in csp:
+                csp = csp.replace("script-src ", f"script-src 'nonce-{nonce}' ", 1)
             response["Content-Security-Policy"] = csp
 
         permissions_policy = getattr(settings, "ARCAMITTE_PERMISSIONS_POLICY", "")
@@ -121,7 +128,7 @@ class RequirePasswordChangeMiddleware:
             if profile is None:
                 try:
                     profile = request.user.arcamitte_profile
-                except Exception:
+                except ObjectDoesNotExist:
                     profile = None
 
             if profile and (
@@ -157,6 +164,22 @@ class SessionSecurityMiddleware:
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         if request.user.is_authenticated:
+            from django.contrib import messages
+            from django.contrib.auth import logout
+            from django.utils.translation import gettext as _
+
+            # 0. Revocación inmediata de usuarios desactivados (is_active=False)
+            if not getattr(request.user, "is_active", True):
+                logout(request)
+                messages.error(
+                    request,
+                    _(
+                        "Su cuenta ha sido desactivada por un administrador y su sesión ha sido cerrada."
+                    ),
+                    fail_silently=True,
+                )
+                return redirect("dashboard:login")
+
             path = request.path
             exempt_paths = [
                 reverse("dashboard:logout"),
@@ -170,9 +193,6 @@ class SessionSecurityMiddleware:
                 return self.get_response(request)
 
             from arcamitte.utils import get_client_ip
-            from django.contrib import messages
-            from django.contrib.auth import logout
-            from django.utils.translation import gettext as _
 
             current_ip = get_client_ip(request)
 
@@ -224,7 +244,7 @@ class SessionSecurityMiddleware:
                 if profile is None:
                     try:
                         profile = request.user.arcamitte_profile
-                    except Exception:
+                    except ObjectDoesNotExist:
                         profile = None
 
                 session_key = request.session.session_key
@@ -235,7 +255,14 @@ class SessionSecurityMiddleware:
                             update_fields=["current_session_key", "updated_at"]
                         )
                     elif profile.current_session_key != session_key:
-                        if request.session.get("_arca_session_initialized"):
+                        # Solo permitimos reclamar la sesión si es un login de test (force_login sin _arca_session_initialized)
+                        # cuando la sesión previa ya no existe en la tabla django_session; si existe, se revoca siempre.
+                        from django.contrib.sessions.models import Session
+
+                        prior_exists = Session.objects.filter(
+                            session_key=profile.current_session_key
+                        ).exists()
+                        if request.session.get("_arca_session_initialized") or prior_exists:
                             username = getattr(
                                 request.user, "username", str(request.user)
                             )
@@ -272,5 +299,64 @@ class SessionSecurityMiddleware:
                             )
 
                     request.session["_arca_session_initialized"] = True
+
+        return self.get_response(request)
+
+
+class MFAEnforcementMiddleware:
+    """
+    Middleware de cumplimiento de 2FA a nivel de sesión (NIST SP 800-63B / ENS ALTO).
+    Impide que una sesión autenticada sin verificación MFA acceda al sistema cuando
+    el usuario requiere 2FA por política global, rol administrativo o reseteo de TOTP.
+    """
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        if request.user.is_authenticated:
+            path = request.path
+            exempt_paths = {
+                reverse("dashboard:login"),
+                reverse("dashboard:logout"),
+                reverse("dashboard:totp_setup"),
+                reverse("dashboard:totp_verify"),
+                reverse("dashboard:password_change"),
+            }
+            if (
+                path in exempt_paths
+                or path.startswith("/i18n/")
+                or path.startswith("/set-language")
+                or path.startswith(settings.STATIC_URL)
+                or path.startswith("/health")
+                or path.startswith("/api/")
+            ):
+                return self.get_response(request)
+
+            enforce_mfa = getattr(settings, "ARCAMITTE_ENFORCE_SESSION_MFA", True)
+            if enforce_mfa and request.session.get("_arca_mfa_verified") is not True:
+                from arcamitte.services import (
+                    get_or_create_user_profile,
+                    is_totp_required_for_user,
+                )
+
+                if is_totp_required_for_user(request.user):
+                    profile = get_or_create_user_profile(request.user)
+                    if not profile.is_totp_enabled:
+                        return redirect("dashboard:totp_setup")
+
+                    from django.contrib import messages
+                    from django.contrib.auth import logout
+                    from django.utils.translation import gettext as _
+
+                    logout(request)
+                    messages.warning(
+                        request,
+                        _(
+                            "Su cuenta requiere verificación en dos pasos (2FA). Inicie sesión nuevamente para completar la verificación."
+                        ),
+                        fail_silently=True,
+                    )
+                    return redirect("dashboard:login")
 
         return self.get_response(request)

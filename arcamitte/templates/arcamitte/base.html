@@ -134,7 +134,7 @@
 				</div>
 				<div class="small text-white-50 text-truncate" style="font-size:0.74rem;">
 					{% if is_global_admin %}
-						<span class="fw-semibold" style="color:#fcd34d;">{% trans "Superusuario Global" %}</span>
+						<span class="fw-semibold arca-role-superadmin">{% trans "Superusuario Global" %}</span>
 					{% elif user_primary_uo_alias %}
 						<span>{{ user_primary_role_display }}</span> &bull; <span class="fw-semibold text-white">{{ user_primary_uo_alias }}</span>
 					{% else %}
@@ -150,19 +150,20 @@
 		<!-- Área Principal -->
 		<div class="arca-main" id="arcaMainShell">
 			<header class="arca-navbar">
-				<div class="d-flex align-items-center gap-3">
+				<div class="d-flex align-items-center gap-2 gap-sm-3 min-w-0">
 					<button id="arcaSidebarToggle" type="button" class="arca-toggle-btn" aria-label="{% trans 'Alternar menú de navegación' %}" aria-controls="arcaSidebar" aria-expanded="false">
 						<i data-feather="menu" style="width:18px;height:18px;" aria-hidden="true"></i>
 					</button>
-					<span class="d-none d-sm-inline text-muted small fw-medium">
-						{% trans "Custodia Criptográfica Descentralizada" %}
+					<span class="d-none d-lg-inline-flex align-items-center gap-2 text-muted small fw-medium text-truncate">
+						<span class="arca-live-dot" aria-hidden="true"></span>
+						<span class="text-truncate">{% trans "Custodia Criptográfica Descentralizada" %}</span>
 					</span>
 				</div>
 
-				<div class="d-flex flex-wrap align-items-center gap-2">
+				<div class="d-flex flex-wrap align-items-center gap-1 gap-sm-2 ms-auto">
 					{% if is_global_admin %}
 					<!-- Conmutador Directo (1-clic) de Modo Superusuario -->
-					<div class="arca-segmented-control me-1" role="group" id="modeSwitchGroup" aria-label="{% trans 'Modo de Interfaz' %}">
+					<div class="arca-segmented-control" role="group" id="modeSwitchGroup" aria-label="{% trans 'Modo de Interfaz' %}">
 						<a href="{% url 'dashboard:mode_selection' %}?set=governance"
 						   class="arca-segmented-item {% if dashboard_mode == 'governance' %}active-governance{% endif %}"
 						   {% if dashboard_mode == 'governance' %}aria-current="true"{% endif %}
@@ -180,30 +181,13 @@
 					</div>
 					{% endif %}
 
-					<!-- Selector de Idioma (ES / EN) -->
-					<div class="arca-segmented-control" role="group" aria-label="{% trans 'Idioma' %}">
-						<a href="{% url 'arcamitte:set-language' %}?lang=es&next={{ request.get_full_path|urlencode }}"
-						   class="arca-segmented-item {% if LANGUAGE_CODE|slice:':2' == 'es' %}active-operational{% endif %}"
-						   {% if LANGUAGE_CODE|slice:':2' == 'es' %}aria-current="true"{% endif %}
-						   lang="es"
-						   title="Español">
-							ES
-						</a>
-						<a href="{% url 'arcamitte:set-language' %}?lang=en&next={{ request.get_full_path|urlencode }}"
-						   class="arca-segmented-item {% if LANGUAGE_CODE|slice:':2' == 'en' %}active-operational{% endif %}"
-						   {% if LANGUAGE_CODE|slice:':2' == 'en' %}aria-current="true"{% endif %}
-						   lang="en"
-						   title="English">
-							EN
-						</a>
-					</div>
-
+					<!-- Menú de Cuenta y Ajustes (Idioma, Tema, Seguridad, Sesión) -->
 					<div class="dropdown ms-1">
-						<button class="btn btn-sm btn-light border dropdown-toggle d-flex align-items-center gap-2 px-2 py-1" type="button" id="userMenuBtn" data-arca-toggle="dropdown" aria-expanded="false" aria-haspopup="menu">
+						<button class="btn btn-sm btn-light border rounded-pill dropdown-toggle d-flex align-items-center gap-2 px-2 py-1" type="button" id="userMenuBtn" data-arca-toggle="dropdown" aria-expanded="false" aria-haspopup="menu">
 							<span class="badge bg-primary text-white rounded-circle p-1 d-inline-flex align-items-center justify-content-center" style="width:24px;height:24px;" aria-hidden="true">
 								{{ request.user.username|make_list|first|upper }}
 							</span>
-							<span class="fw-semibold">{{ request.user.username }}</span>
+							<span class="fw-semibold arca-user-name">{{ request.user.username }}</span>
 							{% if is_global_admin %}
 								<span class="badge bg-danger-subtle text-danger border border-danger-subtle ms-1 d-none d-sm-inline-flex align-items-center" style="font-size:0.65rem;">
 									<i data-feather="shield" style="width:10px;height:10px;" class="me-1" aria-hidden="true"></i>{% trans "Superusuario" %}
@@ -226,7 +210,7 @@
 								</span>
 							{% endif %}
 						</button>
-						<ul class="dropdown-menu dropdown-menu-end shadow" aria-labelledby="userMenuBtn" style="z-index: 1060; min-width: 240px;">
+						<ul class="dropdown-menu dropdown-menu-end shadow" aria-labelledby="userMenuBtn" style="z-index: 1060; min-width: 268px;">
 							<li class="px-3 py-2 border-bottom bg-light-subtle">
 								<div class="fw-bold text-dark text-truncate">{{ request.user.get_full_name|default:request.user.username }}</div>
 								{% if request.user.email %}
@@ -261,6 +245,9 @@
 									{% endif %}
 								</div>
 							</li>
+							<li class="arca-dropdown-prefs border-bottom">
+								{% include "arcamitte/includes/preferences_controls.html" with lang_select_id="arcaLangSelect" %}
+							</li>
 							<li>
 								<a class="dropdown-item" href="{% url 'dashboard:password_change' %}">
 									<i data-feather="lock" style="width:14px;height:14px;" class="me-2" aria-hidden="true"></i> {% trans "Cambiar Contraseña" %}
@@ -291,24 +278,26 @@
 				</div>
 			</header>
 
-			<main id="main-content" class="arca-content" tabindex="-1">
-				{% if messages %}
-					{% for message in messages %}
-						<div class="alert alert-{% if message.tags == 'error' %}danger{% elif message.tags %}{{ message.tags }}{% else %}primary{% endif %} alert-dismissible fade show" role="{% if message.tags == 'error' or message.tags == 'warning' %}alert{% else %}status{% endif %}">
-							<span>{{ message }}</span>
-							<button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="{% trans 'Cerrar aviso' %}"></button>
-						</div>
-					{% endfor %}
-				{% endif %}
+			<div class="arca-scroll-shell">
+				<main id="main-content" class="arca-content" tabindex="-1">
+					{% if messages %}
+						{% for message in messages %}
+							<div class="alert alert-{% if message.tags == 'error' %}danger{% elif message.tags %}{{ message.tags }}{% else %}primary{% endif %} alert-dismissible fade show" role="{% if message.tags == 'error' or message.tags == 'warning' %}alert{% else %}status{% endif %}">
+								<span>{{ message }}</span>
+								<button type="button" class="btn-close" data-arca-dismiss="alert" aria-label="{% trans 'Cerrar aviso' %}"></button>
+							</div>
+						{% endfor %}
+					{% endif %}
 
-				{% block content %}{% endblock %}
-			</main>
+					{% block content %}{% endblock %}
+				</main>
+			</div>
 
 			<footer class="arca-footer d-flex justify-content-between align-items-center flex-wrap gap-2">
 				<div>
 					<strong>Arcamitte</strong> &copy; {% now "Y" %} &bull; {% trans "Microservicio de Cifrado y Custodia" %}
 				</div>
-				<div class="text-muted small">
+				<div class="text-muted small arca-footer-tagline">
 					{% trans "Pasarela Segura" %}
 				</div>
 			</footer>
@@ -321,7 +310,7 @@
 			{% csrf_token %}
 			<input type="hidden" name="next" id="arcaConfirmNext" value="">
 			<div class="modal-header bg-danger text-white" id="arcaConfirmHeader">
-				<h1 class="modal-title fs-6 fw-bold d-flex align-items-center gap-2" id="arcaConfirmTitle">{% trans "Confirmar" %}</h1>
+				<h2 class="modal-title fs-6 fw-bold d-flex align-items-center gap-2" id="arcaConfirmTitle">{% trans "Confirmar" %}</h2>
 				<button type="button" class="btn-close btn-close-white" data-dialog-close aria-label="{% trans 'Cerrar diálogo' %}"></button>
 			</div>
 			<div class="modal-body">
@@ -349,7 +338,7 @@
 	<script defer src="https://cdn.jsdelivr.net/npm/feather-icons@4.29.2/dist/feather.min.js" integrity="sha384-qEqAs1VsN9WH2myXDbiP2wGGIttL9bMRZBKCl54ZnzpDlVqbYANP9vMaoT/wvQcf" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 	<script defer src="{% static 'arcamitte/vendor/htmx.min.js' %}"></script>
 	<script defer src="{% static 'arcamitte/js/arcamitte.js' %}"></script>
-	<script>
+	<script nonce="{{ csp_nonce }}">
 		document.addEventListener('htmx:configRequest', function(evt) {
 			evt.detail.headers['X-CSRFToken'] = '{{ csrf_token }}';
 		});

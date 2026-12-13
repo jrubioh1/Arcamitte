@@ -6942,3 +6942,284 @@ msgstr "¿Desea desbloquear inmediatamente la cuenta de %(username)s?"
 
 msgid "¿Desea generar una nueva clave temporal y enviarla al correo de %(username)s?"
 msgstr "¿Desea generar una nueva clave temporal y enviarla al correo de %(username)s?"
+
+
+msgid "Abra su aplicación autenticadora compatible con TOTP HMAC-SHA256 (Aegis, 2FAS, FreeOTP+, Proton Authenticator, KeePassXC, Bitwarden o 1Password) y escanee el código QR que se muestra a continuación."
+msgstr "Abra su aplicación autenticadora compatible con TOTP HMAC-SHA256 (Aegis, 2FAS, FreeOTP+, Proton Authenticator, KeePassXC, Bitwarden o 1Password) y escanee el código QR que se muestra a continuación."
+
+msgid "Acción de auditoría post-entrega"
+msgstr "Acción de auditoría post-entrega"
+
+msgid "Alta (OTP / Seguridad)"
+msgstr "Alta (OTP / Seguridad)"
+
+#, python-format
+msgid "Amenaza de malware detectada por el motor antivirus: %(threat)s. La reactivación ha sido bloqueada."
+msgstr "Amenaza de malware detectada por el motor antivirus: %(threat)s. La reactivación ha sido bloqueada."
+
+msgid "Baja (Webhooks SIEM)"
+msgstr "Baja (Webhooks SIEM)"
+
+msgid "Bloqueado en"
+msgstr "Bloqueado en"
+
+msgid "Carga útil cifrada (MultiFernet)"
+msgstr "Carga útil cifrada (MultiFernet)"
+
+msgid "Confirmar nueva contraseña"
+msgstr "Confirmar nueva contraseña"
+
+msgid "Correo de auditoría"
+msgstr "Correo de auditoría"
+
+msgid "Correo electrónico SMTP"
+msgstr "Correo electrónico SMTP"
+
+msgid "Cuenta o permisos de usuario modificados"
+msgstr "Cuenta o permisos de usuario modificados"
+
+msgid "Código OTP (hash en reposo)"
+msgstr "Código OTP (hash en reposo)"
+
+msgid "Debe confirmar la regeneración introduciendo un código TOTP vigente (o código de rescate)."
+msgstr "Debe confirmar la regeneración introduciendo un código TOTP vigente (o código de rescate)."
+
+msgid "Debe proporcionar un código TOTP vigente (o código de rescate) para desactivar 2FA."
+msgstr "Debe proporcionar un código TOTP vigente (o código de rescate) para desactivar 2FA."
+
+#, python-format
+msgid "Defina una nueva contraseña corporativa para la cuenta <strong>%(uname)s</strong>."
+msgstr "Defina una nueva contraseña corporativa para la cuenta <strong>%(uname)s</strong>."
+
+msgid "Directiva de gobernanza/seguridad modificada"
+msgstr "Directiva de gobernanza/seguridad modificada"
+
+msgid "Documento asociado"
+msgstr "Documento asociado"
+
+msgid "El archivo CSV supera el tamaño máximo permitido para verificación (25 MB)."
+msgstr "El archivo CSV supera el tamaño máximo permitido para verificación (25 MB)."
+
+msgid "El archivo JSON excede el tamaño máximo permitido de 5 MB."
+msgstr "El archivo JSON excede el tamaño máximo permitido de 5 MB."
+
+#, python-format
+msgid "El archivo excede el tamaño máximo permitido de %(max_mb).0f MB."
+msgstr "El archivo excede el tamaño máximo permitido de %(max_mb).0f MB."
+
+msgid "El documento a reactivar ya no existe."
+msgstr "El documento a reactivar ya no existe."
+
+msgid "El enlace de recuperación no es válido o ha caducado."
+msgstr "El enlace de recuperación no es válido o ha caducado."
+
+msgid "El rol inicial seleccionado no es válido."
+msgstr "El rol inicial seleccionado no es válido."
+
+#, python-format
+msgid "El usuario %(username)s ya se encuentra asignado a otra Unidad Organizativa activa. Debe ser desvinculado previamente antes de reasignarlo."
+msgstr "El usuario %(username)s ya se encuentra asignado a otra Unidad Organizativa activa. Debe ser desvinculado previamente antes de reasignarlo."
+
+msgid "El usuario emisor de este token de API se encuentra desactivado."
+msgstr "El usuario emisor de este token de API se encuentra desactivado."
+
+msgid "El usuario pertenece o perteneció a otra Unidad Organizativa. Solicite la transferencia a un Administrador Global."
+msgstr "El usuario pertenece o perteneció a otra Unidad Organizativa. Solicite la transferencia a un Administrador Global."
+
+msgid "En proceso"
+msgstr "En proceso"
+
+msgid "Enviado"
+msgstr "Enviado"
+
+msgid "Establecer Nueva Contraseña"
+msgstr "Establecer Nueva Contraseña"
+
+msgid "Existe una descarga en curso para este código de verificación. Espere unos segundos."
+msgstr "Existe una descarga en curso para este código de verificación. Espere unos segundos."
+
+msgid "Fallido (DLQ)"
+msgstr "Fallido (DLQ)"
+
+msgid "Fecha de entrega"
+msgstr "Fecha de entrega"
+
+msgid "Fecha de reserva atómica"
+msgstr "Fecha de reserva atómica"
+
+msgid "Guardar nueva contraseña"
+msgstr "Guardar nueva contraseña"
+
+msgid "Guardar rol"
+msgstr "Guardar rol"
+
+msgid "Hash SHA-256 inmutable del documento"
+msgstr "Hash SHA-256 inmutable del documento"
+
+msgid "Hash criptográfico HMAC-SHA256 salteado del código OTP de 6 dígitos."
+msgstr "Hash criptográfico HMAC-SHA256 salteado del código OTP de 6 dígitos."
+
+msgid "Hashes salteados de los códigos de recuperación de emergencia."
+msgstr "Hashes salteados de los códigos de recuperación de emergencia."
+
+msgid "Huella SHA-256 no disponible en su perímetro autorizado."
+msgstr "Huella SHA-256 no disponible en su perímetro autorizado."
+
+msgid "IP de auditoría"
+msgstr "IP de auditoría"
+
+msgid "Instantánea inmutable del hash del documento al registrar el evento para preservar la cadena."
+msgstr "Instantánea inmutable del hash del documento al registrar el evento para preservar la cadena."
+
+msgid "Intentos realizados"
+msgstr "Intentos realizados"
+
+msgid "Las contraseñas no coinciden."
+msgstr "Las contraseñas no coinciden."
+
+msgid "Los registros de auditoría legal son estrictamente inmutables y no pueden modificarse."
+msgstr "Los registros de auditoría legal son estrictamente inmutables y no pueden modificarse."
+
+msgid "Marca de bloqueo temporal durante la Fase B de descifrado para impedir carreras Burn-After-Read."
+msgstr "Marca de bloqueo temporal durante la Fase B de descifrado para impedir carreras Burn-After-Read."
+
+msgid "Máximo de intentos"
+msgstr "Máximo de intentos"
+
+msgid "No puede administrar usuarios con membresía activa en otra Unidad Organizativa."
+msgstr "No puede administrar usuarios con membresía activa en otra Unidad Organizativa."
+
+msgid "No se encontró ningún recibo oficial autorizado con el identificador o hash indicado."
+msgstr "No se encontró ningún recibo oficial autorizado con el identificador o hash indicado."
+
+msgid "No se pudo aplicar la marca de agua forense obligatoria al PDF. Por política de seguridad Fail-Closed el documento no ha sido destruido."
+msgstr "No se pudo aplicar la marca de agua forense obligatoria al PDF. Por política de seguridad Fail-Closed el documento no ha sido destruido."
+
+msgid "No se puede reactivar la membresía: el usuario pertenece actualmente a otra Unidad Organizativa activa."
+msgstr "No se puede reactivar la membresía: el usuario pertenece actualmente a otra Unidad Organizativa activa."
+
+msgid "No tiene autorización para consultar el directorio de Unidades Organizativas."
+msgstr "No tiene autorización para consultar el directorio de Unidades Organizativas."
+
+msgid "No tiene permisos de auditoría sobre este documento."
+msgstr "No tiene permisos de auditoría sobre este documento."
+
+msgid "No tiene permisos para asignar usuarios a la Unidad Organizativa indicada."
+msgstr "No tiene permisos para asignar usuarios a la Unidad Organizativa indicada."
+
+msgid "No tiene permisos para consultar documentos."
+msgstr "No tiene permisos para consultar documentos."
+
+msgid "No tiene permisos para consultar métricas de esta Unidad Organizativa."
+msgstr "No tiene permisos para consultar métricas de esta Unidad Organizativa."
+
+msgid "No tiene privilegios para incorporar un Administrador Global a una UO."
+msgstr "No tiene privilegios para incorporar un Administrador Global a una UO."
+
+msgid "No tiene privilegios suficientes para desbloquear a un Administrador Global."
+msgstr "No tiene privilegios suficientes para desbloquear a un Administrador Global."
+
+msgid "Normal (Notificaciones)"
+msgstr "Normal (Notificaciones)"
+
+msgid "Nueva contraseña"
+msgstr "Nueva contraseña"
+
+msgid "Prioridad"
+msgstr "Prioridad"
+
+msgid "Próximo intento"
+msgstr "Próximo intento"
+
+msgid "RFC 6238 TOTP (HMAC-SHA256 / 30s)"
+msgstr "RFC 6238 TOTP (HMAC-SHA256 / 30s)"
+
+msgid "Restablecimiento de contraseña - Arcamitte"
+msgstr "Restablecimiento de contraseña - Arcamitte"
+
+msgid "Rol de Unidad Organizativa inválido."
+msgstr "Rol de Unidad Organizativa inválido."
+
+msgid "Se especificaron scopes de API no válidos."
+msgstr "Se especificaron scopes de API no válidos."
+
+msgid "Se ha superado el número máximo de intentos de verificación 2FA. Inicie sesión nuevamente."
+msgstr "Se ha superado el número máximo de intentos de verificación 2FA. Inicie sesión nuevamente."
+
+msgid "Se requieren privilegios de Administrador o Auditor para consultar los registros de auditoría."
+msgstr "Se requieren privilegios de Administrador o Auditor para consultar los registros de auditoría."
+
+msgid "Se requieren privilegios de Administrador o Auditor para consultar recibos de auditoría."
+msgstr "Se requieren privilegios de Administrador o Auditor para consultar recibos de auditoría."
+
+msgid "Se requieren privilegios de Administrador o Auditor para exportar auditorías certificadas."
+msgstr "Se requieren privilegios de Administrador o Auditor para exportar auditorías certificadas."
+
+msgid "Seleccione un archivo con extensión .json (máx. 5 MB) estructurado conforme al esquema oficial (organizational_units y users)."
+msgstr "Seleccione un archivo con extensión .json (máx. 5 MB) estructurado conforme al esquema oficial (organizational_units y users)."
+
+msgid "Si la cuenta indicada existe y dispone de un correo configurado, se ha enviado un enlace firmado de recuperación."
+msgstr "Si la cuenta indicada existe y dispone de un correo configurado, se ha enviado un enlace firmado de recuperación."
+
+msgid "Solo el Administrador Global de Seguridad puede verificar la cadena criptográfica global de auditoría."
+msgstr "Solo el Administrador Global de Seguridad puede verificar la cadena criptográfica global de auditoría."
+
+msgid "Solo un Administrador de la Unidad Organizativa emisora puede reactivar o sobrescribir un asiento documental ya existente."
+msgstr "Solo un Administrador de la Unidad Organizativa emisora puede reactivar o sobrescribir un asiento documental ya existente."
+
+msgid "Su contraseña ha sido restablecida con éxito. Ya puede iniciar sesión."
+msgstr "Su contraseña ha sido restablecida con éxito. Ya puede iniciar sesión."
+
+msgid "Su cuenta ha sido desactivada por un administrador y su sesión ha sido cerrada."
+msgstr "Su cuenta ha sido desactivada por un administrador y su sesión ha sido cerrada."
+
+msgid "Su cuenta requiere verificación en dos pasos (2FA). Inicie sesión nuevamente para completar la verificación."
+msgstr "Su cuenta requiere verificación en dos pasos (2FA). Inicie sesión nuevamente para completar la verificación."
+
+msgid "Tipo de trabajo"
+msgstr "Tipo de trabajo"
+
+msgid "Trabajo Outbox Saliente"
+msgstr "Trabajo Outbox Saliente"
+
+msgid "Trabajos Outbox Salientes"
+msgstr "Trabajos Outbox Salientes"
+
+msgid "UO de alcance"
+msgstr "UO de alcance"
+
+msgid "Unidad Organizativa de alcance para aislamiento multi-tenant de recibos (null = alcance global)."
+msgstr "Unidad Organizativa de alcance para aislamiento multi-tenant de recibos (null = alcance global)."
+
+msgid "Unidad Organizativa o membresías modificadas"
+msgstr "Unidad Organizativa o membresías modificadas"
+
+msgid "User-Agent de auditoría"
+msgstr "User-Agent de auditoría"
+
+msgid "Webhook de telemetría SIEM"
+msgstr "Webhook de telemetría SIEM"
+
+msgid "Ya existe un documento registrado con este mismo hash pero pertenece a otra Unidad Organizativa. No tiene autorización para reactivarlo."
+msgstr "Ya existe un documento registrado con este mismo hash pero pertenece a otra Unidad Organizativa. No tiene autorización para reactivarlo."
+
+msgid "Último error"
+msgstr "Último error"
+
+msgid "Último intervalo temporal TOTP aceptado para impedir ataques de repetición (RFC 6238 §5.2)."
+msgstr "Último intervalo temporal TOTP aceptado para impedir ataques de repetición (RFC 6238 §5.2)."
+
+msgid "Último paso TOTP aceptado"
+msgstr "Último paso TOTP aceptado"
+
+msgid "Tema"
+msgstr "Tema"
+
+msgid "Claro"
+msgstr "Claro"
+
+msgid "Oscuro"
+msgstr "Oscuro"
+
+msgid "Preferencias"
+msgstr "Preferencias"

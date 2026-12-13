@@ -1,5 +1,6 @@
 import io
 import logging
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -77,7 +78,13 @@ def _upsert_staging_dotenv(env_file: Path, updates: dict[str, str]) -> bool:
         generated_key = True
 
     new_lines.extend(f"{key}={val}" for key, val in remaining.items())
-    env_file.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    fd = os.open(str(env_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(new_lines) + "\n")
+    try:
+        os.chmod(env_file, 0o600)
+    except OSError:
+        pass
     return generated_key
 
 
@@ -100,6 +107,20 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args: Any, **options: Any) -> None:
+        from django.core.management.base import CommandError
+
+        db_engine = str(settings.DATABASES.get("default", {}).get("ENGINE", ""))
+        allow_staging_override = (
+            os.environ.get("ARCAMITTE_ALLOW_STAGING_SETUP", "").strip().lower()
+            in ("1", "true", "yes")
+        )
+        if (not settings.DEBUG or "postgresql" in db_engine) and not allow_staging_override:
+            raise CommandError(
+                "[ARCAMITTE SECURITY BLOCK] 'setup_staging' está prohibido en entornos de "
+                "producción (DEBUG=False o PostgreSQL). Para ejecutarlo conscientemente en un "
+                "sandbox aislado, defina ARCAMITTE_ALLOW_STAGING_SETUP=true."
+            )
+
         clean: bool = options.get("clean", False)
         base_dir = Path(settings.BASE_DIR)
 

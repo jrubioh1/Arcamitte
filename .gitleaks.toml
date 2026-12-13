@@ -11,9 +11,21 @@ keywords = ["arca_live_"]
 
 [[rules]]
 id = "arcamitte-fernet-key-assignment"
-description = "Arcamitte Master Fernet Key configured in source"
-regex = '''(?i)(fernet_key|ARCAMITTE_FERNET_KEY)\s*[:=]\s*["']?[A-Za-z0-9_\-]{43}=["']?'''
-keywords = ["fernet_key", "ARCAMITTE_FERNET_KEY"]
+description = "Arcamitte Master Fernet Key(s) configured in source"
+regex = '''(?i)(fernet_keys?|ARCAMITTE_FERNET_KEYS?)\s*[:=]\s*["']?[A-Za-z0-9_\-]{43}=(["']?|,?[A-Za-z0-9_\-]{43}=)*'''
+keywords = ["fernet_key", "ARCAMITTE_FERNET_KEY", "ARCAMITTE_FERNET_KEYS"]
+
+[[rules]]
+id = "arcamitte-secret-key-assignment"
+description = "Arcamitte Django SECRET_KEY configured in source"
+regex = '''(?i)ARCAMITTE_SECRET_KEY\s*[:=]\s*["']?[A-Za-z0-9_\-!@#$%^&*+=]{32,}["']?'''
+keywords = ["ARCAMITTE_SECRET_KEY"]
+
+[[rules]]
+id = "arcamitte-siem-webhook-token"
+description = "Arcamitte SIEM Webhook Bearer Token configured in source"
+regex = '''(?i)ARCAMITTE_SIEM_WEBHOOK_TOKEN\s*[:=]\s*["']?[A-Za-z0-9_\-\.]{20,}["']?'''
+keywords = ["ARCAMITTE_SIEM_WEBHOOK_TOKEN"]
 
 [allowlist]
 description = "Allow documented template placeholders and test fixtures"
