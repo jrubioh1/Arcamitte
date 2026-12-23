@@ -2,7 +2,7 @@
 Módulo de Integración con Motor Antivirus ClamAV en Memoria (Stream In-Memory Scanner).
 
 Cumplimiento Normativo y Estándares:
-- ENS (Esquema Nacional de Seguridad) - Nivel ALTO: Medidas [op.cont.1] Protección contra código dañino.
+- ENS (Esquema Nacional de Seguridad, RD 311/2022) - Nivel ALTO: Medida [op.exp.6] Protección frente a código dañino.
 - NIST SP 800-53 Rev. 5: SI-3 (Malicious Code Protection).
 - ISO/IEC 27001:2022: Control A.8.7 (Protection against malware).
 
@@ -176,10 +176,10 @@ def scan_file_stream(
         # Terminador de flujo: bloque de longitud 0
         sock.sendall(struct.pack(">I", 0))
 
-        # Leer respuesta de clamd
+        # Leer respuesta de clamd acotada a 4 KiB (protección anti-DoS)
         raw_response = b""
-        while True:
-            data = sock.recv(4096)
+        while len(raw_response) < 4096:
+            data = sock.recv(min(4096, 4096 - len(raw_response)))
             if not data:
                 break
             raw_response += data

@@ -27,6 +27,69 @@ def is_global_admin(user: UserLike) -> bool:
     return bool(profile and getattr(profile, "is_global_admin", False))
 
 
+def is_global_auditor(user: UserLike) -> bool:
+    """
+    Comprueba si el usuario ostenta el rol segregado de Auditor Global de Seguridad
+    (solo lectura/verificación forense global, sin permisos de escritura ni administración, ENS op.acc.3).
+    """
+    if user is None or not user.is_authenticated or not getattr(user, "is_active", False):
+        return False
+    profile = getattr(user, "arcamitte_profile", None)
+    return bool(profile and getattr(profile, "is_global_auditor", False))
+
+
+def can_upload_to_uo(user: UserLike, uo: Optional[OrganizationalUnit] = None) -> bool:
+    """
+    Segregación de funciones (ENS op.acc.3):
+    - El Auditor Global (sin rol operativo) NO puede emitir/subir documentos.
+    - En una UO específica, un usuario cuyo único rol activo es AUDITOR (solo lectura/inspección)
+      NO puede subir/cifrar nuevos documentos; se requiere rol OPERATOR, ADMIN o Global Admin.
+    """
+    if user is None or not user.is_authenticated or not getattr(user, "is_active", False):
+        return False
+    if is_global_admin(user):
+        return True
+    if is_global_auditor(user) and uo is None:
+        return False
+    if uo is not None:
+        return UserUOMembership.objects.filter(  # type: ignore[misc]
+            user=user,
+            uo=uo,
+            is_active=True,
+            uo__is_active=True,
+            role__in=[UserUOMembership.Role.OPERATOR, UserUOMembership.Role.ADMIN],
+        ).exists()
+    # Sin UO explícita: permitir a usuarios operativos o usuarios sin membresías (modo personal),
+    # pero denegar a usuarios cuyo rol exclusivo en toda la plataforma es AUDITOR.
+    active_memberships = UserUOMembership.objects.filter(  # type: ignore[misc]
+        user=user, is_active=True, uo__is_active=True
+    )
+    if not active_memberships.exists():
+        return not is_global_auditor(user)
+    return active_memberships.filter(
+        role__in=[UserUOMembership.Role.OPERATOR, UserUOMembership.Role.ADMIN]
+    ).exists()
+
+
+def can_view_audit_logs(user: UserLike) -> bool:
+    """Determina si el usuario puede consultar registros de auditoría (Admin Global, Auditor Global, Admin UO o Auditor UO)."""
+    if user is None or not user.is_authenticated or not getattr(user, "is_active", False):
+        return False
+    if is_global_admin(user) or is_global_auditor(user):
+        return True
+    return UserUOMembership.objects.filter(  # type: ignore[misc]
+        user=user,
+        is_active=True,
+        uo__is_active=True,
+        role__in=[UserUOMembership.Role.ADMIN, UserUOMembership.Role.AUDITOR],
+    ).exists()
+
+
+def can_verify_audit_chain(user: UserLike) -> bool:
+    """Permite la verificación forense global de la cadena de auditoría solo a Admin Global o Auditor Global (ENS op.acc.3 / aislamiento multi-tenant)."""
+    return is_global_admin(user) or is_global_auditor(user)
+
+
 def _has_uo_role(
     user: UserLike, role: str, uo: Optional[OrganizationalUnit] = None
 ) -> bool:
@@ -78,7 +141,7 @@ def can_view_document(user: UserLike, document: EncryptedDocument) -> bool:
     """Fuente única de verdad: determina si el usuario puede consultar un asiento documental."""
     if user is None or not user.is_authenticated or not getattr(user, "is_active", False):
         return False
-    if is_global_admin(user):
+    if is_global_admin(user) or is_global_auditor(user):
         return True
     if (
         document.origin_uo_id is None
@@ -119,7 +182,7 @@ def can_audit_download(user: UserLike, document: EncryptedDocument) -> bool:
     """Determina si el usuario puede realizar descargas de auditoría administrativa preservada."""
     if user is None or not user.is_authenticated or not getattr(user, "is_active", False):
         return False
-    if is_global_admin(user):
+    if is_global_admin(user) or is_global_auditor(user):
         return True
     uo_ids = [uid for uid in (document.origin_uo_id, document.target_uo_id) if uid is not None]
     if uo_ids:

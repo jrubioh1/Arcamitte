@@ -148,6 +148,17 @@
 						<div class="form-text small text-muted">{% trans "Identificador descriptivo de la aplicación cliente." %}</div>
 					</div>
 
+					<div class="mb-3">
+						<label for="id_token_uo" class="form-label fw-semibold">{% trans "Ámbito Departamental (UO — ENS op.acc.2)" %}</label>
+						<select id="id_token_uo" name="uo_id" class="form-select">
+							<option value="">{% trans "Global (Solo si es estrictamente imprescindible)" %}</option>
+							{% for uo in active_uos %}
+								<option value="{{ uo.id }}">[{{ uo.numeric_code }}] {{ uo.alias }} — {{ uo.name }}</option>
+							{% endfor %}
+						</select>
+						<div class="form-text small text-muted">{% trans "Principio de mínimo privilegio: acote el token a una Unidad Organizativa siempre que sea posible." %}</div>
+					</div>
+
 					<fieldset class="arca-fieldset mb-3">
 						<legend>{% trans "Permisos de Acceso Operativos (Scopes M2M)" %}</legend>
 						<div class="form-check">
@@ -181,7 +192,7 @@
 						</div>
 						<div class="col-6 mb-3">
 							<label for="id_token_validity_days" class="form-label fw-semibold">{% trans "Validez (Días)" %}</label>
-							<input type="number" id="id_token_validity_days" name="validity_days" class="form-control" value="365" min="1" max="1825">
+							<input type="number" id="id_token_validity_days" name="validity_days" class="form-control" value="180" min="1" max="365">
 						</div>
 					</div>
 

@@ -415,10 +415,21 @@ class SecurityHardeningAndNonRepudiationTestCase(TestCase):
             ip_address="10.0.0.1",
         )
 
-        # Simular ataque SQL directo alterando el texto del log
-        DocumentAccessLog.objects.filter(id=log.id).update(
-            details="Texto adulterado por atacante"
-        )
+        # El ORM impide update() sobre registros de auditoría (ENS op.exp.10)
+        from django.core.exceptions import PermissionDenied
+        from django.db import connection
+
+        with self.assertRaises(PermissionDenied):
+            DocumentAccessLog.objects.filter(id=log.id).update(
+                details="Texto adulterado por atacante"
+            )
+
+        # Simular ataque SQL directo fuera de banda alterando el texto del log
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE arcamitte_documentaccesslog SET details = %s WHERE id = %s",
+                ["Texto adulterado por atacante", log.id],
+            )
 
         tamper_result = verify_audit_log_chain()
         self.assertFalse(tamper_result["is_valid"])

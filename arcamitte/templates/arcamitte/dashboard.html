@@ -27,6 +27,20 @@
 		</div>
 	</header>
 
+	{% if previous_login_at or failed_attempts_since_last_login %}
+	<div class="alert alert-info small d-flex align-items-center gap-2 mb-3" role="status">
+		<i data-feather="shield" style="width:16px;height:16px;" aria-hidden="true"></i>
+		<span>
+			{% if previous_login_at %}
+				{% blocktrans with prev=previous_login_at|date:"d/m/Y H:i:s" %}Último acceso anterior registrado: <strong>{{ prev }} UTC</strong>.{% endblocktrans %}
+			{% endif %}
+			{% if failed_attempts_since_last_login %}
+				{% blocktrans with fails=failed_attempts_since_last_login %}Intentos fallidos antes de este acceso: <strong>{{ fails }}</strong>.{% endblocktrans %}
+			{% endif %}
+		</span>
+	</div>
+	{% endif %}
+
 	<!-- Tira de indicadores KPI -->
 	<section class="arca-kpi-grid" aria-label="{% trans 'Estado de Custodia Criptográfica' %}">
 		<article class="arca-stat-card arca-kpi-card">

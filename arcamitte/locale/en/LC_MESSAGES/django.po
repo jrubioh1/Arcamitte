@@ -7143,3 +7143,251 @@ msgstr "Dark"
 
 msgid "Preferencias"
 msgstr "Preferences"
+
+
+msgid "Acceso denegado (401/403)"
+msgstr "Access denied (401/403)"
+
+msgid "Algoritmo de firma electrónica"
+msgstr "Electronic signature algorithm"
+
+msgid "Auditor (Solo inspección, verificación forense y descarga legal preservada)"
+msgstr "Auditor (Inspection, forensic verification and preserved legal download only)"
+
+msgid "Auditor Global de Seguridad"
+msgstr "Global Security Auditor"
+
+msgid "Auditor Global de Seguridad (Solo Lectura)"
+msgstr "Global Security Auditor (Read-Only)"
+
+msgid "Autenticación 2FA TOTP (ENS RD 311/2022 op.acc.6 & NIST SP 800-63B AAL2)"
+msgstr "2FA TOTP Authentication (ENS RD 311/2022 op.acc.6 & NIST SP 800-63B AAL2)"
+
+msgid "Calificación de la Información (ENS mp.info.2)"
+msgstr "Information Classification (ENS mp.info.2)"
+
+msgid "Calificación de la información (ENS mp.info.2)"
+msgstr "Information classification (ENS mp.info.2)"
+
+msgid "Carga masiva JSON ejecutada"
+msgstr "JSON batch import executed"
+
+msgid "Cierre de sesión de usuario"
+msgstr "User logout"
+
+msgid "Clave pública de verificación no configurada (ARCAMITTE_AUDIT_SIGNING_PUBLIC_KEY_PATH)."
+msgstr "Verification public key is not configured (ARCAMITTE_AUDIT_SIGNING_PUBLIC_KEY_PATH)."
+
+msgid "Confidencial (ENS Alto)"
+msgstr "Confidential (ENS High)"
+
+msgid "Contraseña cambiada por el usuario"
+msgstr "Password changed by user"
+
+msgid "Denegado"
+msgstr "Denied"
+
+msgid "Documento cifrado y custodiado"
+msgstr "Document encrypted and stored"
+
+#, python-format
+msgid "El correo '%(email)s' ya pertenece a otra cuenta en el sistema."
+msgstr "The email '%(email)s' already belongs to another account in the system."
+
+msgid "El emisor de este token global ya no dispone de privilegios de Administrador Global."
+msgstr "The issuer of this global token no longer holds Global Administrator privileges."
+
+msgid "El token de API no está autorizado para consultar miembros de esta UO."
+msgstr "The API token is not authorized to query members of this OU."
+
+msgid "Error de sintaxis en el archivo JSON proporcionado."
+msgstr "Syntax error in the provided JSON file."
+
+msgid "Exige autenticación multifactor TOTP a todos los usuarios de la organización, incluidos usuarios sin UO asignada (ENS op.acc.6 Categoría ALTA)."
+msgstr "Requires TOTP multi-factor authentication for all users in the organization, including users without an assigned OU (ENS op.acc.6 HIGH Category)."
+
+msgid "Exigir 2FA Obligatorio para Todos los Usuarios (ENS Nivel ALTO)"
+msgstr "Enforce Mandatory 2FA for All Users (ENS HIGH Level)"
+
+msgid "Fallo"
+msgstr "Failure"
+
+msgid "Fallo de verificación 2FA/TOTP"
+msgstr "2FA/TOTP verification failure"
+
+msgid "Fecha de expiración de la cuenta"
+msgstr "Account expiration date"
+
+msgid "Fecha del último acceso anterior"
+msgstr "Previous login timestamp"
+
+msgid "Fecha límite tras la cual la cuenta queda inhabilitada automáticamente (ENS op.acc.4)."
+msgstr "Cutoff date after which the account is automatically disabled (ENS op.acc.4)."
+
+msgid "Firma / Sello Electrónico Base64 (ENS mp.info.3)"
+msgstr "Electronic Signature / Seal Base64 (ENS mp.info.3)"
+
+msgid "Firma criptográfica asimétrica (Ed25519/ECDSA/RSA-PSS) sobre el recibo y el volcado CSV."
+msgstr "Asymmetric cryptographic signature (Ed25519/ECDSA/RSA-PSS) over the receipt and CSV dump."
+
+msgid "Global (Solo si es estrictamente imprescindible)"
+msgstr "Global (Only if strictly required)"
+
+msgid "Ha superado el límite de verificaciones de cadena por minuto."
+msgstr "You have exceeded the chain verification limit per minute."
+
+msgid "Huella SHA-256 de la clave pública firmante"
+msgstr "SHA-256 fingerprint of the signing public key"
+
+msgid "Identificador del actor"
+msgstr "Actor identifier"
+
+msgid "Inicio de sesión exitoso"
+msgstr "Successful login"
+
+msgid "Instante del inicio de sesión previo mostrado al usuario tras autenticarse (ENS op.acc.6)."
+msgstr "Previous login timestamp displayed to the user after authentication (ENS op.acc.6)."
+
+msgid "Intento de inicio de sesión fallido"
+msgstr "Failed login attempt"
+
+msgid "Intento fallido de código OTP"
+msgstr "Failed OTP code attempt"
+
+#, python-format
+msgid "Intentos fallidos antes de este acceso: <strong>%(fails)s</strong>."
+msgstr "Failed attempts prior to this login: <strong>%(fails)s</strong>."
+
+msgid "Intentos fallidos desde el último acceso"
+msgstr "Failed attempts since last login"
+
+msgid "La Unidad Organizativa asociada a este token de API se encuentra inactiva."
+msgstr "The Organizational Unit associated with this API token is inactive."
+
+msgid "La Unidad Organizativa seleccionada no existe o está inactiva."
+msgstr "The selected Organizational Unit does not exist or is inactive."
+
+#, python-format
+msgid "La carga masiva excede el límite de seguridad de %(max_items)d registros por bloque."
+msgstr "The batch import exceeds the security limit of %(max_items)d records per batch."
+
+msgid "Los documentos calificados como Restringido aplican obligatoriamente política de primer acceso."
+msgstr "Documents classified as Restricted enforce the first-access burn policy."
+
+msgid "Los recibos de auditoría de exportación son estrictamente inmutables y no pueden modificarse."
+msgstr "Export audit receipts are strictly immutable and cannot be modified."
+
+msgid "Membresía de UO eliminada"
+msgstr "OU membership removed"
+
+msgid "Membresía de UO modificada"
+msgstr "OU membership modified"
+
+msgid "Nivel de clasificación de seguridad asignado al documento para gobernar su tratamiento."
+msgstr "Security classification level assigned to the document to govern its handling."
+
+msgid "No cuenta con permisos para realizar descargas de auditoría administrativa sobre este documento."
+msgstr "You do not have permission to perform administrative audit downloads for this document."
+
+msgid "No dispone de privilegios administrativos para consultar el directorio de Unidades Organizativas."
+msgstr "You do not have administrative privileges to view the Organizational Units directory."
+
+msgid "No pertenece a la Unidad Organizativa consultada."
+msgstr "You do not belong to the queried Organizational Unit."
+
+msgid "No se pudo obtener el sello de tiempo cualificado RFC 3161 obligatorio (Fail-Closed ENS mp.info.4)."
+msgstr "Could not obtain the mandatory qualified RFC 3161 timestamp (Fail-Closed ENS mp.info.4)."
+
+msgid "No se pudo verificar la estructura criptográfica del sello de tiempo."
+msgstr "Could not verify the cryptographic structure of the timestamp."
+
+msgid "No tiene permisos para consultar miembros de Unidades Organizativas."
+msgstr "You do not have permission to query Organizational Unit members."
+
+msgid "Número de intentos de acceso fallidos acumulados antes del último inicio de sesión exitoso (ENS op.acc.6)."
+msgstr "Number of accumulated failed login attempts prior to the last successful login (ENS op.acc.6)."
+
+msgid "Obliga a todos los usuarios con rol de Auditor en cualquier Unidad Organizativa a enrolar y validar un segundo factor TOTP (ENS op.acc.6)."
+msgstr "Requires all users with the Auditor role in any Organizational Unit to enroll and validate a TOTP second factor (ENS op.acc.6)."
+
+msgid "Obliga a todos los usuarios con rol de Operador en cualquier Unidad Organizativa a enrolar y validar un segundo factor TOTP (ENS op.acc.6)."
+msgstr "Requires all users with the Operator role in any Organizational Unit to enroll and validate a TOTP second factor (ENS op.acc.6)."
+
+msgid "Ocurrió un error interno al procesar el archivo. Consulte los registros de auditoría."
+msgstr "An internal error occurred while processing the file. Please check the audit logs."
+
+msgid "Operación bloqueada (ENS op.exp.10): los registros y recibos de auditoría son inmutables y no admiten bulk_update()."
+msgstr "Operation blocked (ENS op.exp.10): audit logs and receipts are immutable and do not allow bulk_update()."
+
+msgid "Operación bloqueada (ENS op.exp.10): los registros y recibos de auditoría son inmutables y no admiten delete()."
+msgstr "Operation blocked (ENS op.exp.10): audit logs and receipts are immutable and do not allow delete()."
+
+msgid "Operación bloqueada (ENS op.exp.10): los registros y recibos de auditoría son inmutables y no admiten update()."
+msgstr "Operation blocked (ENS op.exp.10): audit logs and receipts are immutable and do not allow update()."
+
+msgid "Principio de mínimo privilegio: acote el token a una Unidad Organizativa siempre que sea posible."
+msgstr "Principle of least privilege: scope the token to an Organizational Unit whenever possible."
+
+msgid "Público (ENS Bajo)"
+msgstr "Public (ENS Low)"
+
+msgid "Restablecimiento de contraseña iniciado/completado"
+msgstr "Password reset initiated/completed"
+
+msgid "Restringido / Crítico (ENS Alto Reforzado)"
+msgstr "Restricted / Critical (ENS High Reinforced)"
+
+msgid "Resultado del evento (ENS op.exp.8)"
+msgstr "Event outcome (ENS op.exp.8)"
+
+msgid "Rol segregado (ENS op.acc.3) con acceso global de solo lectura a registros de auditoría, verificación de cadena y recibos, sin permisos de escritura ni administración."
+msgstr "Segregated role (ENS op.acc.3) with read-only global access to audit logs, chain verification and receipts, without write or administrative permissions."
+
+msgid "Se han revocado las sesiones activas y se ha remitido un enlace seguro de restablecimiento de un solo uso al correo del usuario."
+msgstr "Active sessions have been revoked and a secure single-use reset link has been sent to the user's email."
+
+msgid "Se requieren privilegios de Auditor o Administrador para verificar la cadena criptográfica de auditoría."
+msgstr "Auditor or Administrator privileges are required to verify the audit cryptographic chain."
+
+msgid "Segregación de funciones (ENS op.acc.3): el rol de Auditor es de solo inspección y no puede emitir ni cifrar documentos."
+msgstr "Separation of duties (ENS op.acc.3): the Auditor role is inspection-only and cannot issue or encrypt documents."
+
+msgid "Segregación de funciones (ENS op.acc.3): su rol de Auditor es de solo inspección y no permite emitir documentos."
+msgstr "Separation of duties (ENS op.acc.3): your Auditor role is inspection-only and does not allow issuing documents."
+
+msgid "Segregación de funciones (ENS op.acc.3): su rol de auditoría no permite emitir nuevos documentos."
+msgstr "Separation of duties (ENS op.acc.3): your auditing role does not allow issuing new documents."
+
+msgid "Sesión cerrada automáticamente por inactividad"
+msgstr "Session automatically closed due to inactivity"
+
+msgid "Solo un Administrador de la UO emisora, el autor del asiento personal o un Administrador Global puede clausurar el documento."
+msgstr "Only an Administrator of the issuing OU, the author of the personal entry, or a Global Administrator can close the document."
+
+msgid "Su cuenta ha alcanzado su fecha de expiración y su sesión ha sido cerrada."
+msgstr "Your account has reached its expiration date and your session has been closed."
+
+msgid "Su sesión ha sido cerrada automáticamente por inactividad (política ENS Nivel ALTO)."
+msgstr "Your session was automatically closed due to inactivity (ENS HIGH Level policy)."
+
+msgid "Token global huérfano sin responsable asignado (bloqueado por ENS op.acc.4)."
+msgstr "Orphan global token without an assigned owner (blocked by ENS op.acc.4)."
+
+msgid "Unidad Organizativa creada"
+msgstr "Organizational Unit created"
+
+msgid "Uso Interno (ENS Medio)"
+msgstr "Internal Use (ENS Medium)"
+
+msgid "[Arcamitte] Enlace seguro de restablecimiento de contraseña"
+msgstr "[Arcamitte] Secure password reset link"
+
+msgid "Ámbito Departamental (UO — ENS op.acc.2)"
+msgstr "Departmental Scope (OU — ENS op.acc.2)"
+
+msgid "Éxito"
+msgstr "Success"
+
+#, python-format
+msgid "Último acceso anterior registrado: <strong>%(prev)s UTC</strong>."
+msgstr "Last previous login recorded: <strong>%(prev)s UTC</strong>."

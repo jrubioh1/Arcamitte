@@ -51,16 +51,6 @@ urlpatterns = [
     path("canjear/", RedeemOtpView.as_view(), name="web-redeem-otp"),
     path("set-language/", set_language_view, name="web-set-language"),
     # ==========================================================================
-    # ESQUEMA Y DOCUMENTACIÓN INTERACTIVA OPENAPI 3.0 (SWAGGER / REDOC)
-    # ==========================================================================
-    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
-    path(
-        "api/docs/",
-        SpectacularSwaggerView.as_view(url_name="schema"),
-        name="swagger-ui",
-    ),
-    path("api/redoc/", SpectacularRedocView.as_view(url_name="schema"), name="redoc"),
-    # ==========================================================================
     # SUITE SEGURA DIRECTA DE LA API REST v1 (INGESTA Y CONSULTA DE ESTADO)
     # ==========================================================================
     path("api/v1/health/", APIHealthCheckView.as_view(), name="api-v1-health"),
@@ -106,6 +96,18 @@ urlpatterns = [
     # Espacio de nombres arcamitte
     path("arcamitte/", include("arcamitte.urls", namespace="arcamitte")),
 ]
+
+# Documentación OpenAPI/Swagger/ReDoc habilitada solo en DEBUG o bajo flag explícito (ENS mp.s.2)
+if settings.DEBUG or getattr(settings, "ARCAMITTE_ENABLE_API_DOCS", False):
+    urlpatterns += [
+        path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+        path(
+            "api/docs/",
+            SpectacularSwaggerView.as_view(url_name="schema"),
+            name="swagger-ui",
+        ),
+        path("api/redoc/", SpectacularRedocView.as_view(url_name="schema"), name="redoc"),
+    ]
 
 # Panel nativo de Django Admin deshabilitado por seguridad por defecto
 if getattr(settings, "ARCAMITTE_ENABLE_DJANGO_ADMIN", False):

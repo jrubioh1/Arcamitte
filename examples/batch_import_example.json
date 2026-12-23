@@ -39,9 +39,9 @@
       "email": "ciso@arcamitte.local",
       "first_name": "Marcos",
       "last_name": "Alonso",
-      "password": "PasswordCISO#2026",
       "is_global_admin": true,
       "is_mfa_enforced": true,
+      "must_change_password": true,
       "uo_alias": "DIRECCION",
       "role": "ADMIN"
     },
@@ -50,16 +50,17 @@
       "email": "dpo@arcamitte.local",
       "first_name": "Clara",
       "last_name": "Vega",
-      "password": "PasswordDPO#2026",
       "is_global_admin": true,
-      "is_mfa_enforced": true
+      "is_mfa_enforced": true,
+      "must_change_password": true
     },
     {
       "username": "admin_dir",
       "email": "admin_dir@arcamitte.local",
       "first_name": "Elena",
       "last_name": "Vázquez",
-      "password": "PasswordDir#2026",
+      "is_mfa_enforced": true,
+      "must_change_password": true,
       "uo_alias": "DIRECCION",
       "role": "ADMIN"
     },
@@ -68,7 +69,8 @@
       "email": "gestor_rrhh@arcamitte.local",
       "first_name": "Carlos",
       "last_name": "Mendoza",
-      "password": "PasswordRRHH#2026",
+      "is_mfa_enforced": true,
+      "must_change_password": true,
       "uo_alias": "RRHH",
       "role": "OPERATOR"
     },
@@ -77,7 +79,8 @@
       "email": "auditor_rrhh@arcamitte.local",
       "first_name": "Lucía",
       "last_name": "Gómez",
-      "password": "PasswordAuditor#2026",
+      "is_mfa_enforced": true,
+      "must_change_password": true,
       "uo_alias": "RRHH",
       "role": "AUDITOR"
     },
@@ -86,7 +89,8 @@
       "email": "gestor_legal@arcamitte.local",
       "first_name": "Javier",
       "last_name": "Sanz",
-      "password": "PasswordLegal#2026",
+      "is_mfa_enforced": true,
+      "must_change_password": true,
       "uo_alias": "LEGAL",
       "role": "OPERATOR"
     },
@@ -95,7 +99,8 @@
       "email": "auditor_gral@arcamitte.local",
       "first_name": "Marta",
       "last_name": "Navarro",
-      "password": "PasswordAudGral#2026",
+      "is_mfa_enforced": true,
+      "must_change_password": true,
       "uo_alias": "AUDITORIA",
       "role": "AUDITOR"
     }

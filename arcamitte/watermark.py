@@ -14,12 +14,17 @@ manteniendo las páginas del documento 100% limpias e intactas visualmente.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
+import zipfile
 from typing import Any, Optional
 
+from django.conf import settings
 from django.utils import timezone
 import pypdf
+
+from arcamitte.crypto import SecureSpooledTemporaryFile
 
 logger = logging.getLogger("arcamitte.security")
 
@@ -120,11 +125,16 @@ def _prepare_forensic_metadata(
     timestamp_str: str,
     doc_hash: Optional[str] = None,
 ) -> dict[str, str]:
-    """Construye el diccionario de metadatos forenses preservando las claves previas."""
+    """
+    Construye el diccionario de metadatos forenses aplicando limpieza de metadatos
+    ocultos de origen cuando ARCAMITTE_STRIP_DOCUMENT_METADATA=True (ENS mp.info.5).
+    """
     clean_meta: dict[str, str] = {}
-    for key, value in existing_meta.items():
-        if isinstance(key, str) and not key.startswith("/Arcamitte"):
-            clean_meta[key] = str(value)
+    strip_original = bool(getattr(settings, "ARCAMITTE_STRIP_DOCUMENT_METADATA", True))
+    if not strip_original:
+        for key, value in existing_meta.items():
+            if isinstance(key, str) and not key.startswith("/Arcamitte"):
+                clean_meta[key] = str(value)
 
     clean_meta.update(
         {
@@ -137,6 +147,75 @@ def _prepare_forensic_metadata(
         }
     )
     return clean_meta
+
+
+def _strip_pdf_xmp_metadata(writer: pypdf.PdfWriter) -> None:
+    """Elimina el flujo XMP (/Metadata) del catálogo raíz PDF cuando la limpieza ENS mp.info.5 está activa."""
+    if not bool(getattr(settings, "ARCAMITTE_STRIP_DOCUMENT_METADATA", True)):
+        return
+    try:
+        root_obj = getattr(writer, "_root_object", None)
+        if root_obj is not None and "/Metadata" in root_obj:
+            del root_obj["/Metadata"]
+    except Exception:
+        logger.debug("No se pudo eliminar flujo XMP /Metadata del PDF.", exc_info=True)
+
+
+def sanitize_office_document_stream(
+    doc_stream: Any,
+    extension: str,
+    max_in_memory: int = 2 * 1024 * 1024,
+) -> Any:
+    """
+    Limpia metadatos internos (autor, organización, historial de propiedades) en documentos
+    OpenXML (.docx/.xlsx/.pptx) y ODF (.odt/.ods/.odp/.odg) antes de su entrega (ENS mp.info.5).
+    """
+    ext = (extension or "").lower()
+    if ext not in {".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".odg"}:
+        return doc_stream
+
+    if hasattr(doc_stream, "seek"):
+        doc_stream.seek(0)
+
+    clean_core_xml = (
+        b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        b'<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+        b'xmlns:dc="http://purl.org/dc/elements/1.1/"/>'
+    )
+    clean_app_xml = (
+        b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        b'<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"/>'
+    )
+    clean_odf_meta = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        b'office:version="1.2"><office:meta/></office:document-meta>'
+    )
+
+    out_spooled = SecureSpooledTemporaryFile(max_size=max_in_memory)
+    try:
+        with zipfile.ZipFile(doc_stream, "r") as zin, zipfile.ZipFile(
+            out_spooled, "w", compression=zipfile.ZIP_DEFLATED
+        ) as zout:
+            for item in zin.infolist():
+                norm_name = item.filename.lstrip("/")
+                if norm_name == "docProps/core.xml":
+                    zout.writestr(item, clean_core_xml)
+                elif norm_name == "docProps/app.xml":
+                    zout.writestr(item, clean_app_xml)
+                elif norm_name == "docProps/custom.xml":
+                    continue
+                elif norm_name == "meta.xml" and ext in {".odt", ".ods", ".odp", ".odg"}:
+                    zout.writestr(item, clean_odf_meta)
+                else:
+                    zout.writestr(item, zin.read(item.filename))
+        out_spooled.seek(0)
+        return out_spooled
+    except Exception:
+        out_spooled.close()
+        if hasattr(doc_stream, "seek"):
+            doc_stream.seek(0)
+        return doc_stream
 
 
 def apply_pdf_watermark(
@@ -208,14 +287,18 @@ def apply_pdf_watermark(
             doc_hash=doc_hash,
         )
         writer.add_metadata(forensic_meta)
+        _strip_pdf_xmp_metadata(writer)
 
         output_stream = io.BytesIO()
         writer.write(output_stream)
         watermarked_bytes = output_stream.getvalue()
 
+        recipient_ref = hashlib.sha256(recipient_email.strip().lower().encode("utf-8")).hexdigest()[:12]
         logger.info(
-            f"[WATERMARK] Marca forense en metadatos aplicada con éxito ({len(watermarked_bytes)} bytes, "
-            f"{total_pages} págs) para {recipient_email} desde {client_ip}."
+            "[WATERMARK] Marca forense en metadatos aplicada (%d bytes, %d págs, ref=%s).",
+            len(watermarked_bytes),
+            total_pages,
+            recipient_ref,
         )
         return watermarked_bytes
 
@@ -275,7 +358,7 @@ def apply_watermark_to_pdf_stream(
             f"El documento PDF excede el número máximo permitido de páginas ({total_pages} > {MAX_PDF_PAGES_TO_WATERMARK})."
         )
 
-    out_spooled = tempfile.SpooledTemporaryFile(max_size=max_in_memory)
+    out_spooled = SecureSpooledTemporaryFile(max_size=max_in_memory)
     try:
         writer = pypdf.PdfWriter()
         for page in reader.pages:
@@ -289,6 +372,7 @@ def apply_watermark_to_pdf_stream(
             doc_hash=doc_hash,
         )
         writer.add_metadata(forensic_meta)
+        _strip_pdf_xmp_metadata(writer)
         writer.write(out_spooled)
         out_spooled.seek(0)
         return out_spooled

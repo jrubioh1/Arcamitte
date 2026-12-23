@@ -115,6 +115,7 @@ def build_signed_tsr_bytes(
     tamper_signature: bool = False,
     tsa_key: Optional[rsa.RSAPrivateKey] = None,
     tsa_cert: Optional[x509.Certificate] = None,
+    gen_time: Optional[datetime.datetime] = None,
 ) -> bytes:
     """Construye un TimeStampResp RFC 3161 real con firma CMS/PKCS#7 criptográficamente válida."""
     pki_status_info = _der_tlv(0x30, _der_int(status))
@@ -127,13 +128,16 @@ def build_signed_tsr_bytes(
 
     # 1. TSTInfo
     imprint = _der_tlv(0x30, ALGORITHM_IDENTIFIER_SHA256 + _der_tlv(0x04, hash_bytes))
-    gen_time = _der_tlv(0x18, b"20261205120000Z")
+    effective_gen_time = gen_time or datetime.datetime.now(datetime.timezone.utc)
+    gen_time_der = _der_tlv(
+        0x18, effective_gen_time.astimezone(datetime.timezone.utc).strftime("%Y%m%d%H%M%SZ").encode("ascii")
+    )
     tst_fields = (
         _der_int(1)
         + _der_oid("1.2.3.4.1")
         + imprint
         + _der_int(424242)
-        + gen_time
+        + gen_time_der
     )
     if nonce is not None:
         tst_fields += _der_int(nonce)

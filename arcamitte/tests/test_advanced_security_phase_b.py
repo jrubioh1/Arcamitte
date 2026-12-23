@@ -89,6 +89,17 @@ class AdvancedSecurityPhaseBTests(TestCase):
             alias="CIBER",
             numeric_code=2001,
         )
+        self.operator = User.objects.create_user(
+            username="operator_phase_b",
+            email="operator_phase_b@arcamitte.local",
+            password="TestPassword123!Safe",
+        )
+        UserUOMembership.objects.create(
+            user=self.operator,
+            uo=self.uo,
+            role=UserUOMembership.Role.OPERATOR,
+            is_active=True,
+        )
         UserUOMembership.objects.create(
             user=self.user,
             uo=self.uo,
@@ -201,7 +212,7 @@ class AdvancedSecurityPhaseBTests(TestCase):
             original_file=uploaded_file,
             allowed_emails=["receptor@gob.es"],
             origin_uo=self.uo,
-            uploaded_by=self.user,
+            uploaded_by=self.operator,
         )
 
         AccessVerificationToken.objects.create(
@@ -248,7 +259,7 @@ class AdvancedSecurityPhaseBTests(TestCase):
             original_file=uploaded_file,
             allowed_emails=["personal@gob.es"],
             origin_uo=self.uo,
-            uploaded_by=self.user,
+            uploaded_by=self.operator,
         )
 
         success, decrypted, filename, msg = admin_decrypt_document(

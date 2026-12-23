@@ -22,7 +22,11 @@ class InternationalizationAndMigrationsCompletenessTests(SimpleTestCase):
         )
         self.assertEqual(
             migration_files,
-            ["0001_initial.py", "0002_security_hardening_and_outbox.py"],
+            [
+                "0001_initial.py",
+                "0002_security_hardening_and_outbox.py",
+                "0003_ens_high_compliance_hardening.py",
+            ],
             f"Se esperaban migraciones ordenadas limpias, pero se encontraron: {migration_files}",
         )
 

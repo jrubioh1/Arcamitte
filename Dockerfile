@@ -35,7 +35,7 @@ RUN python -m venv /opt/venv \
 FROM python:3.13-slim AS runtime
 
 LABEL org.opencontainers.image.title="Arcamitte" \
-      org.opencontainers.image.description="Microservicio Autónomo de Custodia Criptográfica (AES-256-GCM + MultiFernet)" \
+      org.opencontainers.image.description="Microservicio Autónomo de Custodia Criptográfica (AES-256-GCM ARCA1 + ARCA_KEK_V2)" \
       org.opencontainers.image.licenses="GPL-3.0-or-later"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -65,8 +65,10 @@ COPY --chown=root:root config/ ./config/
 COPY --chown=root:root arcamitte/ ./arcamitte/
 COPY --chown=root:root --chmod=0555 scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
-# Preparar directorios de media/staticfiles y compilar estáticos con manifiesto en tiempo de build
-RUN mkdir -p /app/media /app/staticfiles \
+# Eliminar comandos de staging/demo de la imagen de producción (ENS op.exp.2 — mínima funcionalidad)
+# y compilar estáticos con manifiesto en tiempo de build
+RUN rm -f /app/arcamitte/management/commands/setup_staging.py \
+    && mkdir -p /app/media /app/staticfiles \
     && ARCAMITTE_DEBUG=true ARCAMITTE_ALLOW_EPHEMERAL_DEV_KEY=true ARCAMITTE_COLLECTSTATIC_MANIFEST=true \
        /opt/venv/bin/python manage.py collectstatic --noinput --clear \
     && chown -R root:root /app \

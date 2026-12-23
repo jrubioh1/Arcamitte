@@ -1,4 +1,7 @@
-# Documentación Técnica y de Arquitectura — Arcamitte MVP v1.0
+# Documentación Técnica y de Arquitectura — Arcamitte (Actualizada a ENS RD 311/2022 Categoría ALTA)
+
+> [!NOTE]
+> **Documento histórico de diseño actualizado:** Esta especificación nació como documento de diseño MVP v1.0 y ha sido reconciliada con la implementación vigente del repositorio (véanse también [`docs/ARCHITECTURE.md`](ARCHITECTURE.md), [`docs/SECURITY.md`](SECURITY.md) y el paquete ENS en [`docs/ens/`](ens/DECLARACION_APLICABILIDAD_SOA.md)).
 
 <p align="center">
   <img src="../arcamitte/static/arcamitte/img/logo.jpg" alt="Arcamitte Logo" width="140" style="border-radius: 10px;">
@@ -29,24 +32,24 @@ La primera versión operativa (Minimum Viable Product) de Arcamitte incluye las 
 
 | Subsistema / Módulo | Funcionalidades Incluidas en el MVP |
 | :--- | :--- |
-| **Cifrado de Sobre (*Envelope Encryption*)** | Cifrado simétrico AEAD en streaming por bloques **AES-256-GCM** (formato `ARCA1` con AAD por bloque) con clave de datos efímera (DEK) de 256 bits generada en RAM por archivo. Envoltura de la DEK con el llavero maestro `MultiFernet` (KEK). |
-| **Políticas de Consumo y Borrado Seguro** | Tres modalidades de entrega: *Burn-After-Read* (destrucción inmediata tras el primer canje), *Preserve-Until-Expiry* (múltiples descargas autorizadas hasta fecha límite) y *Nominal Multi-Recipient* (control nominal por destinatario). Sanitización de disco con `os.urandom` previa a `unlink`. |
-| **Portal Público de Canje Desatendido** | Interfaz pública accesible por hash SHA-256. Proceso de dos pasos: solicitud de acceso mediante correo previamente autorizado y verificación mediante código OTP de 6 dígitos con ventana de caducidad (15 min) y límite de fallos (máx. 3 intentos). |
-| **Gobernanza de Identidades y 2FA/TOTP** | Autenticación administrativa nativa de dos factores basada en tiempo (RFC 6238 / RFC 4226) con algoritmo HMAC-SHA256, códigos de rescate hash SHA-256, renderizado SVG nativo de códigos QR y reseteo administrativo auditado. |
-| **Malla Departamental (*UO Mesh*)** | Segmentación multi-inquilino de documentos por Unidad Organizativa emisora y receptora. Roles estrictos: `OPERATOR` (gestión y carga) y `AUDITOR` (solo lectura, métricas y trazabilidad). Herramienta de importación masiva de estructuras JSON. |
-| **Sellado de Tiempo Cualificado (RFC 3161)** | Implementación pura en Python de ASN.1 DER para generar `TimeStampReq` y validar `TimeStampResp` frente a Autoridades de Sellado de Tiempo (TSA) acreditadas (DigiCert, FNMT, etc.), anclando la prueba temporal en documentos y recibos. |
-| **Auditoría Forense y Recibos Criptográficos** | Registro inmutable encadenado por hash SHA-256 (`DocumentAccessLog`). Exportación certificada de evidencias en formato CSV/JSON firmada mediante recibos de auditoría sellados temporalmente (`AuditExportReceipt`). Portal público de verificación de autenticidad de recibos. |
-| **API REST v1 de Integración M2M** | Endpoints de subida, consulta y salud para integración máquina a máquina protegidos por Bearer Tokens de alta entropía con persistencia en hash SHA-256 de conocimiento cero (`APIToken`). |
+| **Cifrado de Sobre (*Envelope Encryption*)** | Cifrado simétrico AEAD en streaming por bloques **AES-256-GCM** (formato `ARCA1` con AAD por bloque) con clave de datos efímera (DEK) de 256 bits generada en RAM por archivo. Envoltura de la DEK con el llavero maestro **`ArcamitteKeyring` (`ARCA_KEK_V2`, AES-256-GCM derivado mediante HKDF-SHA256, con descifrado retroactivo `MultiFernet`)**. |
+| **Políticas de Consumo y Borrado Seguro** | Dos modalidades de entrega (`FIRST_ACCESS` — destrucción inmediata tras el primer canje — y `ALL_RECIPIENTS` — conservación hasta que todos los destinatarios autorizados descarguen, forzada a `FIRST_ACCESS` para documentos calificados `RESTRINGIDO`). Sanitización de disco NIST SP 800-88 con `os.urandom` previa a `unlink` + *Crypto-Shredding* de DEK en BD (compatible con local y S3/MinIO). |
+| **Portal Público de Canje Desatendido** | Interfaz pública accesible por hash SHA-256. Proceso de dos pasos: solicitud de acceso mediante correo previamente autorizado y verificación mediante código OTP de 6 dígitos (almacenado solo como HMAC-SHA256 con sal aleatoria, nunca en claro) con caducidad (15 min) y límite de fallos (máx. 3 intentos). |
+| **Gobernanza de Identidades y 2FA/TOTP** | Autenticación administrativa nativa de dos factores basada en tiempo (RFC 6238 / RFC 4226) con algoritmo HMAC-SHA256, secreto de 256 bits, códigos de rescate con hash Scrypt/PBKDF2, obligatoriedad por defecto para todos los usuarios (`PlatformSecurityPolicy`), cierre por inactividad (`mp.eq.2`), expiración de cuenta (`op.acc.4`) y reseteo administrativo auditado. |
+| **Malla Departamental (*UO Mesh*)** | Segmentación multi-inquilino de documentos por Unidad Organizativa emisora y receptora. Roles estrictamente segregados (`ENS op.acc.3`): `OPERATOR` (emisión y gestión operativa sin auditoría), `AUDITOR` (solo inspección y descarga forense preservada sin emisión), `Auditor Global` (`is_global_auditor`, solo lectura y verificación global de cadena), `ADMIN` de UO y `Admin Global`. |
+| **Sellado de Tiempo Cualificado (RFC 3161) y Sello Electrónico** | Implementación pura en Python de ASN.1 DER para generar `TimeStampReq` y validar `TimeStampResp` (CMS SignedData, cadena X.509 validada en `TSTInfo.genTime`, modo fail-closed) + firma electrónica asimétrica opcional (Ed25519 / ECDSA / RSA-PSS) en recibos de auditoría. |
+| **Auditoría Forense y Recibos Criptográficos** | Registro inmutable en ORM (`ImmutableAuditQuerySet`) encadenado por hash SHA-256 canónico + `AuditChainHead` anti-truncamiento (`DocumentAccessLog`). Exportación certificada de evidencias CSV firmada y sellada (`AuditExportReceipt`) accesible solo a personal autorizado (Administradores y Auditores). |
+| **API REST v1 de Integración M2M** | Endpoints de subida, consulta y salud para integración máquina a máquina protegidos por tokens `arca_live_` con persistencia en hash SHA-256 de conocimiento cero (`APIToken`), scopes granulares (`documents:create`, `documents:read`, `uos:read`), ámbito UO y vigencia máxima de 365 días. |
 | **Firewall de Aplicación y Bloqueo de IPs** | Registro de direcciones IP bloqueadas temporal o indefinidamente (`BannedIP`), con vista administrativa dedicada y corte perimetral de peticiones maliciosas. |
-| **Marcas de Agua Forenses en Metadatos (Invisible Stamping)** | Inyección no intrusiva de trazabilidad legal en el diccionario de metadatos (`/Info`) del PDF (destinatario, IP, marca temporal UTC y hash documental) sin alterar visualmente las páginas, con hardening anti-DoS de límite de páginas (`pypdf >= 7.0.0`). |
-| **Internacionalización y UI Moderna** | Soporte bilingüe completo (Español / Inglés) con catálogos compilados Gettext (.po/.mo) al 100%. Interfaz moderna basada en Tailwind CSS, Flowbite y Tom Select sin dependencias obsoletas. |
+| **Limpieza de Metadatos, Anti-Contenido Activo y Marca de Agua Forense** | Bloqueo de contenido activo PDF/macros Office (`op.exp.6`), escaneo ClamAV fail-closed en producción, depuración previa de metadatos originales PDF/Office (`mp.info.5`) e inyección de trazabilidad legal en `/Info` del PDF (`pypdf >= 7.0.0`, límite 1.000 páginas). |
+| **Internacionalización y UI Moderna** | Soporte bilingüe completo (Español / Inglés) con catálogos compilados Gettext (.po/.mo) al 100%. Interfaz moderna basada en **Arcamitte Design System (CSS nativo propio)** sin dependencias externas de Tailwind CSS, Flowbite ni Google Fonts. |
 
-### 1.3 Límites Actuales (Fuera de Alcance en MVP)
-Las siguientes capacidades se han dejado deliberadamente fuera del alcance del MVP para iteraciones futuras:
-- **Almacenamiento distribuido en la nube:** El MVP opera sobre almacenamiento local protegido. La integración nativa con buckets AWS S3 / Google Cloud Storage con cifrado KMS se incorporará en la versión 2.0.
-- **Federación de Identidades Corporativas (SSO):** Autenticación delegada mediante SAML 2.0 / OpenID Connect (Azure AD / Okta / Keycloak).
-- **Firma Electrónica Avanzada de Usuario (PAdES/XAdES):** El MVP asegura la fehaciencia temporal de custodia y auditoría; la firma documental con certificados cualificados personales del usuario final (DNIe / tarjeta criptográfica) no forma parte del microservicio.
-- **Cifrado Asimétrico en Cliente (E2EE con WebCrypto / PGP):** En el MVP, el cliente delega el cifrado de sobre al backend a través de un canal seguro TLS 1.3.
+### 1.3 Límites Actuales (Fuera de Alcance del Microservicio)
+Las siguientes capacidades permanecen fuera del alcance del código del microservicio (se cubren o planifican a nivel de arquitectura corporativa):
+- **Federación de Identidades Corporativas (SSO):** Autenticación delegada mediante SAML 2.0 / OpenID Connect (Cl@ve / Azure AD / Keycloak).
+- **Firma Electrónica Cualificada de Usuario Final (PAdES/XAdES con DNIe/FNMT personal):** Arcamitte incorpora sellado de tiempo RFC 3161 y sello electrónico de órgano/entidad en recibos de auditoría; la firma personal del ciudadano con tarjeta criptográfica se realiza en sistemas externos.
+- **Cifrado Asimétrico en Cliente (E2EE con WebCrypto / PGP):** El cliente delega el cifrado de sobre al backend a través de un canal cifrado TLS 1.2/1.3.
+*(Nota: El almacenamiento distribuido compatible S3/MinIO con TLS + cifrado en reposo SSE-S3 ya está integrado mediante `ARCAMITTE_STORAGE_BACKEND=s3` y el perfil `--profile s3` de `docker-compose.yml`.)*
 
 ---
 
@@ -57,7 +60,7 @@ Las siguientes capacidades se han dejado deliberadamente fuera del alcance del M
 ```mermaid
 flowchart TD
     subgraph Cliente["Capa de Cliente y Consumo"]
-        Navegador["Navegador Web (Templates Django + Tailwind + Flowbite)"]
+        Navegador["Navegador Web (Templates Django + Arcamitte Design System CSS nativo)"]
         ClienteM2M["Sistemas Integradores / Clientes API (cURL, Python, SDK)"]
     end
 
@@ -87,7 +90,7 @@ flowchart TD
 
     subgraph Persistencia["Capa de Persistencia y Custodia"]
         DB[(Base de Datos Relacional: SQLite / PostgreSQL)]
-        Storage[("Almacenamiento Local Seguro (media/encrypted_docs/*.bin)")]
+        Storage[("Almacenamiento Seguro (media/encrypted_docs/*.enc o S3/MinIO)")]
     end
 
     Cliente -->|HTTPS / TLS 1.3| WAF
@@ -111,7 +114,7 @@ flowchart TD
     Services -->|Envío de Código OTP de 6 dígitos| SMTP
 
     Services -->|Metadatos, DEK Cifrada, Logs WORM| DB
-    Services -->|Lectura / Escritura de Binarios Cifrados .bin| Storage
+    Services -->|Lectura / Escritura de Binarios Cifrados .enc| Storage
     Shredder -->|Sobreescritura física con entropía| Storage
 ```
 
@@ -167,7 +170,7 @@ erDiagram
         int id PK
         int user_id FK
         int uo_id FK
-        string role "OPERATOR | AUDITOR"
+        string role "OPERATOR | AUDITOR | ADMIN"
         boolean is_active
         datetime created_at
     }
@@ -176,10 +179,11 @@ erDiagram
         int id PK
         string original_filename
         string file_hash UK "SHA-256 del binario original"
-        file encrypted_file "Ruta física en disco (.bin)"
-        text encrypted_dek "DEK cifrada con KEK del servidor"
+        file encrypted_file "Ruta física en disco o S3 (.enc)"
+        text encrypted_dek "DEK cifrada con ArcamitteKeyring (ARCA_KEK_V2)"
         text allowed_emails "Lista normalizada de emails autorizados"
-        string burn_policy "BURN_AFTER_READ | PRESERVE | NOMINAL"
+        string burn_policy "FIRST_ACCESS | ALL_RECIPIENTS"
+        string classification "PUBLICO | USO_INTERNO | CONFIDENCIAL | RESTRINGIDO"
         int origin_uo_id FK
         int target_uo_id FK
         int uploaded_by_id FK
@@ -194,7 +198,7 @@ erDiagram
         int id PK
         int document_id FK
         string email
-        string otp_code "Código numérico de 6 dígitos"
+        string otp_code "HMAC-SHA256 con sal aleatoria (nunca en claro)"
         datetime expires_at
         boolean is_used
         int failed_attempts
@@ -204,7 +208,8 @@ erDiagram
         int id PK
         int document_id FK
         string email
-        string action "UPLOAD | REQUEST | REDEEM | TERMINATE"
+        string action "DOCUMENTO_SUBIDO | SOLICITUD_OTP | DESCARGA_EXITOSA | LOGIN_EXITOSO | ..."
+        string result "SUCCESS | FAILURE | DENIED"
         json details
         string ip_address
         string user_agent

@@ -52,6 +52,11 @@ class APITokenAuthentication(authentication.BaseAuthentication):
             raise exceptions.AuthenticationFailed(_("Error al verificar credenciales."), code="auth_error") from exc
 
         if not token or not token.is_valid():
+            self._audit_denied(
+                request=request,
+                reason="invalid_or_expired_token",
+                token=token,
+            )
             raise exceptions.AuthenticationFailed(
                 _("Token de API inválido, revocado o expirado."),
                 code="invalid_or_expired_token",
@@ -66,6 +71,12 @@ class APITokenAuthentication(authentication.BaseAuthentication):
                 token.id,
                 token.name,
             )
+            self._audit_denied(
+                request=request,
+                reason="ip_not_allowed",
+                token=token,
+                client_ip=client_ip,
+            )
             raise exceptions.PermissionDenied(
                 _("Dirección IP de origen no autorizada para este token de API."),
                 code="ip_not_allowed",
@@ -78,10 +89,56 @@ class APITokenAuthentication(authentication.BaseAuthentication):
                 token.id,
                 token.name,
             )
+            self._audit_denied(
+                request=request,
+                reason="token_creator_inactive",
+                token=token,
+                client_ip=client_ip,
+            )
             raise exceptions.AuthenticationFailed(
                 _("El usuario emisor de este token de API se encuentra desactivado."),
                 code="token_creator_inactive",
             )
+
+        # ENS op.acc.2 / op.acc.4: Rechazar tokens globales huérfanos o cuyo emisor perdió is_global_admin,
+        # y rechazar tokens de UO cuya UO fue desactivada.
+        if token.uo_id is not None and token.uo and not token.uo.is_active:
+            self._audit_denied(
+                request=request,
+                reason="token_uo_inactive",
+                token=token,
+                client_ip=client_ip,
+            )
+            raise exceptions.AuthenticationFailed(
+                _("La Unidad Organizativa asociada a este token de API se encuentra inactiva."),
+                code="token_uo_inactive",
+            )
+
+        if token.uo_id is None:
+            from arcamitte.permissions import is_global_admin
+
+            if token.created_by is None:
+                self._audit_denied(
+                    request=request,
+                    reason="orphan_global_token",
+                    token=token,
+                    client_ip=client_ip,
+                )
+                raise exceptions.AuthenticationFailed(
+                    _("Token global huérfano sin responsable asignado (bloqueado por ENS op.acc.4)."),
+                    code="orphan_global_token",
+                )
+            if not is_global_admin(token.created_by):
+                self._audit_denied(
+                    request=request,
+                    reason="token_creator_revoked_global_admin",
+                    token=token,
+                    client_ip=client_ip,
+                )
+                raise exceptions.AuthenticationFailed(
+                    _("El emisor de este token global ya no dispone de privilegios de Administrador Global."),
+                    code="token_creator_privilege_revoked",
+                )
 
         # Registro de uso (trazabilidad legal y de seguridad)
         try:
@@ -91,6 +148,41 @@ class APITokenAuthentication(authentication.BaseAuthentication):
 
         user = token.created_by if token.created_by else AnonymousUser()
         return user, token
+
+    def _audit_denied(
+        self,
+        *,
+        request: Any,
+        reason: str,
+        token: Optional[APIToken] = None,
+        client_ip: Optional[str] = None,
+    ) -> None:
+        """Registra intentos M2M denegados en la cadena de auditoría (ENS op.exp.8 / op.acc.5)."""
+        try:
+            from arcamitte.models import DocumentAccessLog
+            from arcamitte.services import record_audit_log
+
+            ip = client_ip or get_client_ip(request)
+            actor_label = (
+                f"m2m:{token.prefix}({token.name})" if token is not None else "m2m:unknown"
+            )
+            record_audit_log(
+                action=DocumentAccessLog.Action.ACCESO_DENEGADO,
+                email=actor_label,
+                ip=ip,
+                user_agent=request.META.get("HTTP_USER_AGENT", "")[:500],
+                origin_uo=token.uo if token else None,
+                result=DocumentAccessLog.Result.DENIED,
+                actor_username=actor_label,
+                details={
+                    "motivo": reason,
+                    "ruta": getattr(request, "path", ""),
+                    "metodo": getattr(request, "method", ""),
+                    "token_id": token.id if token else None,
+                },
+            )
+        except Exception:
+            logger.debug("No se pudo registrar evento de acceso M2M denegado.", exc_info=True)
 
     def authenticate_header(self, request: Any) -> str:
         return 'Bearer realm="api"'

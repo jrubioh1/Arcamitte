@@ -67,8 +67,10 @@ Esta es una de las dudas más habituales: **¿Qué pasa cuando roto la clave mae
 ### La respuesta corta:
 > **Las claves maestras antiguas NO se descartan automáticamente**. Y está pensado así a propósito por seguridad absoluta: si se eliminaran solas antes de que confirmes que todo está en orden, o si tuvieras una copia de seguridad antigua, perderías los datos para siempre.
 
-### ¿Cómo funciona el "Llavero" (*MultiFernet Keyring*)?
-A partir de la versión 2.0, Arcamitte no maneja solo una clave en memoria, sino un **Llavero Criptográfico**:
+### ¿Cómo funciona el "Llavero" (`ArcamitteKeyring` AES-256-GCM + compatibilidad `MultiFernet`)?
+Arcamitte maneja en memoria un **Llavero Criptográfico (`ArcamitteKeyring`)** alimentado por `ARCAMITTE_FERNET_KEYS` (claves de 32 bytes en base64 url-safe):
+- **Cifrado activo (`ARCA_KEK_V2:`):** Deriva una KEK dedicada de 256 bits vía HKDF-SHA256 y cifra cada DEK, secreto TOTP y payload de Outbox con **AES-256-GCM** (conforme a ENS `op.exp.11` / CCN-STIC-807).
+- **Descifrado retroactivo transparente:** Si encuentra un token legado en formato `MultiFernet` (AES-128-CBC + HMAC-SHA256), lo descifra de forma transparente y `rotate_master_key` lo actualiza automáticamente a `ARCA_KEK_V2:`.
 
 ```bash
 # Llavero de claves maestras separadas por coma (.env)
@@ -202,17 +204,20 @@ ARCAMITTE_IP_BAN_WINDOW_MINUTES=10
 ARCAMITTE_IP_BAN_DEFAULT_DURATION_HOURS=24
 
 # ------------------------------------------------------------------------------
-# 4. SEGURIDAD DE SESIÓN (Anti-Session Hijacking & Concurrencia)
+# 4. SEGURIDAD DE SESIÓN (Anti-Session Hijacking, Inactividad & Concurrencia)
 # ------------------------------------------------------------------------------
 ARCAMITTE_SESSION_IP_BINDING=true
 ARCAMITTE_SINGLE_SESSION_PER_USER=true
 ARCAMITTE_SESSION_COOKIE_AGE=28800
+ARCAMITTE_SESSION_IDLE_TIMEOUT=900
 
 # ------------------------------------------------------------------------------
-# 5. AUTENTICACIÓN MULTIFACTOR (2FA / TOTP HMAC-SHA256)
+# 5. AUTENTICACIÓN MULTIFACTOR (2FA / TOTP HMAC-SHA256, 256-bit)
 # ------------------------------------------------------------------------------
-# Por defecto true: todo personal staff/administrador requiere 2FA obligatorio.
+# Por defecto true: 2FA obligatorio para staff y, mediante PlatformSecurityPolicy,
+# para todos los usuarios en despliegue ENS Categoría ALTA (op.acc.6).
 ARCAMITTE_MFA_REQUIRED_FOR_STAFF=true
+ARCAMITTE_ENFORCE_SESSION_MFA=true
 
 # ------------------------------------------------------------------------------
 # 6. CANAL DE ALERTAS, OUTBOX TRANSACCIONAL Y TELEMETRÍA SIEM / WEBHOOKS
@@ -222,15 +227,23 @@ ARCAMITTE_OUTBOX_IMMEDIATE_DELIVERY=false
 ARCAMITTE_OUTBOX_MAX_ATTEMPTS=5
 ARCAMITTE_SIEM_WEBHOOK_URL=
 ARCAMITTE_SIEM_WEBHOOK_TOKEN=
-ARCAMITTE_SIEM_WEBHOOK_EVENTS=ip_ban,user_lockout,log_tamper,audit_export,master_key_rotated,malware_detected,session_hijack_detected,token_created,token_revoked,user_suspended,totp_admin_reset,governance_policy_updated
+ARCAMITTE_SIEM_WEBHOOK_EVENTS=ip_ban,user_lockout,log_tamper,audit_export,master_key_rotated,malware_detected,session_hijack_detected,token_created,token_revoked,user_suspended,totp_admin_reset,governance_policy_updated,outbox_dlq
 
 # ------------------------------------------------------------------------------
-# 7. PARÁMETROS CRIPTOGRÁFICOS, LÍMITES Y PROXY INVERSO (Fail-Closed)
+# 7. PARÁMETROS CRIPTOGRÁFICOS, CONTENIDO ACTIVO, METADATOS Y SELLADO (ENS ALTO)
 # ------------------------------------------------------------------------------
 ARCAMITTE_MAX_FILE_SIZE=52428800
 ARCAMITTE_MAX_RECIPIENTS=200
 ARCAMITTE_MAX_AUDIT_EXPORT_ROWS=50000
+ARCAMITTE_OTP_EMAIL_HOURLY_LIMIT=10
 ARCAMITTE_TIMING_PBKDF2_ITERATIONS=20000
+ARCAMITTE_STRIP_DOCUMENT_METADATA=true
+ARCAMITTE_BLOCK_ACTIVE_CONTENT=true
+ARCAMITTE_RFC3161_FAIL_OPEN=false
+ARCAMITTE_AUDIT_SIGNING_PRIVATE_KEY_PATH=
+ARCAMITTE_AUDIT_SIGNING_PUBLIC_KEY_PATH=
+ARCAMITTE_ENABLE_API_DOCS=false
+ARCAMITTE_LOG_FORMAT=json
 ARCAMITTE_TRUST_X_FORWARDED_FOR=false
 ARCAMITTE_TRUST_PROXY_HEADERS=false
 ARCAMITTE_TRUSTED_PROXIES=
@@ -268,7 +281,7 @@ ARCAMITTE_WATERMARK_FAIL_OPEN=false
 
 ### ¿Cómo sabe el servidor qué código sale en mi móvil si no están conectados por internet?
 Arcamitte implementa el estándar **RFC 6238 (TOTP - *Time-Based One-Time Password*)** con algoritmo reforzado **HMAC-SHA256**:
-1. Durante la vinculación inicial, el servidor y tu aplicación móvil compatible con SHA-256 (**Aegis Authenticator, 2FAS, Ente Auth, Bitwarden, FreeOTP+**) comparten un **secreto criptográfico de 160 bits** (mediante el código QR con parámetro `algorithm=SHA256`).
+1. Durante la vinculación inicial, el servidor y tu aplicación móvil compatible con SHA-256 (**Aegis Authenticator, 2FAS, Ente Auth, Bitwarden, FreeOTP+**) comparten un **secreto criptográfico de 256 bits** (32 bytes, conforme a RFC 6238 para HMAC-SHA256, mediante el código QR con parámetro `algorithm=SHA256`).
 2. Ambos dispositivos conocen la hora universal UTC dividida en bloques de 30 segundos: `bloque = tiempo_actual / 30`.
 3. Ambos calculan de forma idéntica: `HMAC-SHA256(secreto, bloque)`.
 4. El resultado matemático genera los mismos 6 dígitos en tu pantalla y en el servidor. **No hace falta cobertura móvil ni conexión de datos**.
@@ -278,7 +291,7 @@ Arcamitte implementa el estándar **RFC 6238 (TOTP - *Time-Based One-Time Passwo
 - **¿Qué pasa si el operador pierde el móvil o se le rompe la pantalla?**  
   Al activar 2FA, Arcamitte entrega **8 códigos de rescate unívocos** de 16 caracteres Base32 (80 bits de entropía, ej. `A7B2-9K4P-M3QX-5R8N`).
 - **Seguridad de Grado Gubernamental:**  
-  El servidor **NUNCA guarda los códigos de rescate en texto claro**. En la base de datos se almacena exclusivamente un hash lento con sal aleatoria (**PBKDF2-SHA256** mediante `make_password()`). Incluso si un atacante volcara la base de datos completa, no podría precalcular ni recuperar los códigos de rescate.
+  El servidor **NUNCA guarda los códigos de rescate en texto claro**. En la base de datos se almacena exclusivamente un hash lento con sal aleatoria (**Scrypt** como hasher primario configurado en Django, con soporte retroactivo PBKDF2-SHA256 mediante `make_password()`). Incluso si un atacante volcara la base de datos completa, no podría precalcular ni recuperar los códigos de rescate.
 - **Consumo único:**  
   Cada código de rescate solo sirve **una única vez**. Al usarse, se elimina de la base de datos y se anota la vicisitud en la auditoría inalterable.
 
@@ -322,7 +335,7 @@ $$\text{Hash} = \text{SHA-256}(\text{ID} + \text{Fecha UTC} + \text{Acción} + \
 Cuando se exporta un informe de auditoría en CSV:
 1. El sistema sanitiza cada celda contra **CSV Injection (CWE-1236)** neutralizando fórmulas maliciosas (`=`, `+`, `-`, `@`).
 2. Calcula la huella binaria **SHA-256 exacta** del archivo descargado.
-3. Emite un **Recibo Inalterable con código de custodia** (ej. `ARCA-AUDIT-20261026-A1B2C3D4`).
+3. Emite un **Recibo Inalterable con código de custodia** (ej. `ARCA-EXP-20261026-A1B2C3D4`), protegido opcionalmente con sello de tiempo cualificado RFC 3161 (fail-closed) y firma/sello electrónico asimétrico (Ed25519 / ECDSA / RSA-PSS).
 4. Cualquier juez, auditor externo o perito judicial puede subir el archivo CSV a la herramienta de verificación de Arcamitte: si el archivo fue alterado aunque sea en una sola coma, el sistema certificará que el documento ha sido manipulado.
 
 ---
@@ -342,7 +355,7 @@ Arcamitte aplica una estrategia de defensa en capas (*Defense in Depth*) contra 
   Para evitar que miles de peticiones de un ataque DoS sobrecarguen la base de datos relacional, el middleware `IPBanMiddleware` consulta el estado de la IP en `django.core.cache`. Las peticiones bloqueadas reciben un `403 Forbidden` instantáneo sin tocar la base de datos ni consumir CPU.
 - **Selección de Backend de Caché (`locmem` vs. `redis`):**
   - **Desarrollo local (`ARCAMITTE_CACHE_BACKEND=locmem`, por defecto):** Utiliza `LocMemCache` en la memoria RAM del proceso Django. No requiere Redis ni dependencias adicionales.
-  - **Docker y Producción Multi-Worker (`ARCAMITTE_CACHE_BACKEND=redis`):** En `docker-compose.yml` viene preconfigurado con `redis:7-alpine` (en red interna `arcamitte_internal`, con contraseña `REDIS_PASSWORD`) y el paquete `redis==5.3.1` instalado en el `Dockerfile`. Esto garantiza que todos los workers de Gunicorn compartan el estado de `IPBanMiddleware`, `APITokenRateThrottle` y el límite OTP por correo (`ARCAMITTE_OTP_EMAIL_LIMIT_PER_MINUTE`).
+  - **Docker y Producción Multi-Worker (`ARCAMITTE_CACHE_BACKEND=redis`):** En `docker-compose.yml` viene preconfigurado con `redis:7-alpine` (en red segmentada `arcamitte_cache`, con contraseña `REDIS_PASSWORD` y política `volatile-lru`) y el paquete `redis==5.3.1` instalado en el `Dockerfile`. Esto garantiza que todos los workers de Gunicorn compartan el estado de `IPBanMiddleware`, `APITokenRateThrottle` y el límite OTP por correo (`ARCAMITTE_OTP_EMAIL_LIMIT_PER_MINUTE` / `ARCAMITTE_OTP_EMAIL_HOURLY_LIMIT`).
   - **Producción sin Docker:** También es compatible fuera de Docker instalando el cliente Python `redis` (no incluido en `pyproject.toml`) y configurando `ARCAMITTE_CACHE_BACKEND=redis`, `ARCAMITTE_REDIS_URL` y opcionalmente `ARCAMITTE_CACHE_KEY_PREFIX`.
   - **Validación fail-secure (`config/settings.py`):** Si `ARCAMITTE_CACHE_BACKEND=redis` sin `ARCAMITTE_REDIS_URL` (o con un backend no soportado), el servicio detiene el arranque con `ImproperlyConfigured`. Si se usa `locmem` con `DEBUG=False`, se registra un `WARNING` indicando que el estado no se compartirá entre workers.
 

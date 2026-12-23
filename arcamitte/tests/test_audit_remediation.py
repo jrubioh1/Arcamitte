@@ -295,8 +295,25 @@ class AuditRemediationRegressionTestCase(TestCase):
                 self.assertEqual(r.status_code, 302)
                 self.assertEqual(r.url, reverse("dashboard:login"))
 
-        # Voluntary 2FA user cannot disable with password-only, CAN disable with valid TOTP
+        # Con política ENS Nivel ALTO por defecto (obligatoria), el operador no puede desactivar 2FA
         self.client.force_login(self.operator_a)
+        valid_code = generate_totp_code(secret)
+        resp_mandatory = self.client.post(
+            reverse("dashboard:totp_disable"),
+            {"confirmation_code": valid_code},
+            follow=True,
+        )
+        self.assertEqual(resp_mandatory.status_code, 200)
+        profile.refresh_from_db()
+        self.assertTrue(profile.is_totp_enabled)
+
+        # Cuando la política permite 2FA voluntario a operadores: no puede desactivar solo con contraseña, sí con TOTP válido
+        from arcamitte.models import PlatformSecurityPolicy
+
+        policy = PlatformSecurityPolicy.get_solo()
+        policy.mfa_enforced_for_operators = False
+        policy.save(update_fields=["mfa_enforced_for_operators"])
+
         resp_pwd_only = self.client.post(
             reverse("dashboard:totp_disable"),
             {"confirmation_code": "OpAStrong#Pass2026!"},
@@ -306,7 +323,6 @@ class AuditRemediationRegressionTestCase(TestCase):
         profile.refresh_from_db()
         self.assertTrue(profile.is_totp_enabled)
 
-        valid_code = generate_totp_code(secret)
         resp_totp_ok = self.client.post(
             reverse("dashboard:totp_disable"),
             {"confirmation_code": valid_code},

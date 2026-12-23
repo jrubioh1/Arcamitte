@@ -42,6 +42,14 @@ def _load_dotenv(env_path: Path) -> None:
     if not env_path.is_file():
         return
     try:
+        st_mode = env_path.stat().st_mode
+        if st_mode & 0o077 and not _is_test_runtime():
+            logger.warning(
+                "[ARCAMITTE SECURITY WARNING] El fichero '%s' tiene permisos demasiado amplios (%o). "
+                "Restrínjalo a 0600 (ENS op.exp.3).",
+                env_path,
+                st_mode & 0o777,
+            )
         with env_path.open("r", encoding="utf-8") as fh:
             for raw_line in fh:
                 parsed = _parse_dotenv_line(raw_line)
@@ -133,8 +141,19 @@ def validate_production_settings(
     base_url: str,
     rfc3161_enabled: bool = False,
     rfc3161_ca_bundle: str = "",
+    email_backend: str = "",
+    email_use_tls: bool = True,
+    email_use_ssl: bool = False,
+    allow_insecure_smtp: bool = False,
+    storage_backend: str = "local",
+    s3_endpoint_url: str = "",
+    clamav_enabled: bool = False,
+    clamav_fail_open: bool = False,
+    siem_webhook_url: str = "",
+    enforce_session_mfa: bool = True,
+    mfa_required_for_staff: bool = True,
 ) -> None:
-    """Valida invariantes fail-secure obligatorios cuando DEBUG=False."""
+    """Valida invariantes fail-secure obligatorios cuando DEBUG=False (ENS RD 311/2022 Nivel ALTO)."""
     if debug:
         return
 
@@ -180,6 +199,53 @@ def validate_production_settings(
         raise ImproperlyConfigured(
             "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) ARCAMITTE_RFC3161_CA_BUNDLE "
             "es obligatorio cuando ARCAMITTE_RFC3161_ENABLED=true para validar la cadena de confianza TSA."
+        )
+
+    if email_backend:
+        lower_eb = email_backend.lower()
+        if any(tok in lower_eb for tok in ("console", "locmem", "dummy", "filebased")):
+            raise ImproperlyConfigured(
+                "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) no se permiten backends de "
+                "correo de desarrollo (console/locmem/dummy/filebased) (ENS mp.s.1)."
+            )
+        if "smtp" in lower_eb and not allow_insecure_smtp:
+            if email_use_tls and email_use_ssl:
+                raise ImproperlyConfigured(
+                    "[ARCAMITTE SECURITY CRITICAL] ARCAMITTE_EMAIL_USE_TLS y ARCAMITTE_EMAIL_USE_SSL "
+                    "son mutuamente excluyentes (ENS mp.s.1)."
+                )
+            if not email_use_tls and not email_use_ssl:
+                raise ImproperlyConfigured(
+                    "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) SMTP requiere cifrado en tránsito "
+                    "(ARCAMITTE_EMAIL_USE_TLS=true o ARCAMITTE_EMAIL_USE_SSL=true) (ENS mp.s.1 / mp.com.2)."
+                )
+
+    if storage_backend == "s3" and s3_endpoint_url:
+        parsed_s3 = urlparse(s3_endpoint_url)
+        if parsed_s3.scheme != "https":
+            raise ImproperlyConfigured(
+                "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) ARCAMITTE_S3_ENDPOINT_URL "
+                "debe utilizar 'https://' (ENS op.nub.1 / mp.com.2)."
+            )
+
+    if clamav_enabled and clamav_fail_open:
+        raise ImproperlyConfigured(
+            "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) no se permite "
+            "ARCAMITTE_CLAMAV_FAIL_OPEN=true cuando ClamAV está activo (ENS op.exp.6)."
+        )
+
+    if siem_webhook_url:
+        parsed_siem = urlparse(siem_webhook_url)
+        if parsed_siem.scheme != "https":
+            raise ImproperlyConfigured(
+                "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) ARCAMITTE_SIEM_WEBHOOK_URL "
+                "debe utilizar 'https://' (ENS op.exp.10 / mp.com.2)."
+            )
+
+    if not enforce_session_mfa or not mfa_required_for_staff:
+        raise ImproperlyConfigured(
+            "[ARCAMITTE SECURITY CRITICAL] En producción (DEBUG=False) ARCAMITTE_ENFORCE_SESSION_MFA y "
+            "ARCAMITTE_MFA_REQUIRED_FOR_STAFF deben permanecer activos (ENS op.acc.6)."
         )
 
 
@@ -275,23 +341,35 @@ if ARCAMITTE_TRUST_PROXY_HEADERS:
 ARCAMITTE_ENABLE_DJANGO_ADMIN = _get_bool_setting(
     "ARCAMITTE_ENABLE_DJANGO_ADMIN", fallback=False
 )
+# Documentación interactiva OpenAPI/Swagger/ReDoc deshabilitada en producción por defecto (ENS mp.s.2)
+ARCAMITTE_ENABLE_API_DOCS = _get_bool_setting(
+    "ARCAMITTE_ENABLE_API_DOCS", fallback=DEBUG
+)
 
-# Hardening de cookies de sesión, CSRF e idioma (NIST SP 800-63B / ENS op.acc.6 / OWASP A05)
+# Hardening de cookies de sesión, CSRF e idioma (NIST SP 800-63B / ENS op.acc.6 / mp.eq.2 / OWASP A05)
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_AGE = _get_int_setting("ARCAMITTE_SESSION_COOKIE_AGE", fallback=28800)
+ARCAMITTE_SESSION_IDLE_TIMEOUT = _get_int_setting(
+    "ARCAMITTE_SESSION_IDLE_TIMEOUT", fallback=900
+)
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 
-CSRF_COOKIE_HTTPONLY = False
+CSRF_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SECURE = not DEBUG
+
+# Caducidad corta de enlaces de restablecimiento de contraseña (30 min, ENS op.acc.6)
+PASSWORD_RESET_TIMEOUT = _get_int_setting(
+    "ARCAMITTE_PASSWORD_RESET_TIMEOUT", fallback=1800
+)
 
 LANGUAGE_COOKIE_HTTPONLY = True
 LANGUAGE_COOKIE_SAMESITE = "Lax"
 LANGUAGE_COOKIE_SECURE = not DEBUG
 
-# Endurecimiento de cabeceras HTTP de seguridad (OWASP A05 / Django Deployment Checklist)
+# Endurecimiento de cabeceras HTTP de seguridad (OWASP A05 / ENS mp.com.2 / mp.s.2)
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
@@ -300,8 +378,8 @@ SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 DEFAULT_CSP_POLICY = (
     "default-src 'self'; "
     "script-src 'self' https://cdn.jsdelivr.net; "
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; "
-    "font-src 'self' https://fonts.gstatic.com; "
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "font-src 'self'; "
     "img-src 'self' data:; "
     "connect-src 'self'; "
     "frame-ancestors 'none'; "
@@ -357,17 +435,38 @@ ARCAMITTE_SESSION_IP_BINDING = _get_bool_setting(
 )
 ARCAMITTE_SIEM_WEBHOOK_URL = _get_setting("ARCAMITTE_SIEM_WEBHOOK_URL", fallback="")
 ARCAMITTE_SIEM_WEBHOOK_TOKEN = _get_setting("ARCAMITTE_SIEM_WEBHOOK_TOKEN", fallback="")
+ARCAMITTE_SIEM_CA_BUNDLE = _get_setting("ARCAMITTE_SIEM_CA_BUNDLE", fallback="")
+ARCAMITTE_ALLOW_PRIVATE_OUTBOUND_URLS = _get_bool_setting(
+    "ARCAMITTE_ALLOW_PRIVATE_OUTBOUND_URLS", fallback=DEBUG
+)
 _raw_siem_events = _get_setting(
     "ARCAMITTE_SIEM_WEBHOOK_EVENTS",
     fallback=(
         "ip_ban,user_lockout,log_tamper,audit_export,master_key_rotated,"
         "malware_detected,session_hijack_detected,token_created,token_revoked,"
-        "user_suspended,totp_admin_reset,governance_policy_updated"
+        "user_suspended,totp_admin_reset,governance_policy_updated,"
+        "outbox_dlq,access_denied,session_idle_timeout"
     ),
 )
 ARCAMITTE_SIEM_WEBHOOK_EVENTS = [
     e.strip().lower() for e in _raw_siem_events.split(",") if e.strip()
 ]
+
+# Limpieza de metadatos y control de contenido activo (ENS mp.info.5 / op.exp.6)
+ARCAMITTE_STRIP_DOCUMENT_METADATA = _get_bool_setting(
+    "ARCAMITTE_STRIP_DOCUMENT_METADATA", fallback=True
+)
+ARCAMITTE_BLOCK_ACTIVE_CONTENT = _get_bool_setting(
+    "ARCAMITTE_BLOCK_ACTIVE_CONTENT", fallback=True
+)
+
+# Sello / Firma Electrónica de Exportaciones de Auditoría (ENS mp.info.3)
+ARCAMITTE_AUDIT_SIGNING_PRIVATE_KEY_PATH = _get_setting(
+    "ARCAMITTE_AUDIT_SIGNING_PRIVATE_KEY_PATH", fallback=""
+)
+ARCAMITTE_AUDIT_SIGNING_PUBLIC_KEY_PATH = _get_setting(
+    "ARCAMITTE_AUDIT_SIGNING_PUBLIC_KEY_PATH", fallback=""
+)
 
 # Marca de Agua Forense en Metadatos de Descargas PDF (ENS ALTO / NIST SP 800-53 AU-10)
 ARCAMITTE_WATERMARK_ENABLED = _get_bool_setting(
@@ -387,7 +486,7 @@ ARCAMITTE_CLAMAV_FAIL_OPEN = _get_bool_setting(
     "ARCAMITTE_CLAMAV_FAIL_OPEN", fallback=False
 )
 
-# Sellado Criptográfico Cualificado de Tiempo (RFC 3161 / eIDAS)
+# Sellado Criptográfico Cualificado de Tiempo (RFC 3161 / eIDAS / ENS mp.info.4)
 ARCAMITTE_RFC3161_ENABLED = _get_bool_setting(
     "ARCAMITTE_RFC3161_ENABLED", fallback=False
 )
@@ -397,6 +496,9 @@ ARCAMITTE_RFC3161_TSA_URL = _get_setting(
 )
 ARCAMITTE_RFC3161_TIMEOUT = _get_int_setting("ARCAMITTE_RFC3161_TIMEOUT", fallback=10)
 ARCAMITTE_RFC3161_CA_BUNDLE = _get_setting("ARCAMITTE_RFC3161_CA_BUNDLE", fallback="")
+ARCAMITTE_RFC3161_FAIL_OPEN = _get_bool_setting(
+    "ARCAMITTE_RFC3161_FAIL_OPEN", fallback=False
+)
 
 if not DEBUG:
     SECURE_SSL_REDIRECT = _get_bool_setting("ARCAMITTE_SECURE_SSL_REDIRECT", fallback=True)
@@ -468,6 +570,9 @@ db_engine = _get_setting("ARCAMITTE_DB_ENGINE", fallback="sqlite3").lower()
 db_name = _get_setting("ARCAMITTE_DB_NAME", fallback="db.sqlite3")
 
 if db_engine in ("postgresql", "postgres"):
+    ARCAMITTE_DB_SSLMODE = _get_setting(
+        "ARCAMITTE_DB_SSLMODE", fallback="prefer" if DEBUG else "require"
+    )
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
@@ -477,6 +582,8 @@ if db_engine in ("postgresql", "postgres"):
             "HOST": _get_setting("ARCAMITTE_DB_HOST", fallback="localhost"),
             "PORT": _get_setting("ARCAMITTE_DB_PORT", fallback="5432"),
             "CONN_MAX_AGE": _get_int_setting("ARCAMITTE_DB_CONN_MAX_AGE", fallback=60),
+            "CONN_HEALTH_CHECKS": True,
+            "OPTIONS": {"sslmode": ARCAMITTE_DB_SSLMODE},
         }
     }
 else:
@@ -487,6 +594,13 @@ else:
             "NAME": db_path,
         }
     }
+
+# Hashers resistentes a fuerza bruta offline (Scrypt memory-hard primero, CCN-STIC-807 / ENS op.acc.6)
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.ScryptPasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
+]
 
 AUTH_PASSWORD_VALIDATORS = [
     {
@@ -535,6 +649,9 @@ STATICFILES_DIRS: list[Path] = []
 # Almacenamiento multimedia para documentos cifrados (Local / S3-MinIO)
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+# Permisos restrictivos en disco local para binarios cifrados (ENS mp.si.3)
+FILE_UPLOAD_PERMISSIONS = 0o600
+FILE_UPLOAD_DIRECTORY_PERMISSIONS = 0o700
 
 _USE_MANIFEST_STATICFILES = _get_bool_setting(
     "ARCAMITTE_COLLECTSTATIC_MANIFEST",
@@ -559,13 +676,19 @@ if ARCAMITTE_STORAGE_BACKEND == "s3":
         raise ImproperlyConfigured(
             "[ARCAMITTE SECURITY CRITICAL] 'ARCAMITTE_S3_BUCKET_NAME' es obligatorio cuando ARCAMITTE_STORAGE_BACKEND=s3."
         )
+    _s3_endpoint = _get_setting("ARCAMITTE_S3_ENDPOINT_URL", fallback="") or None
+    _s3_verify_raw = _get_setting("ARCAMITTE_S3_CA_BUNDLE", fallback="")
     _s3_options: dict[str, object] = {
         "bucket_name": _s3_bucket,
         "region_name": _get_setting("ARCAMITTE_S3_REGION_NAME", fallback="eu-west-1"),
-        "endpoint_url": _get_setting("ARCAMITTE_S3_ENDPOINT_URL", fallback="") or None,
+        "endpoint_url": _s3_endpoint,
         "access_key": _get_setting("ARCAMITTE_S3_ACCESS_KEY_ID", fallback="") or None,
         "secret_key": _get_setting("ARCAMITTE_S3_SECRET_ACCESS_KEY", fallback="") or None,
         "addressing_style": _get_setting("ARCAMITTE_S3_ADDRESSING_STYLE", fallback="path"),
+        "signature_version": "s3v4",
+        "use_ssl": True if not DEBUG else not str(_s3_endpoint or "").startswith("http://"),
+        "verify": _s3_verify_raw if _s3_verify_raw else True,
+        "object_parameters": {"ServerSideEncryption": "AES256"},
         "file_overwrite": False,
         "default_acl": None,
         "querystring_auth": True,
@@ -613,17 +736,6 @@ validated_keys = resolve_fernet_keys(
 ARCAMITTE_FERNET_KEYS = validated_keys
 ARCAMITTE_FERNET_KEY = validated_keys[0]
 
-# Validación fail-secure de todos los invariantes obligatorios en producción (DEBUG=False)
-validate_production_settings(
-    debug=DEBUG,
-    secret_key=SECRET_KEY,
-    allowed_hosts=ALLOWED_HOSTS,
-    fernet_keys=ARCAMITTE_FERNET_KEYS,
-    base_url=ARCAMITTE_BASE_URL,
-    rfc3161_enabled=ARCAMITTE_RFC3161_ENABLED,
-    rfc3161_ca_bundle=ARCAMITTE_RFC3161_CA_BUNDLE,
-)
-
 # Tamaño máximo de archivo permitido (50 MB), tope de destinatarios, exportaciones y retardo anti-timing
 ARCAMITTE_MAX_FILE_SIZE = _get_int_setting(
     "ARCAMITTE_MAX_FILE_SIZE", fallback=50 * 1024 * 1024
@@ -645,16 +757,19 @@ ARCAMITTE_OUTBOX_MAX_ATTEMPTS = _get_int_setting(
 )
 
 # ==============================================================================
-# CONFIGURACIÓN DE CORREO ELECTRÓNICO (SMTP CORPORATIVO POR DEFECTO)
+# CONFIGURACIÓN DE CORREO ELECTRÓNICO (SMTP CORPORATIVO SEGURO POR DEFECTO)
 # ==============================================================================
 EMAIL_BACKEND = _get_setting(
     "ARCAMITTE_EMAIL_BACKEND",
     fallback="django.core.mail.backends.smtp.EmailBackend",
 )
 EMAIL_HOST = _get_setting("ARCAMITTE_EMAIL_HOST", fallback="localhost")
-EMAIL_PORT = _get_int_setting("ARCAMITTE_EMAIL_PORT", fallback=25)
-EMAIL_USE_TLS = _get_bool_setting("ARCAMITTE_EMAIL_USE_TLS", fallback=False)
+EMAIL_PORT = _get_int_setting("ARCAMITTE_EMAIL_PORT", fallback=587)
+EMAIL_USE_TLS = _get_bool_setting("ARCAMITTE_EMAIL_USE_TLS", fallback=(not DEBUG))
 EMAIL_USE_SSL = _get_bool_setting("ARCAMITTE_EMAIL_USE_SSL", fallback=False)
+ARCAMITTE_ALLOW_INSECURE_SMTP = _get_bool_setting(
+    "ARCAMITTE_ALLOW_INSECURE_SMTP", fallback=False
+)
 EMAIL_HOST_USER = _get_setting("ARCAMITTE_EMAIL_HOST_USER", fallback="")
 EMAIL_HOST_PASSWORD = _get_setting("ARCAMITTE_EMAIL_HOST_PASSWORD", fallback="")
 DEFAULT_FROM_EMAIL = _get_setting(
@@ -673,6 +788,32 @@ ARCAMITTE_WEB_REQUEST_LIMIT_PER_MINUTE = _get_int_setting(
 ARCAMITTE_OTP_EMAIL_LIMIT_PER_MINUTE = _get_int_setting(
     "ARCAMITTE_OTP_EMAIL_LIMIT_PER_MINUTE",
     fallback=5,
+)
+ARCAMITTE_OTP_EMAIL_HOURLY_LIMIT = _get_int_setting(
+    "ARCAMITTE_OTP_EMAIL_HOURLY_LIMIT",
+    fallback=10,
+)
+
+# Validación fail-secure de todos los invariantes obligatorios en producción (DEBUG=False)
+validate_production_settings(
+    debug=DEBUG,
+    secret_key=SECRET_KEY,
+    allowed_hosts=ALLOWED_HOSTS,
+    fernet_keys=ARCAMITTE_FERNET_KEYS,
+    base_url=ARCAMITTE_BASE_URL,
+    rfc3161_enabled=ARCAMITTE_RFC3161_ENABLED,
+    rfc3161_ca_bundle=ARCAMITTE_RFC3161_CA_BUNDLE,
+    email_backend=EMAIL_BACKEND,
+    email_use_tls=EMAIL_USE_TLS,
+    email_use_ssl=EMAIL_USE_SSL,
+    allow_insecure_smtp=ARCAMITTE_ALLOW_INSECURE_SMTP,
+    storage_backend=ARCAMITTE_STORAGE_BACKEND,
+    s3_endpoint_url=_get_setting("ARCAMITTE_S3_ENDPOINT_URL", fallback=""),
+    clamav_enabled=ARCAMITTE_CLAMAV_ENABLED,
+    clamav_fail_open=ARCAMITTE_CLAMAV_FAIL_OPEN,
+    siem_webhook_url=ARCAMITTE_SIEM_WEBHOOK_URL,
+    enforce_session_mfa=ARCAMITTE_ENFORCE_SESSION_MFA,
+    mfa_required_for_staff=ARCAMITTE_MFA_REQUIRED_FOR_STAFF,
 )
 
 # Caché compartida multi-worker (Redis recomendado en producción; LocMemCache para dev/tests)
@@ -725,6 +866,7 @@ SPECTACULAR_SETTINGS = {
     ),
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    "SERVE_PERMISSIONS": ["rest_framework.permissions.IsAuthenticated"],
     "COMPONENT_SPLIT_REQUEST": True,
     "SECURITY": [
         {"ApiKeyAuth": []},
@@ -757,6 +899,9 @@ LOGOUT_REDIRECT_URL = "dashboard:login"
 # LOGGING ESTRUCTURADO TWELVE-FACTOR (stdout/stderr) PARA SIEM / CONTENEDORES
 # ==============================================================================
 ARCAMITTE_LOG_LEVEL = _get_setting("ARCAMITTE_LOG_LEVEL", fallback="INFO").upper()
+ARCAMITTE_LOG_FORMAT = _get_setting(
+    "ARCAMITTE_LOG_FORMAT", fallback="text" if DEBUG else "json"
+).lower()
 
 LOGGING = {
     "version": 1,
@@ -766,11 +911,14 @@ LOGGING = {
             "format": "%(asctime)s %(levelname)s [%(name)s] %(message)s",
             "datefmt": "%Y-%m-%dT%H:%M:%S%z",
         },
+        "arcamitte_json": {
+            "()": "arcamitte.utils.ArcamitteJSONLogFormatter",
+        },
     },
     "handlers": {
         "console": {
             "class": "logging.StreamHandler",
-            "formatter": "arcamitte",
+            "formatter": "arcamitte_json" if ARCAMITTE_LOG_FORMAT == "json" else "arcamitte",
         },
     },
     "loggers": {

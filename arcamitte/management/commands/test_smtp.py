@@ -1,8 +1,11 @@
 import sys
-from datetime import datetime
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.mail import get_connection, send_mail
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
+from django.utils import timezone
+
+from arcamitte.validators import validate_safe_email
 
 
 class Command(BaseCommand):
@@ -12,7 +15,10 @@ class Command(BaseCommand):
         parser.add_argument("recipient", type=str, help="Dirección de correo electrónico donde enviar el mensaje de prueba.")
 
     def handle(self, *args, **options):
-        recipient = options["recipient"]
+        try:
+            recipient = validate_safe_email(options["recipient"])
+        except ValidationError as exc:
+            raise CommandError(f"Dirección de correo destinataria inválida: {exc}") from None
         self.stdout.write(self.style.NOTICE("\n========================================================"))
         self.stdout.write(self.style.NOTICE("🔍 ARCAMITTE - DIAGNÓSTICO DE CONFIGURACIÓN SMTP / CORREO"))
         self.stdout.write(self.style.NOTICE("========================================================"))
@@ -38,7 +44,7 @@ class Command(BaseCommand):
         self.stdout.write("Conectando con el servidor de correo y despachando mensaje...")
 
         subject = "[Arcamitte] Correo de prueba de configuración SMTP"
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        now_str = timezone.now().strftime("%Y-%m-%d %H:%M:%S UTC")
         body = (
             f"¡Hola!\n\n"
             f"Este es un correo de prueba enviado desde Arcamitte Staging el {now_str}.\n\n"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import getpass
 import logging
 from typing import Any
 
@@ -7,7 +8,7 @@ from cryptography.fernet import Fernet
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from arcamitte.models import EncryptedDocument, UserProfile
+from arcamitte.models import EncryptedDocument, OutboundJob, UserProfile
 from arcamitte.services import rotate_master_keys
 
 logger = logging.getLogger(__name__)
@@ -92,27 +93,29 @@ class Command(BaseCommand):
 
         doc_count = EncryptedDocument.objects.exclude(encrypted_dek="").count()
         totp_count = UserProfile.objects.exclude(totp_secret="").count()
+        outbox_count = OutboundJob.objects.exclude(encrypted_payload="").count()
 
         if dry_run:
             self.stdout.write(
                 self.style.WARNING(
-                    f"[DRY-RUN] Simulación de rotación:\n"
-                    f"  • Documentos con DEK activa a recifrar: {doc_count}\n"
-                    f"  • Perfiles con secreto 2FA a recifrar : {totp_count}\n"
-                    f"  • Huella SHA-256 clave objetivo       : {key_fp}...\n"
+                    f"[DRY-RUN] Simulación de rotación (AES-256-GCM ARCA_KEK_V2):\n"
+                    f"  • Documentos con DEK activa a recifrar : {doc_count}\n"
+                    f"  • Perfiles con secreto 2FA a recifrar  : {totp_count}\n"
+                    f"  • Trabajos Outbox cifrados a recifrar  : {outbox_count}\n"
+                    f"  • Huella SHA-256 clave objetivo        : {key_fp}...\n"
                     f"No se han realizado cambios en la base de datos."
                 )
             )
             return
 
         self.stdout.write(
-            f"Iniciando rotación por lotes de claves maestras sobre {doc_count} documentos y {totp_count} perfiles..."
+            f"Iniciando rotación por lotes de claves maestras sobre {doc_count} documentos, {totp_count} perfiles y {outbox_count} trabajos Outbox..."
         )
 
         try:
             result = rotate_master_keys(
                 new_primary_key=new_key,
-                operator=None,
+                operator=f"cli:{getpass.getuser()}",
                 client_ip="127.0.0.1",
                 require_in_keyring=require_in_keyring,
             )
@@ -123,9 +126,10 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"\n✔ Rotación completada con éxito:\n"
-                f"  • Documentos recifrados : {result['rotated_documents']}\n"
-                f"  • Perfiles 2FA recifrados: {result['rotated_profiles']}\n"
-                f"  • Huella de clave nueva : {result['new_key_fingerprint']}...\n\n"
+                f"  • Documentos recifrados     : {result['rotated_documents']}\n"
+                f"  • Perfiles 2FA recifrados   : {result['rotated_profiles']}\n"
+                f"  • Trabajos Outbox recifrados: {result['rotated_outbox_jobs']}\n"
+                f"  • Huella de clave nueva     : {result['new_key_fingerprint']}...\n\n"
                 f"NOTA DE SEGURIDAD: Por política anti-fuga, el llavero en texto claro no se imprime en consola.\n"
                 f"Verifique que ARCAMITTE_FERNET_KEYS en su gestor de secretos contiene la clave primaria ({result['new_key_fingerprint']}...) y recargue los workers."
             )

@@ -31,8 +31,10 @@ __pycache__/
 htmlcov/
 .coverage
 
-# Tests, ejemplos, documentación y auditorías no necesarias en imagen runtime
+# Tests, comandos de staging, ejemplos, documentación y auditorías no necesarias en imagen runtime
 arcamitte/tests/
+arcamitte/management/commands/setup_staging.py
+scripts/demo_flow.py
 docs/
 examples/
 EVALUACION_ARCAMITTE.md

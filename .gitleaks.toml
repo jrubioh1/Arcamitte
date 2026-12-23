@@ -18,7 +18,7 @@ keywords = ["fernet_key", "ARCAMITTE_FERNET_KEY", "ARCAMITTE_FERNET_KEYS"]
 [[rules]]
 id = "arcamitte-secret-key-assignment"
 description = "Arcamitte Django SECRET_KEY configured in source"
-regex = '''(?i)ARCAMITTE_SECRET_KEY\s*[:=]\s*["']?[A-Za-z0-9_\-!@#$%^&*+=]{32,}["']?'''
+regex = '''(?i)ARCAMITTE_SECRET_KEY\s*[:=]\s*["']?[^\s"']{32,}["']?'''
 keywords = ["ARCAMITTE_SECRET_KEY"]
 
 [[rules]]
@@ -28,17 +28,16 @@ regex = '''(?i)ARCAMITTE_SIEM_WEBHOOK_TOKEN\s*[:=]\s*["']?[A-Za-z0-9_\-\.]{20,}[
 keywords = ["ARCAMITTE_SIEM_WEBHOOK_TOKEN"]
 
 [allowlist]
-description = "Allow documented template placeholders and test fixtures"
+description = "Allow documented template placeholders and synthetic test fixtures (ENS mp.sw.1)"
 paths = [
   '''^\.env\.example$''',
   '''^arcamitte/tests/''',
-  '''^docs/''',
-  '''^README\.md$''',
-  '''^EVALUACION_ARCAMITTE\.md$''',
 ]
 regexes = [
   '''cambiame-cambiame-cambiame-cambiame-cambiame=''',
   '''REEMPLAZAR_CON_''',
+  '''ci-production-deploy-check-secret-key''',
   '''arca_live_SU_TOKEN_AQUI''',
   '''arca_live_X+''',
+  '''TU_CLAVE_GENERADA_AQUI=''',
 ]

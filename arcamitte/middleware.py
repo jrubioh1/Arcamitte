@@ -47,6 +47,19 @@ class SecurityHeadersMiddleware:
         if "Cross-Origin-Resource-Policy" not in response:
             response["Cross-Origin-Resource-Policy"] = "same-origin"
 
+        # ENS mp.s.2: Impedir almacenamiento en caché de vistas autenticadas y API M2M
+        path = request.path or ""
+        is_authenticated = bool(
+            getattr(getattr(request, "user", None), "is_authenticated", False)
+        )
+        if (
+            (is_authenticated or path.startswith("/api/v1/"))
+            and not path.startswith(getattr(settings, "STATIC_URL", "/static/"))
+            and "Cache-Control" not in response
+        ):
+            response["Cache-Control"] = "no-store, no-cache, must-revalidate, private, max-age=0"
+            response["Pragma"] = "no-cache"
+
         return response
 
 
@@ -180,6 +193,22 @@ class SessionSecurityMiddleware:
                 )
                 return redirect("dashboard:login")
 
+            # 0.5. Expiración de cuenta (ENS op.acc.4)
+            profile_check = getattr(request.user, "arcamitte_profile", None)
+            if profile_check is None:
+                try:
+                    profile_check = request.user.arcamitte_profile
+                except ObjectDoesNotExist:
+                    profile_check = None
+            if profile_check and getattr(profile_check, "is_account_expired", False):
+                logout(request)
+                messages.error(
+                    request,
+                    _("Su cuenta ha alcanzado su fecha de expiración y su sesión ha sido cerrada."),
+                    fail_silently=True,
+                )
+                return redirect("dashboard:login")
+
             path = request.path
             exempt_paths = [
                 reverse("dashboard:logout"),
@@ -196,10 +225,52 @@ class SessionSecurityMiddleware:
 
             current_ip = get_client_ip(request)
 
-            # 1. Control de Session Hijacking (IP Binding)
+            # 0.75. Control de Inactividad de Sesión (Idle Timeout — ENS mp.eq.2 / op.acc.6)
+            idle_timeout = int(getattr(settings, "ARCAMITTE_SESSION_IDLE_TIMEOUT", 900) or 0)
+            if idle_timeout > 0:
+                import time as _time
+
+                now_ts = int(_time.time())
+                last_activity_ts = request.session.get("_arca_last_activity_ts")
+                if isinstance(last_activity_ts, (int, float)) and (now_ts - int(last_activity_ts)) > idle_timeout:
+                    username = getattr(request.user, "username", str(request.user))
+                    from arcamitte.models import DocumentAccessLog
+                    from arcamitte.services import dispatch_siem_event, record_audit_log
+
+                    record_audit_log(
+                        action=DocumentAccessLog.Action.SESION_EXPIRADA_INACTIVIDAD,
+                        email=getattr(request.user, "email", "") or username,
+                        ip=current_ip,
+                        user_agent=request.META.get("HTTP_USER_AGENT", ""),
+                        actor_username=username,
+                        result=DocumentAccessLog.Result.DENIED,
+                        details={
+                            "usuario": username,
+                            "inactividad_segundos": now_ts - int(last_activity_ts),
+                            "umbral_segundos": idle_timeout,
+                        },
+                    )
+                    dispatch_siem_event(
+                        event_type="session_idle_timeout",
+                        details={"idle_seconds": now_ts - int(last_activity_ts), "limit_seconds": idle_timeout},
+                        actor=username,
+                        ip=current_ip,
+                    )
+                    logout(request)
+                    messages.info(
+                        request,
+                        _(
+                            "Su sesión ha sido cerrada automáticamente por inactividad (política ENS Nivel ALTO)."
+                        ),
+                        fail_silently=True,
+                    )
+                    return redirect("dashboard:login")
+                request.session["_arca_last_activity_ts"] = now_ts
+
+            # 1. Control de Session Hijacking (IP Binding fail-closed)
             if getattr(settings, "ARCAMITTE_SESSION_IP_BINDING", True):
                 session_ip = request.session.get("_arca_client_ip")
-                if session_ip and current_ip and session_ip != current_ip:
+                if session_ip and (not current_ip or session_ip != current_ip):
                     username = getattr(request.user, "username", str(request.user))
                     logger.warning(
                         f"[ARCAMITTE SECURITY] Posible secuestro de sesión detectado para usuario '{username}'. "
@@ -323,13 +394,21 @@ class MFAEnforcementMiddleware:
                 reverse("dashboard:totp_verify"),
                 reverse("dashboard:password_change"),
             }
+            # Exentar /api/ únicamente si viene autenticada con credenciales M2M (X-API-Key / Bearer),
+            # exigiendo MFA para sesiones web con cookie sobre /api/ (ENS op.acc.6).
+            has_m2m_header = bool(
+                request.headers.get("X-API-Key")
+                or request.META.get("HTTP_X_API_KEY")
+                or request.headers.get("Authorization")
+                or request.META.get("HTTP_AUTHORIZATION")
+            )
             if (
                 path in exempt_paths
                 or path.startswith("/i18n/")
                 or path.startswith("/set-language")
                 or path.startswith(settings.STATIC_URL)
                 or path.startswith("/health")
-                or path.startswith("/api/")
+                or (path.startswith("/api/") and has_m2m_header)
             ):
                 return self.get_response(request)
 

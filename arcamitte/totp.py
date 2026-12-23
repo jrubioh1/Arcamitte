@@ -1,9 +1,9 @@
 """
 Módulo de Autenticación Multifactor Nativa (2FA / TOTP - RFC 6238 / RFC 4226).
 
-Proporciona generación de secretos, validación de códigos temporales de 6 dígitos
-con ventana de deriva, generación de códigos de rescate (scratch codes) con hash SHA-256
-y renderizado de códigos QR en formato SVG Data URI (ENS ALTA / NIST SP 800-63B AAL2).
+Proporciona generación de secretos de 256 bits, validación de códigos temporales de 6 dígitos
+con ventana de deriva, generación de códigos de rescate (scratch codes) con hash salteado (Scrypt/PBKDF2)
+y renderizado de códigos QR en formato SVG Data URI (ENS op.acc.6 / NIST SP 800-63B AAL2).
 """
 
 from __future__ import annotations
@@ -20,10 +20,10 @@ from typing import Tuple
 import segno
 
 
-def generate_totp_secret(num_bytes: int = 20) -> str:
+def generate_totp_secret(num_bytes: int = 32) -> str:
     """
-    Genera un secreto criptográficamente seguro de 160 bits (20 bytes)
-    codificado en Base32 estándar conforme a RFC 6238.
+    Genera un secreto criptográficamente seguro de 256 bits (32 bytes, recomendado por
+    RFC 6238 y CCN-STIC-807 para HMAC-SHA256) codificado en Base32 estándar sin padding.
     """
     random_bytes = secrets.token_bytes(num_bytes)
     # Base32 estándar sin padding para compatibilidad con todas las aplicaciones

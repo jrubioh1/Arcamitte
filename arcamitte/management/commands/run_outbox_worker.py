@@ -1,16 +1,19 @@
 from __future__ import annotations
 
 import logging
+import os
 import signal
 import time
+from pathlib import Path
 from typing import Any
 
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
 
-from arcamitte.outbox import drain_outbox_batch
+from arcamitte.outbox import drain_outbox_batch, purge_old_outbox_jobs
 
 logger = logging.getLogger("arcamitte.worker")
+HEARTBEAT_PATH = Path(os.environ.get("ARCAMITTE_WORKER_HEARTBEAT_PATH", "/tmp/arcamitte_worker.heartbeat"))
 
 
 class Command(BaseCommand):
@@ -76,6 +79,8 @@ class Command(BaseCommand):
 
         last_expire_run = 0.0
         last_purge_run = 0.0
+        last_chain_verify_run = 0.0
+        chain_verify_interval = 3600  # Verificación horaria de integridad de cadena (ENS op.exp.10 / op.mon.1)
         logger.info(
             "[WORKER] Iniciando Arcamitte Outbox & Scheduler Worker (poll=%ss, expire=%ss, purge=%ss).",
             poll_interval,
@@ -84,7 +89,19 @@ class Command(BaseCommand):
         )
 
         while not stop_requested:
-            sent, failed = drain_outbox_batch(batch_size=batch_size)
+            sent, failed = 0, 0
+            try:
+                sent, failed = drain_outbox_batch(batch_size=batch_size)
+                HEARTBEAT_PATH.write_text(str(int(time.time())), encoding="utf-8")
+            except Exception as exc:
+                logger.error(
+                    "[WORKER] Error transitorio en drain_outbox_batch (reintentando): %s",
+                    exc,
+                    exc_info=True,
+                )
+                time.sleep(min(10.0, poll_interval * 3))
+                continue
+
             now_mono = time.monotonic()
 
             if now_mono - last_expire_run >= expire_interval:
@@ -96,12 +113,31 @@ class Command(BaseCommand):
                     )
                 last_expire_run = now_mono
 
+            if now_mono - last_chain_verify_run >= chain_verify_interval:
+                try:
+                    from arcamitte.services import verify_audit_log_chain
+
+                    ok_chain, checked, err_msg = verify_audit_log_chain()
+                    if not ok_chain:
+                        logger.critical(
+                            "[WORKER][ENS op.exp.10] INTEGRIDAD DE CADENA DE AUDITORÍA COMPROMETIDA (%d logs): %s",
+                            checked,
+                            err_msg,
+                        )
+                except Exception as exc:
+                    logger.error("[WORKER] Error en verify_audit_log_chain: %s", exc, exc_info=True)
+                last_chain_verify_run = now_mono
+
             if now_mono - last_purge_run >= purge_interval:
                 try:
                     call_command("purge_expired_tokens", days=30)
+                    call_command("clearsessions")
+                    purged_jobs = purge_old_outbox_jobs(days=30)
+                    if purged_jobs:
+                        logger.info("[WORKER] Purgados %d trabajos Outbox históricos.", purged_jobs)
                 except Exception as exc:
                     logger.error(  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure
-                        "[WORKER] Error en purge_expired_tokens: %s", exc, exc_info=True
+                        "[WORKER] Error en mantenimiento de purga periódica: %s", exc, exc_info=True
                     )
                 last_purge_run = now_mono
 

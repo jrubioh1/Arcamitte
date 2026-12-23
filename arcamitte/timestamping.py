@@ -211,12 +211,14 @@ def request_rfc3161_timestamp(
     if not effective_tsa_url:
         raise TimestampingError("No hay una URL de TSA configurada para el sellado de tiempo.")
 
-    parsed_tsa = urllib.parse.urlparse(effective_tsa_url)
-    allowed_schemes = ("http", "https") if getattr(settings, "DEBUG", False) else ("https",)
-    if parsed_tsa.scheme not in allowed_schemes or not parsed_tsa.netloc:
-        raise TimestampingError(
-            "La URL de la TSA debe usar un esquema HTTPS válido (o HTTP únicamente en modo DEBUG)."
+    from arcamitte.utils import build_hardened_ssl_context, validate_outbound_https_url
+
+    try:
+        effective_tsa_url = validate_outbound_https_url(
+            effective_tsa_url, service_name="TSA RFC 3161"
         )
+    except ValueError as exc:
+        raise TimestampingError(str(exc)) from exc
 
     nonce = secrets.randbits(63)
     req_data = build_rfc3161_request(hash_bytes, nonce=nonce)
@@ -234,7 +236,11 @@ def request_rfc3161_timestamp(
         method="POST",
     )
 
-    opener = urllib.request.build_opener(_NoRedirectHandler())
+    ca_bundle = str(getattr(settings, "ARCAMITTE_RFC3161_CA_BUNDLE", "") or "").strip()
+    ssl_ctx = build_hardened_ssl_context(ca_bundle=ca_bundle)
+    opener = urllib.request.build_opener(
+        _NoRedirectHandler(), urllib.request.HTTPSHandler(context=ssl_ctx)
+    )
     try:
         with opener.open(req, timeout=effective_timeout) as resp:  # noqa: S310  # nosec B310
             resp_bytes = resp.read(MAX_TSR_RESPONSE_BYTES + 1)
@@ -281,32 +287,71 @@ def _validate_pki_status(status_node: _DerNode) -> Tuple[bool, str]:
     return True, "OK"
 
 
+def _parse_asn1_generalized_time(raw_bytes: bytes) -> Optional[datetime.datetime]:
+    """Parsea un valor ASN.1 GeneralizedTime (UTC, formato YYYYMMDDHHMMSS[.frac]Z)."""
+    try:
+        text = raw_bytes.decode("ascii").strip()
+        if not text.endswith("Z"):
+            return None
+        core = text[:-1]
+        if "." in core:
+            main_part, frac_part = core.split(".", 1)
+            micro = int((frac_part + "000000")[:6])
+        else:
+            main_part, micro = core, 0
+        if len(main_part) != 14 or not main_part.isdigit():
+            return None
+        return datetime.datetime(
+            int(main_part[0:4]),
+            int(main_part[4:6]),
+            int(main_part[6:8]),
+            int(main_part[8:10]),
+            int(main_part[10:12]),
+            int(main_part[12:14]),
+            micro,
+            tzinfo=datetime.timezone.utc,
+        )
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
 def _validate_tst_info(
     tst_info_bytes: bytes,
     original_hash: bytes,
     expected_nonce: Optional[int],
-) -> Tuple[bool, str]:
+) -> Tuple[bool, str, Optional[datetime.datetime]]:
     tst_node, end = _parse_der_node(tst_info_bytes, 0)
     if tst_node.tag != 0x30 or end != len(tst_info_bytes):
-        return False, "Estructura TSTInfo DER malformada."
+        return False, "Estructura TSTInfo DER malformada.", None
 
     fields = _parse_der_children(tst_node.value)
     if len(fields) < 5:
-        return False, "TSTInfo incompleto (faltan campos obligatorios RFC 3161)."
+        return False, "TSTInfo incompleto (faltan campos obligatorios RFC 3161).", None
 
     imprint_node = fields[2]
     if imprint_node.tag != 0x30:
-        return False, "MessageImprint ausente en TSTInfo."
+        return False, "MessageImprint ausente en TSTInfo.", None
     imprint_parts = _parse_der_children(imprint_node.value)
     if len(imprint_parts) != 2 or imprint_parts[1].tag != 0x04:
-        return False, "MessageImprint malformado en TSTInfo."
+        return False, "MessageImprint malformado en TSTInfo.", None
 
     alg_oid = _extract_algorithm_oid(imprint_parts[0])
-    if alg_oid != OID_SHA256:
-        return False, f"Algoritmo MessageImprint no soportado ({alg_oid}); se requiere SHA-256."
+    if alg_oid not in _HASH_OIDS:
+        return False, f"Algoritmo MessageImprint no soportado ({alg_oid}); se requiere SHA-256/384/512.", None
 
     if not hmac.compare_digest(imprint_parts[1].value, original_hash):
-        return False, "La huella digital original no coincide con el MessageImprint del sello."
+        return False, "La huella digital original no coincide con el MessageImprint del sello.", None
+
+    # Parsear TSTInfo.genTime (fields[4], tag 0x18 GeneralizedTime) — ENS mp.info.4
+    gen_time: Optional[datetime.datetime] = None
+    if fields[4].tag == 0x18:
+        gen_time = _parse_asn1_generalized_time(fields[4].value)
+        if gen_time is None:
+            return False, "Campo genTime malformado en TSTInfo.", None
+        if expected_nonce is not None:
+            now_utc = datetime.datetime.now(datetime.timezone.utc)
+            if abs((now_utc - gen_time).total_seconds()) > 600:
+                return False, "Deriva temporal excesiva (>10 min) en TSTInfo.genTime de la TSA.", None
 
     if expected_nonce is not None:
         nonce_matched = False
@@ -315,11 +360,11 @@ def _validate_tst_info(
                 if _decode_der_integer(extra) == expected_nonce:
                     nonce_matched = True
                     break
-                return False, "El nonce de TSTInfo no coincide con el nonce solicitado."
+                return False, "El nonce de TSTInfo no coincide con el nonce solicitado.", gen_time
         if not nonce_matched:
-            return False, "Nonce ausente en TSTInfo pese a haber sido enviado en la solicitud."
+            return False, "Nonce ausente en TSTInfo pese a haber sido enviado en la solicitud.", gen_time
 
-    return True, "OK"
+    return True, "OK", gen_time
 
 
 def _verify_signed_attrs(
@@ -422,12 +467,15 @@ def _verify_cert_against_trusted_cas(
     signer_cert: x509.Certificate,
     embedded_certs: list[x509.Certificate],
     trusted_ca_pem: bytes,
+    reference_time: Optional[datetime.datetime] = None,
 ) -> Tuple[bool, str]:
     """
     Valida estrictamente la cadena X.509 partiendo desde signer_cert hasta un
-    ancla de confianza en trusted_ca_pem (RFC 3161 §2.3 + RFC 5280):
-    - Vigencia temporal de cada certificado de la cadena.
-    - BasicConstraints(ca=True) en cada emisor/CA.
+    ancla de confianza en trusted_ca_pem (RFC 3161 §2.3 + RFC 5280 + ENS mp.info.4):
+    - Vigencia temporal evaluada en genTime (verificación histórica) o instante actual.
+    - BasicConstraints(ca=True) y pathLenConstraint en cada emisor/CA.
+    - KeyUsage(digital_signature=True) si la extensión está presente.
+    - Fortaleza mínima de clave pública RSA >= 2048 bits (CCN-STIC-807).
     - ExtendedKeyUsage id-kp-timeStamping en signer_cert.
     - Verificación criptográfica eslabón por eslabón hasta la raíz de confianza.
     """
@@ -435,9 +483,20 @@ def _verify_cert_against_trusted_cas(
     if not trusted_cas:
         return False, "El bundle de CAs confiables para RFC 3161 está vacío."
 
-    now = datetime.datetime.now(datetime.timezone.utc)
-    if not _is_cert_valid_at(signer_cert, now):
-        return False, "El certificado firmante de la TSA está caducado o aún no es válido."
+    check_time = reference_time or datetime.datetime.now(datetime.timezone.utc)
+    if not _is_cert_valid_at(signer_cert, check_time):
+        return False, "El certificado firmante de la TSA está caducado o aún no es válido para la fecha del sello."
+
+    pub_key = signer_cert.public_key()
+    if isinstance(pub_key, rsa.RSAPublicKey) and pub_key.key_size < 2048:
+        return False, "El certificado TSA utiliza una clave RSA inferior a 2048 bits (insegura bajo CCN-STIC-807)."
+
+    try:
+        ku = signer_cert.extensions.get_extension_for_class(x509.KeyUsage).value
+        if not ku.digital_signature:
+            return False, "El certificado firmante de la TSA no autoriza KeyUsage.digital_signature."
+    except x509.ExtensionNotFound:
+        pass
 
     if not _has_timestamping_eku(signer_cert):
         return (
@@ -448,15 +507,15 @@ def _verify_cert_against_trusted_cas(
     intermediates = [
         c
         for c in embedded_certs
-        if c != signer_cert and _is_ca_certificate(c) and _is_cert_valid_at(c, now)
+        if c != signer_cert and _is_ca_certificate(c) and _is_cert_valid_at(c, check_time)
     ]
     valid_trusted_cas = [
-        ca for ca in trusted_cas if _is_ca_certificate(ca) and _is_cert_valid_at(ca, now)
+        ca for ca in trusted_cas if _is_ca_certificate(ca) and _is_cert_valid_at(ca, check_time)
     ]
     if not valid_trusted_cas:
         return False, "No hay CAs de confianza vigentes con BasicConstraints(ca=True) en el bundle RFC 3161."
 
-    # Recorrido de cadena estricto desde signer_cert hacia arriba (máximo 6 saltos)
+    # Recorrido de cadena estricto desde signer_cert hacia arriba (máximo 6 saltos) respetando pathLenConstraint
     visited: set[bytes] = set()
     stack: list[Tuple[x509.Certificate, int]] = [(signer_cert, 0)]
     max_depth = 6
@@ -473,6 +532,12 @@ def _verify_cert_against_trusted_cas(
                 return True, "OK"
             if current_cert.issuer == ca_cert.subject:
                 try:
+                    bc = ca_cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+                    if bc.path_length is not None and depth > bc.path_length:
+                        continue
+                except x509.ExtensionNotFound:
+                    pass
+                try:
                     current_cert.verify_directly_issued_by(ca_cert)
                     return True, "OK"
                 except (ValueError, TypeError, InvalidSignature):
@@ -483,6 +548,12 @@ def _verify_cert_against_trusted_cas(
 
         for inter in intermediates:
             if current_cert.issuer == inter.subject:
+                try:
+                    bc = inter.extensions.get_extension_for_class(x509.BasicConstraints).value
+                    if bc.path_length is not None and depth > bc.path_length:
+                        continue
+                except x509.ExtensionNotFound:
+                    pass
                 try:
                     current_cert.verify_directly_issued_by(inter)
                     stack.append((inter, depth + 1))
@@ -523,6 +594,7 @@ def _verify_cms_signer_info(
     tst_info_bytes: bytes,
     certs: list[x509.Certificate],
     trusted_ca_pem: Optional[bytes],
+    reference_time: Optional[datetime.datetime] = None,
 ) -> Tuple[bool, str]:
     if signer_info.tag != 0x30:
         return False, "SignerInfo CMS malformado."
@@ -569,7 +641,9 @@ def _verify_cms_signer_info(
         return False, "Firma criptográfica CMS/PKCS#7 de la TSA inválida."
 
     if trusted_ca_pem:
-        return _verify_cert_against_trusted_cas(signer_cert, certs, trusted_ca_pem)
+        return _verify_cert_against_trusted_cas(
+            signer_cert, certs, trusted_ca_pem, reference_time=reference_time
+        )
 
     if not getattr(settings, "DEBUG", False):
         return (
@@ -656,7 +730,9 @@ def verify_rfc3161_timestamp(
             return False, "eContent debe ser OCTET STRING conteniendo TSTInfo DER."
         tst_info_bytes = econtent_octet.value
 
-        ok_tst, tst_msg = _validate_tst_info(tst_info_bytes, original_hash, expected_nonce)
+        ok_tst, tst_msg, gen_time = _validate_tst_info(
+            tst_info_bytes, original_hash, expected_nonce
+        )
         if not ok_tst:
             return False, tst_msg
 
@@ -677,7 +753,11 @@ def verify_rfc3161_timestamp(
 
         effective_ca_pem = _load_configured_ca_pem(trusted_ca_pem)
         ok_sig, sig_msg = _verify_cms_signer_info(
-            signer_infos[0], tst_info_bytes, certs, effective_ca_pem
+            signer_infos[0],
+            tst_info_bytes,
+            certs,
+            effective_ca_pem,
+            reference_time=gen_time,
         )
         if not ok_sig:
             return False, sig_msg

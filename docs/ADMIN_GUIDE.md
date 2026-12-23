@@ -25,15 +25,17 @@ Panel de control visual moderno desarrollado con el **Arcamitte Design System** 
 | Rol | Cifrar y Tramitar | Consultar Asientos | Descarga de Auditoría Forense Preservada | Terminar y Destruir Asiento | Gestión de Personal UO | Gobernanza Global |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Operador** | ✅ Sí | ✅ Sí (de su UO) | ❌ No | ❌ No | ❌ No | ❌ No |
-| **Auditor** | ✅ Sí | ✅ Sí (de su UO) | ✅ **Sí (Exclusivo UO)** | ❌ No | ❌ No | ❌ No |
+| **Auditor** | ❌ No *(segregado `op.acc.3`)* | ✅ Sí (de su UO) | ✅ **Sí (Solo su UO)** | ❌ No | ❌ No | ❌ No |
+| **Auditor Global** | ❌ No *(solo lectura `op.acc.3`)* | ✅ Sí (Global) | ✅ **Sí (Global)** | ❌ No | ❌ No | ❌ No |
 | **Admin de UO** | ✅ Sí | ✅ Sí (de su UO) | ✅ Sí (de su UO) | ✅ **Sí (Solo de su UO)** | ✅ Sí | ❌ No |
-| **Superusuario / Admin Global** | ✅ Sí | ✅ Sí (Global) | ✅ Sí (Global) | ✅ **Sí (Cualquier asiento)** | ✅ Sí | ✅ Sí |
+| **Admin Global** | ✅ Sí | ✅ Sí (Global) | ✅ Sí (Global) | ✅ **Sí (Cualquier asiento)** | ✅ Sí | ✅ Sí |
 
 #### Claves Operativas de los Roles:
-- **Operador (`Role.OPERATOR`):** Cifra y envía trámites. No tiene acceso a descargas periciales ni a la destrucción manual anticipada de asientos.
-- **Auditor (`Role.AUDITOR`):** Puede realizar **Descargas de Auditoría Forense Preservadas** para peritajes o requerimientos legales sin consumir el asiento ni alterar el archivo en disco (evento `ADMIN_DESCARGA_PRESERVADA`).
-- **Administrador de UO (`Role.ADMIN`):** Administra el personal de su UO (altas, roles, reseteo de claves) y puede destruir/finalizar anticipadamente asientos de su UO.
-- **Superusuario / Administrador Global (`is_global_admin`):** Soberanía completa sin restricciones de departamento, gestión de claves maestras, perímetro de IPs y tokens M2M. Puede estar adscrito directamente a una UO con rol departamental o actuar de forma transversal.
+- **Operador (`Role.OPERATOR`):** Cifra y envía trámites. No tiene acceso a registros de auditoría, descargas periciales ni destrucción manual anticipada.
+- **Auditor (`Role.AUDITOR`):** Rol segregado de solo inspección (`ENS op.acc.3`): no puede emitir ni modificar documentos; consulta asientos/logs de su UO y realiza **Descargas de Auditoría Forense Preservadas** sin consumir el asiento ni alterar el archivo en disco (`ADMIN_DESCARGA_PRESERVADA`).
+- **Auditor Global (`UserProfile.is_global_auditor`):** Acceso global de solo lectura a asientos, logs, recibos y verificación criptográfica de la cadena, sin privilegios de escritura ni administración.
+- **Administrador de UO (`Role.ADMIN`):** Administra el personal de su UO (altas, roles, enlaces seguros de restablecimiento de contraseña) y puede destruir/finalizar anticipadamente asientos de su UO.
+- **Administrador Global (`UserProfile.is_global_admin`):** Soberanía completa sobre la configuración, gestión de claves maestras, perímetro de IPs y tokens M2M.
 
 ---
 
@@ -133,7 +135,7 @@ Si un emisor detecta un error en el archivo custodiado (ej. destinatario erróne
 4. El microservicio ejecutará de inmediato:
    - Sobrescritura aleatoria (`os.urandom`) del archivo físico en disco y eliminación (Sanitización NIST SP 800-88).
    - Invalidadación de todos los códigos OTP pendientes.
-   - Marcado de `is_consumed = True` y registro inmutable del evento `VICISITUD_FINALIZADO` con el usuario actuante y la justificación.
+   - Marcado de `is_consumed = True` y registro inmutable del evento `FINALIZACION_MANUAL` con el usuario actuante y la justificación.
 
 ---
 
@@ -146,8 +148,8 @@ poetry run python manage.py run_outbox_worker --poll-interval 2.0 --batch-size 2
 ```
 
 Este proceso:
-1. Drena de forma atómica (`SELECT ... FOR UPDATE SKIP LOCKED`) la tabla `OutboundJob` en PostgreSQL (con payloads cifrados en reposo mediante `MultiFernet`, reintentos con backoff exponencial y paso a `DEAD_LETTER` tras agotar intentos).
-2. Ejecuta automáticamente `close_expired_documents` cada 15 minutos y `purge_expired_tokens --days 30` cada 24 horas.
+1. Drena de forma atómica (`SELECT ... FOR UPDATE SKIP LOCKED`) la tabla `OutboundJob` en PostgreSQL (con payloads cifrados en reposo mediante `ArcamitteKeyring` AES-256-GCM, reintentos con backoff exponencial, purga del payload y alerta SIEM al pasar a estado `FAILED` / DLQ).
+2. Ejecuta automáticamente `close_expired_documents` cada 15 minutos, `verify_audit_log_chain()` cada hora, `purge_expired_tokens --days 30`, `clearsessions` y `purge_old_outbox_jobs(days=30)` cada 24 horas, actualizando su fichero heartbeat (`/tmp/arcamitte_worker.heartbeat`) para monitorización Docker.
 
 En despliegues sin el servicio `worker`, ambos comandos de mantenimiento pueden seguir ejecutándose manualmente o vía `crontab`/`systemd.timer`:
 
@@ -156,7 +158,7 @@ Ejecutar periódicamente (ej. cada 15 o 30 minutos):
 ```bash
 */15 * * * * cd /opt/arcamitte && poetry run python manage.py close_expired_documents >> /var/log/arcamitte/cron_expired.log 2>&1
 ```
-*Identifica todos los documentos cuya fecha `expires_at` haya sido superada, sobrescribe sus binarios con entropía aleatoria (`os.urandom`), desvincula el inodo (NIST SP 800-88) y asienta la vicisitud formal `EXPIRACION_AUTOMATICA`.*
+*Identifica todos los documentos cuya fecha `expires_at` haya sido superada, sobrescribe sus binarios con entropía aleatoria (`os.urandom`), desvincula el inodo (NIST SP 800-88) y asienta la vicisitud formal `CADUCIDAD_AUTOMATICA`.*
 
 ### 4.2 Purga de Tokens OTP y Sesiones Caducadas
 Ejecutar diariamente a medianoche:
@@ -167,9 +169,10 @@ Ejecutar diariamente a medianoche:
 
 ---
 
-## 5. Sellado de Tiempo Cualificado RFC 3161 y Preservación de Evidencias
+## 5. Sellado de Tiempo Cualificado RFC 3161, Sello Electrónico y Copias de Seguridad
 
-Arcamitte soporta integración con Autoridades de Sellado de Tiempo (TSA) cualificadas conforme a eIDAS / RFC 3161:
+Arcamitte soporta integración con Autoridades de Sellado de Tiempo (TSA) cualificadas conforme a eIDAS / RFC 3161 y firma electrónica asimétrica (ENS `mp.info.3` / `mp.info.4`):
 - Cada exportación certificada del libro de auditoría forense (`/dashboard/auditoria/exportar/`) genera un recibo criptográfico con hash SHA-256 inmutable (`AuditExportReceipt`).
-- Si `ARCAMITTE_RFC3161_ENABLED = True`, el microservicio envía el hash del archivo exportado a la TSA configurada y adjunta la respuesta sellada (`.tsr`) en formato base64.
-- La integridad de cualquier recibo o extracto forense puede verificarse matemáticamente en tiempo real desde el Dashboard (`/dashboard/auditoria/recibos/verificar/`).
+- Si `ARCAMITTE_RFC3161_ENABLED = True`, el microservicio opera en modo **fail-closed** (`ARCAMITTE_RFC3161_FAIL_OPEN=false`): obtiene el sello de la TSA configurada, verifica la cadena X.509 frente a `ARCAMITTE_RFC3161_CA_BUNDLE` usando `TSTInfo.genTime` como instante de referencia histórico y adjunta la respuesta sellada (`.tsr`).
+- Si se configuran `ARCAMITTE_AUDIT_SIGNING_PRIVATE_KEY_PATH` y `ARCAMITTE_AUDIT_SIGNING_PUBLIC_KEY_PATH`, cada recibo incluye además firma/sello electrónico asimétrico (Ed25519 / ECDSA / RSA-PSS) verificable desde `/dashboard/auditoria/recibos/verificar/`.
+- Para copias de seguridad cifradas y pruebas periódicas de restauración (`ENS mp.info.6` / `op.cont.3`), utilice los scripts [`scripts/backup_ens.sh`](../scripts/backup_ens.sh) y [`scripts/restore_verify_ens.sh`](../scripts/restore_verify_ens.sh).

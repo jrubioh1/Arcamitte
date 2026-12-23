@@ -277,6 +277,14 @@ class SessionSecurityMiddlewareTests(TestCase):
     @override_settings(ARCAMITTE_SINGLE_SESSION_PER_USER=True)
     def test_single_concurrent_session_revokes_older_session(self) -> None:
         """Al iniciar sesión desde un segundo cliente, la sesión del primer cliente es revocada."""
+        from arcamitte.models import PlatformSecurityPolicy
+
+        # Aislamos la prueba de sesión concurrente desactivando la obligatoriedad global 2FA solo en este test
+        policy = PlatformSecurityPolicy.get_solo()
+        policy.mfa_enforced_for_operators = False
+        policy.mfa_enforced_for_all_users = False
+        policy.save(update_fields=["mfa_enforced_for_operators", "mfa_enforced_for_all_users"])
+
         client1 = Client(REMOTE_ADDR="192.168.1.10")
         client2 = Client(REMOTE_ADDR="192.168.1.20")
 
@@ -371,11 +379,12 @@ class MasterKeyRotationTests(TestCase):
         # El DEK en base de datos ha sido modificado y recifrado
         self.assertNotEqual(self.doc.encrypted_dek, old_dek)
 
-        # El nuevo DEK se descifra directamente con la nueva clave maestra y abre el stream ARCA1
-        from arcamitte.crypto import decrypt_stream_to_bytes
+        # El nuevo DEK se cifra con AES-256-GCM (ARCA_KEK_V2, ENS op.exp.11) y se descifra con la nueva clave maestra
+        from arcamitte.crypto import ArcamitteKeyring, decrypt_stream_to_bytes
 
-        fernet_new = Fernet(new_master_key.encode("utf-8"))
-        dek_bytes = fernet_new.decrypt(self.doc.encrypted_dek.encode("utf-8"))
+        self.assertTrue(self.doc.encrypted_dek.startswith("ARCA_KEK_V2:"))
+        keyring_new = ArcamitteKeyring([new_master_key])
+        dek_bytes = keyring_new.decrypt(self.doc.encrypted_dek.encode("utf-8"))
         self.assertEqual(len(dek_bytes), 32)
 
         with self.doc.encrypted_file.open("rb") as enc_stream:

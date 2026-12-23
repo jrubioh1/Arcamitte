@@ -88,15 +88,15 @@ Arcamitte aplica el patrón criptográfico de **Cifrado de Sobre** recomendado p
 
 ### 2.2 Clave Maestra del Servidor (KEK - Key Encryption Key)
 1. La DEK de 32 bytes generada en RAM nunca se almacena en texto plano en la base de datos.
-2. La DEK se envuelve utilizando el llavero maestro `MultiFernet` del servidor (`ARCAMITTE_FERNET_KEYS`):
+2. La DEK se envuelve utilizando el llavero maestro **`ArcamitteKeyring`** (`ARCA_KEK_V2`, AES-256-GCM con claves de 256 bits derivadas vía HKDF-SHA256 desde `ARCAMITTE_FERNET_KEYS` y compatibilidad de descifrado retroactivo para tokens heredados `MultiFernet`, conforme a ENS `op.exp.11` / CCN-STIC-807):
    ```python
-   engine = get_fernet_engine()
-   encrypted_dek = engine.encrypt(dek).decode("utf-8")
+   engine = get_fernet_engine()  # ArcamitteKeyring
+   encrypted_dek = engine.encrypt(dek).decode("utf-8")  # prefijo ARCA_KEK_V2:...
    ```
 3. El valor resultante (`encrypted_dek`) se guarda en la base de datos junto a los metadatos del documento y **se destruye irreversiblemente (`encrypted_dek = ""`, Crypto-Shredding)** cuando el asiento se consume, caduca o finaliza manualmente.
 4. Para descifrar el documento, el servidor requiere de ambas piezas:
    - La `encrypted_dek` almacenada en base de datos.
-   - La clave `ARCAMITTE_FERNET_KEY` custodiada en variables de entorno o archivo de configuración local.
+   - La clave `ARCAMITTE_FERNET_KEYS` (o `ARCAMITTE_FERNET_KEY`) custodiada en gestor de secretos o `.env` (`chmod 600`).
 
 ---
 
@@ -140,15 +140,17 @@ Los usuarios se asocian a las UOs mediante la entidad `UserUOMembership` definie
 | Rol | Ámbito | Cifrar y Tramitar | Consultar Asientos | Descarga de Auditoría Forense Preservada | Terminar y Destruir Asiento | Gestión de Personal UO |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
 | **Operador (`OPERATOR`)** | UO Asignada | ✅ Sí | ✅ Sí (de su UO) | ❌ No | ❌ No | ❌ No |
-| **Auditor (`AUDITOR`)** | UO Asignada | ✅ Sí | ✅ Sí (de su UO) | ✅ **Sí (Exclusivo UO)** | ❌ No | ❌ No |
+| **Auditor (`AUDITOR`)** | UO Asignada | ❌ No *(segregado `op.acc.3`)* | ✅ Sí (de su UO) | ✅ **Sí (Solo su UO)** | ❌ No | ❌ No |
+| **Auditor Global** | Global | ❌ No *(solo lectura `op.acc.3`)* | ✅ Sí (Global) | ✅ **Sí (Global)** | ❌ No | ❌ No |
 | **Admin de UO (`ADMIN`)** | UO Asignada | ✅ Sí | ✅ Sí (de su UO) | ✅ Sí (de su UO) | ✅ **Sí (Solo de su UO)** | ✅ Sí (Personal UO) |
-| **Superusuario** | Global | ✅ Sí | ✅ Sí (Global) | ✅ Sí (Global) | ✅ **Sí (Cualquier asiento)** | ✅ Sí (Global) |
+| **Admin Global** | Global | ✅ Sí | ✅ Sí (Global) | ✅ Sí (Global) | ✅ **Sí (Cualquier asiento)** | ✅ Sí (Global) |
 
 #### Distinciones Operativas Clave:
-1. **Operador:** Cifra y remite trámites entre departamentos. Consulta el estado de canje de los asientos asignados a su Unidad Organizativa. No tiene acceso a descargas periciales ni a la destrucción manual anticipada de asientos.
-2. **Auditor:** Posee todas las facultades del operador más la potestad exclusiva de realizar **Descargas de Auditoría Forense Preservadas**. Esto permite al auditor inspeccionar o descargar el documento descifrado para diligencias de control legal o pericial **sin consumir el asiento ni destruir el archivo físico del servidor**, asentando un registro inmutable en auditoría (`ADMIN_DESCARGA_PRESERVADA`).
-3. **Administrador de UO:** Conduce la gobernanza departamental: gestiona los miembros de su UO (altas, bajas, roles, reseteo de claves) y tiene la potestad exclusiva de revocar y clausurar anticipadamente («Terminar y Destruir por Vicisitud») los asientos emitidos por su departamento.
-4. **Superusuario del Sistema:** Ostenta autoridad global sobre la configuración del sistema, alta de UOs, directorio maestro de usuarios, expedición de tokens M2M, trazabilidad forense completa y clausura de cualquier asiento.
+1. **Operador:** Cifra y remite trámites entre departamentos. Consulta el estado de canje de los asientos asignados a su Unidad Organizativa. No tiene acceso a logs de auditoría, descargas periciales ni destrucción manual anticipada.
+2. **Auditor:** Rol segregado de solo inspección y control (`ENS op.acc.3`). No puede emitir ni modificar documentos; consulta asientos/logs de su UO y ejecuta **Descargas de Auditoría Forense Preservadas** sin consumir el asiento ni destruir el archivo físico (`ADMIN_DESCARGA_PRESERVADA`).
+3. **Auditor Global (`UserProfile.is_global_auditor`):** Rol segregado de lectura global: consulta asientos, logs, recibos y verifica la cadena criptográfica global sin permisos de escritura ni administración.
+4. **Administrador de UO:** Conduce la gobernanza departamental: gestiona los miembros de su UO y puede clausurar anticipadamente («Terminar y Destruir por Vicisitud») los asientos emitidos por su departamento.
+5. **Administrador Global (`UserProfile.is_global_admin`):** Ostenta autoridad global sobre la configuración, alta de UOs, directorio maestro, tokens M2M y clausura de cualquier asiento.
 
 ### 4.3 Salvaguardas en la Interfaz de Usuario y Cierre Automático
 - **Ocultación Dinámica de Acciones:** Si un usuario carece de privilegios (ej. Operador o Auditor ante la destrucción de asientos), los controles visuales no se renderizan en la UI (`can_terminate`).
@@ -157,9 +159,10 @@ Los usuarios se asocian a las UOs mediante la entidad `UserUOMembership` definie
 ### 4.4 Aislamiento a Nivel de Fila (Row-Level Security)
 Las consultas en el Dashboard y la API filtran automáticamente los documentos accesibles según la pertenencia del usuario solicitante:
 ```python
-if not user.is_superuser:
-    user_uos = user.uo_memberships.values_list("organizational_unit_id", flat=True)
-    qs = qs.filter(Q(origin_uo_id__in=user_uos) | Q(target_uo_id__in=user_uos) | Q(uploaded_by=user))
+# Referencia conceptual (ver implementación exacta en arcamitte/selectors.py y arcamitte/permissions.py)
+if not (is_global_admin(user) or is_global_auditor(user)):
+    user_uos = user.uo_memberships.filter(is_active=True, uo__is_active=True).values_list("uo_id", flat=True)
+    qs = qs.filter(Q(origin_uo_id__in=user_uos) | Q(target_uo_id__in=user_uos) | Q(origin_uo__isnull=True, uploaded_by=user))
 ```
 
 ---
@@ -177,7 +180,7 @@ Para integraciones automatizadas (sistemas de RRHH, gestores documentales, ERPs)
 3. **Autenticación en Tiempo Constante:**
    Al recibir una petición con el encabezado `X-API-Key: arca_live_...`, el microservicio calcula el SHA-256 del token provisto y realiza una búsqueda indexada. El token original nunca se encuentra en los registros del servidor ni en la base de datos.
 4. **Control de Ámbitos (Scopes):**
-   Cada token posee permisos granulares (`documents:read`, `documents:write`, `tokens:manage`).
+   Cada token posee permisos granulares (`documents:create`, `documents:read`, `uos:read`), ámbito opcional de Unidad Organizativa (`uo`), lista blanca CIDR opcional (`allowed_ips`) y vigencia máxima de 365 días (`ENS op.acc.4`). Los tokens globales huérfanos o cuyo emisor perdió privilegios de Administrador Global son rechazados automáticamente.
 
 ---
 
@@ -204,14 +207,10 @@ Para neutralizar este vector:
 
 ## 7. Registro de Auditoría Inmutable (WORM)
 
-Cada interacción con un documento queda registrada en la tabla `DocumentAccessLog`:
-- **Tipos de Evento:** `ACCESO_SOLICITADO`, `DESCARGA_COMPLETA`, `DESCARGA_AUDITORIA`, `INTENTO_FALLIDO`, `VICISITUD_FINALIZADO`, `EXPIRACION_AUTOMATICA`.
-- **Inmutabilidad Absoluta:** El modelo `DocumentAccessLog` sobrescribe el método `delete()` en el ORM para impedir cualquier borrado programático o accidental:
-  ```python
-  def delete(self, *args, **kwargs):
-      raise PermissionDenied("Los registros de auditoría son inmutables y de custodia legal.")
-  ```
-- **Preservación de Metadatos:** Se registra dirección IP del cliente, User-Agent, sello de tiempo UTC y correo del solicitante.
+Cada interacción relevante queda registrada en `DocumentAccessLog` con resultado explícito (`SUCCESS` / `FAILURE` / `DENIED`), actor (`actor_username`), sello temporal UTC, IP, User-Agent y encadenamiento criptográfico obligatorio (JSON canónico SHA-256 + `AuditChainHead` anti-truncamiento):
+- **Principales Tipos de Evento (`DocumentAccessLog.Action`):** `DOCUMENTO_SUBIDO`, `SOLICITUD_OTP`, `OTP_ENVIADO`, `OTP_INTENTO_FALLIDO`, `DESCARGA_EXITOSA`, `ADMIN_DESCARGA_PRESERVADA`, `FINALIZACION_MANUAL`, `CADUCIDAD_AUTOMATICA`, `LOGIN_EXITOSO`, `LOGIN_FALLIDO`, `LOGOUT`, `TOTP_CONFIGURADO`, `TOTP_FALLIDO`, `PASSWORD_CAMBIADO`, `PASSWORD_RESETEADO`, `ACCESO_DENEGADO`, `SESION_EXPIRADA_INACTIVIDAD`, `SECUESTRO_SESION_DETECTADO`, `MALWARE_DETECTADO`, `ROTACION_CLAVE_MAESTRA`, `CARGA_MASIVA_EJECUTADA`, entre otros.
+- **Inmutabilidad Absoluta en ORM (`ENS op.exp.10`):** Tanto `DocumentAccessLog` como `AuditExportReceipt` emplean `ImmutableAuditQuerySet`/`ImmutableAuditManager`, bloqueando `.update()`, `.delete()` y `.bulk_update()` a nivel de QuerySet y sobrescribiendo `.save()` y `.delete()` a nivel de instancia (con borrado físico prohibido en producción cuando `DEBUG=False`).
+- **Preservación de Evidencias (`mp.info.3` / `mp.info.4`):** Las exportaciones certificadas (`AuditExportReceipt`) admiten sellado de tiempo cualificado RFC 3161 en modo fail-closed y firma/sello electrónico asimétrico (Ed25519 / ECDSA / RSA-PSS).
 
 ---
 
@@ -240,7 +239,7 @@ La capa de caché (`django.core.cache`, construida mediante `build_cache_config(
 
 ### Modos de Operación
 - **Desarrollo local y pruebas (`ARCAMITTE_CACHE_BACKEND=locmem`, valor por defecto):** Utiliza `django.core.cache.backends.locmem.LocMemCache` en la RAM del proceso. No requiere instancia de Redis ni el paquete Python `redis` (que no figura en `pyproject.toml`).
-- **Despliegue Docker (`docker-compose.yml`):** El `Dockerfile` instala `redis==5.3.1` y el stack levanta `redis:7-alpine` aislado en la red interna `arcamitte_internal` (protegido con `REDIS_PASSWORD`, AOF activado y límite `maxmemory=128mb` con política `allkeys-lru`), forzando `ARCAMITTE_CACHE_BACKEND=redis` y `ARCAMITTE_REDIS_URL`.
+- **Despliegue Docker (`docker-compose.yml`):** El `Dockerfile` instala `redis==5.3.1` y el stack levanta `redis:7-alpine` aislado en la red dedicada `arcamitte_cache` (protegido con `REDIS_PASSWORD` mediante variable de entorno, AOF activado y límite `maxmemory=128mb` con política `volatile-lru`), forzando `ARCAMITTE_CACHE_BACKEND=redis` y `ARCAMITTE_REDIS_URL`.
 - **Producción sin Docker (Gunicorn multi-worker):** Aunque por defecto Redis solo viene cableado en Docker, el soporte es agnóstico del entorno. Para despliegues *bare-metal* o VM con varios workers basta instalar el paquete `redis` (`pip install "redis==5.3.1"`) y declarar `ARCAMITTE_CACHE_BACKEND=redis`, `ARCAMITTE_REDIS_URL` y opcionalmente `ARCAMITTE_CACHE_KEY_PREFIX` (por defecto `arcamitte`).
 
 ### Salvaguardas Fail-Secure en Arranque

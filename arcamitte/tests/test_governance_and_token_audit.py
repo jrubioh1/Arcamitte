@@ -260,7 +260,15 @@ class GovernanceAndTokenAuditTestCase(TestCase):
         # 3. Administrador de UO: 2FA obligatorio (incluso con is_staff=False)
         self.assertTrue(is_totp_required_for_user(self.uo_admin))
 
-        # 4. Operador estándar: 2FA opcional por defecto
+        # 4. Operador estándar: en ENS Nivel ALTO (op.acc.6) el 2FA es obligatorio por defecto
+        self.assertTrue(is_totp_required_for_user(self.operator))
+
+        # Si el administrador desactiva la obligatoriedad global para operadores, pasa a opcional
+        from arcamitte.models import PlatformSecurityPolicy
+
+        policy = PlatformSecurityPolicy.get_solo()
+        policy.mfa_enforced_for_operators = False
+        policy.save(update_fields=["mfa_enforced_for_operators"])
         self.assertFalse(is_totp_required_for_user(self.operator))
 
         # 5. Forzamiento individual por Superusuario

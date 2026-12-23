@@ -11,7 +11,8 @@
     {
       "username": "operador_demo",
       "email": "operador@arcamitte.local",
-      "password": "DemoPassword#2026",
+      "is_mfa_enforced": true,
+      "must_change_password": true,
       "uo_alias": "OPERACIONES",
       "role": "OPERATOR"
     }

@@ -141,7 +141,24 @@ class DashboardTestCase(TestCase):
         self.assertContains(response, "Modo Operativa")
         self.assertNotContains(response, "Cambiar Modo de Inicio")
 
-        # 2. Login como Usuario Regular (Operador) -> Directo al Dashboard Operativo
+        # 2. Login como Usuario Regular (Operador) -> Por defecto en ENS Nivel ALTO requiere 2FA
+        self.client.logout()
+        resp_op_preauth = self.client.post(
+            reverse("dashboard:login"),
+            {
+                "username": "operador1",
+                "password": "OperatorPassword123!",
+            },
+        )
+        self.assertEqual(resp_op_preauth.status_code, 302)
+        self.assertIn(reverse("dashboard:totp_verify"), resp_op_preauth.url)
+
+        # Y si la política global desactiva 2FA para operadores, accede directo al Dashboard Operativo
+        from arcamitte.models import PlatformSecurityPolicy
+
+        policy = PlatformSecurityPolicy.get_solo()
+        policy.mfa_enforced_for_operators = False
+        policy.save(update_fields=["mfa_enforced_for_operators"])
         self.client.logout()
         resp_op = self.client.post(
             reverse("dashboard:login"),
@@ -300,15 +317,13 @@ class DashboardTestCase(TestCase):
         resp = self.client.post(
             reverse("dashboard:document_upload"), post_data, follow=True
         )
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Asiento cifrado con éxito")
+        # ENS op.acc.3 (segregación de funciones): el Auditor no puede emitir/subir documentos
+        self.assertEqual(resp.status_code, 403)
 
         doc = EncryptedDocument.objects.filter(
             original_filename="auditoria_fiscal.pdf"
         ).first()
-        self.assertIsNotNone(doc)
-        self.assertEqual(doc.origin_uo, self.uo_security)
-        self.assertEqual(doc.uploaded_by, auditor_user)
+        self.assertIsNone(doc)
 
     def test_dashboard_document_upload_personal_seat(self) -> None:
         """Verifica que un documento sin UO emisora sea un asiento personal privado solo visible por su autor."""
@@ -1601,11 +1616,23 @@ class DashboardTestCase(TestCase):
         upload_file = SimpleUploadedFile(
             "informe_auditoria.pdf", test_content, content_type="application/pdf"
         )
+        # El documento lo emite un Operador de la UO (ENS op.acc.3: el Auditor inspecciona, no emite)
+        operator_legal = User.objects.create_user(
+            username="operator_legal_audit_test",
+            email="operator_legal_audit@arcamitte.local",
+            password="OperatorPassword123!",
+        )
+        UserUOMembership.objects.create(
+            user=operator_legal,
+            uo=self.uo_legal,
+            role=UserUOMembership.Role.OPERATOR,
+            is_active=True,
+        )
         doc = upload_and_encrypt_document(
             original_file=upload_file,
             allowed_emails=["auditor_dest@external.org"],
             burn_policy=EncryptedDocument.BurnPolicy.FIRST_ACCESS,
-            uploaded_by=auditor_user,
+            uploaded_by=operator_legal,
             origin_uo=self.uo_legal,
         )
 
@@ -1799,13 +1826,30 @@ class DashboardTestCase(TestCase):
         upload_file = SimpleUploadedFile(
             "personal.pdf", test_content, content_type="application/pdf"
         )
+        # ENS op.acc.3: Un Auditor no puede emitir documentos (ni siquiera sin UO origen),
+        # pero sí puede inspeccionar y descargar en modo auditoría documentos de su UO asignada.
+        from django.core.exceptions import ValidationError
+
+        with self.assertRaises(ValidationError):
+            upload_and_encrypt_document(
+                original_file=upload_file,
+                allowed_emails=["auditor_dest@empresa.com"],
+                burn_policy=EncryptedDocument.BurnPolicy.FIRST_ACCESS,
+                uploaded_by=auditor,
+                origin_uo=None,
+                target_uo=self.uo_security,
+            )
+
+        upload_file_op = SimpleUploadedFile(
+            "personal.pdf", test_content, content_type="application/pdf"
+        )
         doc = upload_and_encrypt_document(
-            original_file=upload_file,
+            original_file=upload_file_op,
             allowed_emails=["auditor_dest@empresa.com"],
             burn_policy=EncryptedDocument.BurnPolicy.FIRST_ACCESS,
-            uploaded_by=auditor,
+            uploaded_by=self.operator_user,
             origin_uo=None,
-            target_uo=self.uo_security,
+            target_uo=self.uo_legal,
         )
 
         self.client.force_login(auditor)

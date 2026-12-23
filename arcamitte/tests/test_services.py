@@ -161,9 +161,12 @@ class ArcamitteSecurityAndServicesTestCase(TestCase):
         self.assertTrue(cipher_bytes.startswith(b"ARCA1"))
         self.assertNotIn(b"%PDF-1.4", cipher_bytes)
 
-        # La DEK interna (32 bytes = 256 bits) debe estar envuelta con ARCAMITTE_FERNET_KEY
-        server_fernet = Fernet(TEST_FERNET_KEY.encode())
-        decrypted_dek = server_fernet.decrypt(doc.encrypted_dek.encode())
+        # La DEK interna (32 bytes = 256 bits) debe estar envuelta con AES-256-GCM (ARCA_KEK_V2, ENS op.exp.11)
+        from arcamitte.crypto import ArcamitteKeyring
+
+        self.assertTrue(doc.encrypted_dek.startswith("ARCA_KEK_V2:"))
+        keyring = ArcamitteKeyring([TEST_FERNET_KEY])
+        decrypted_dek = keyring.decrypt(doc.encrypted_dek.encode())
         self.assertEqual(len(decrypted_dek), 32)  # Clave simétrica AES-256-GCM de 256 bits
 
     def test_upload_duplicate_hash_rejected(self):
@@ -724,6 +727,9 @@ class ArcamitteSecurityAndServicesTestCase(TestCase):
         with override_settings(DEBUG=False), patch.dict(os.environ, {"ARCAMITTE_ALLOW_STAGING_SETUP": ""}, clear=False):
             with self.assertRaises(CommandError):
                 call_command("setup_staging", stdout=StringIO())
+
+        # Limpiar usuario previo de setUp cuyo email coincide con el admin de staging
+        self.admin_user.delete()
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)

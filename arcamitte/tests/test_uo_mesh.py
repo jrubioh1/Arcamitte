@@ -659,7 +659,8 @@ class BatchImportProvisioningTestCase(TestCase):
         self.assertFalse(auditor_user.is_staff)
         self.assertTrue(auditor_user.has_perm("arcamitte.view_encrypteddocument"))
         self.assertTrue(auditor_user.has_perm("arcamitte.can_audit_download"))
-        self.assertTrue(auditor_user.has_perm("arcamitte.add_encrypteddocument"))
+        # ENS op.acc.3: El rol Auditor está segregado y no puede crear/modificar documentos
+        self.assertFalse(auditor_user.has_perm("arcamitte.add_encrypteddocument"))
         self.assertFalse(auditor_user.has_perm("arcamitte.delete_encrypteddocument"))
 
     def test_staging_departmental_employee_admin_access_and_isolation(self) -> None:
@@ -729,5 +730,6 @@ class BatchImportProvisioningTestCase(TestCase):
         self.client.force_login(auditor)
         auditor_list = self.client.get(reverse("admin:arcamitte_encrypteddocument_changelist"))
         self.assertEqual(auditor_list.status_code, 200)
+        # ENS op.acc.3: El rol Auditor no puede dar de alta nuevos documentos (403 Forbidden)
         auditor_add = self.client.get(reverse("admin:arcamitte_encrypteddocument_add"))
-        self.assertEqual(auditor_add.status_code, 200)
+        self.assertEqual(auditor_add.status_code, 403)

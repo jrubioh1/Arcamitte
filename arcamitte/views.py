@@ -291,16 +291,14 @@ class RequestAccessView(ArcamitteI18nViewMixin, View):
         client_ip = get_client_ip(request) or "unknown"
         cache_key = f"arcamitte_web_flood_{client_ip}"
         limit = int(getattr(settings, "ARCAMITTE_WEB_REQUEST_LIMIT_PER_MINUTE", 15))
-        request_count = cache.get(cache_key, 0)
-        if request_count >= limit:
+        allowed, _wait = _allow_sliding_window_request(cache_key, limit=limit, window_seconds=60)
+        if not allowed:
             messages.error(
                 request,
                 _("Ha superado el límite de solicitudes permitidas. Por favor, espere un minuto antes de reintentar."),
             )
             form = RequestAccessForm(request.POST)
             return render(request, self.template_name, {"form": form}, status=429)
-
-        cache.set(cache_key, request_count + 1, timeout=60)
 
         form = RequestAccessForm(request.POST)
         if not form.is_valid():
@@ -426,8 +424,10 @@ class RedeemOtpView(ArcamitteI18nViewMixin, View):
         client_ip_str = get_client_ip(request) or "unknown"
         consume_cache_key = f"arcamitte_web_consume_flood_{client_ip_str}"
         consume_limit = int(getattr(settings, "ARCAMITTE_WEB_REQUEST_LIMIT_PER_MINUTE", 15)) * 2
-        consume_count = cache.get(consume_cache_key, 0)
-        if consume_count >= consume_limit:
+        allowed_consume, _wait = _allow_sliding_window_request(
+            consume_cache_key, limit=consume_limit, window_seconds=60
+        )
+        if not allowed_consume:
             form = RedeemOtpForm(data)
             return render(
                 request,
@@ -441,7 +441,6 @@ class RedeemOtpView(ArcamitteI18nViewMixin, View):
                 },
                 status=429,
             )
-        cache.set(consume_cache_key, consume_count + 1, timeout=60)
 
         form = RedeemOtpForm(data)
         if not form.is_valid():
@@ -595,7 +594,7 @@ class APIDocumentRootView(APIView):
     """
 
     authentication_classes = [APITokenAuthentication]
-    throttle_classes = [APITokenRateThrottle]
+    throttle_classes = [AnonRateThrottle, APITokenRateThrottle]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_permissions(self) -> list[Any]:
@@ -719,7 +718,7 @@ class APIDocumentStatusView(APIView):
 
     authentication_classes = [APITokenAuthentication]
     permission_classes = [IsAuthenticatedOrToken, HasDocumentsReadScope]
-    throttle_classes = [APITokenRateThrottle]
+    throttle_classes = [AnonRateThrottle, APITokenRateThrottle]
 
     @extend_schema(
         summary="Consulta de estado de trámite por hash SHA-256",
@@ -761,7 +760,7 @@ class APIDocumentCheckHashView(APIView):
 
     authentication_classes = [APITokenAuthentication]
     permission_classes = [IsAuthenticatedOrToken, HasDocumentsCreateScope]
-    throttle_classes = [APITokenRateThrottle]
+    throttle_classes = [AnonRateThrottle, APITokenRateThrottle]
 
     @extend_schema(
         summary="Pre-flight check de hash SHA-256",
@@ -813,7 +812,7 @@ class APIDocumentDetailView(APIView):
 
     authentication_classes = [APITokenAuthentication]
     permission_classes = [IsAuthenticatedOrToken, HasDocumentsReadScope]
-    throttle_classes = [APITokenRateThrottle]
+    throttle_classes = [AnonRateThrottle, APITokenRateThrottle]
 
     @extend_schema(
         summary="Metadatos detallados del documento",
@@ -843,7 +842,7 @@ class APIDocumentEmailTemplateView(APIView):
 
     authentication_classes = [APITokenAuthentication]
     permission_classes = [IsAuthenticatedOrToken, HasDocumentsReadScope]
-    throttle_classes = [APITokenRateThrottle]
+    throttle_classes = [AnonRateThrottle, APITokenRateThrottle]
 
     @extend_schema(
         summary="Plantilla de correo de notificación formal",
@@ -881,7 +880,7 @@ class APIOUListView(APIView):
 
     authentication_classes = [APITokenAuthentication]
     permission_classes = [IsAuthenticatedOrToken, HasUOsReadScope]
-    throttle_classes = [APITokenRateThrottle]
+    throttle_classes = [AnonRateThrottle, APITokenRateThrottle]
 
     @extend_schema(
         summary="Directorio de Unidades Organizativas activas",
@@ -901,7 +900,7 @@ class APIOURecipientsView(APIView):
 
     authentication_classes = [APITokenAuthentication]
     permission_classes = [IsAuthenticatedOrToken, HasUOsReadScope]
-    throttle_classes = [APITokenRateThrottle]
+    throttle_classes = [AnonRateThrottle, APITokenRateThrottle]
 
     @extend_schema(
         summary="Miembros y buzones autorizados de una UO",
@@ -926,6 +925,14 @@ class APIOURecipientsView(APIView):
                     % {"val": val_str}
                 },
                 status=status.HTTP_404_NOT_FOUND,
+            )
+
+        # ENS op.acc.2: Un token acotado a una UO no puede enumerar miembros de otra UO
+        token = getattr(request, "auth", None)
+        if isinstance(token, APIToken) and token.uo_id is not None and token.uo_id != uo.id:
+            return Response(
+                {"error": _("El token de API no está autorizado para consultar miembros de esta UO.")},
+                status=status.HTTP_403_FORBIDDEN,
             )
 
         from arcamitte.models import UserUOMembership
@@ -977,13 +984,13 @@ class APIHealthCheckView(APIView):
             logger.error("Fallo de salud en base de datos: %s", exc, exc_info=True)
             details["database"] = "error"
 
-        # 2. Motor de Cifrado Fernet
+        # 2. Motor de Cifrado Maestro (AES-256-GCM ARCA_KEK_V2 — ENS op.exp.11)
         try:
-            from cryptography.fernet import Fernet
-            key = settings.ARCAMITTE_FERNET_KEY
-            f = Fernet(key.encode("utf-8") if isinstance(key, str) else key)
-            test_token = f.encrypt(b"arcamitte_health_check")
-            f.decrypt(test_token)
+            from arcamitte.services import get_fernet_engine
+
+            engine = get_fernet_engine()
+            test_token = engine.encrypt(b"arcamitte_health_check")
+            engine.decrypt(test_token)
             details["cryptography_fernet"] = "ok"
         except Exception as exc:
             health_status = "unhealthy"
@@ -1005,7 +1012,7 @@ class APIHealthCheckView(APIView):
                 logger.error("Fallo de salud en caché Redis: %s", exc, exc_info=True)
                 details["cache"] = "error"
 
-        # 4. Almacenamiento multimedia (local o S3/remoto)
+        # 4. Almacenamiento multimedia (local o S3/remoto real — ENS op.mon.3)
         try:
             import os
             storage_backend = getattr(settings, "ARCAMITTE_STORAGE_BACKEND", "local")
@@ -1017,21 +1024,52 @@ class APIHealthCheckView(APIView):
                     health_status = "unhealthy"
             else:
                 from django.core.files.storage import default_storage
-                writable = default_storage is not None
-                details["media_storage_writable"] = writable
-                if not writable:
-                    health_status = "unhealthy"
+
+                default_storage.exists("__arcamitte_health_probe__")
+                details["media_storage_writable"] = True
         except Exception as exc:
             health_status = "unhealthy"
             logger.error("Fallo comprobando almacenamiento multimedia: %s", exc, exc_info=True)
             details["media_storage_writable"] = False
 
+        # 5. Motor antivirus ClamAV (si está habilitado — ENS op.exp.6 / op.mon.3)
+        if getattr(settings, "ARCAMITTE_CLAMAV_ENABLED", False):
+            try:
+                from arcamitte.antivirus import ping_clamav
+
+                av_ok = ping_clamav()
+                details["antivirus_clamav"] = "ok" if av_ok else "error"
+                if not av_ok and not getattr(settings, "ARCAMITTE_CLAMAV_FAIL_OPEN", False):
+                    health_status = "unhealthy"
+            except Exception as exc:
+                health_status = "unhealthy"
+                logger.error("Fallo comprobando ClamAV: %s", exc, exc_info=True)
+                details["antivirus_clamav"] = "error"
+
+        # 6. Estado de cola Outbox DLQ (ENS op.mon.3)
+        try:
+            from arcamitte.models import OutboundJob
+
+            dlq_count = OutboundJob.objects.filter(status=OutboundJob.Status.FAILED).count()
+            details["outbox_dlq_count"] = dlq_count
+        except Exception:
+            details["outbox_dlq_count"] = -1
+
         code = status.HTTP_200_OK if health_status == "healthy" else status.HTTP_503_SERVICE_UNAVAILABLE
-        return Response(
-            {
-                "status": health_status,
-                "timestamp": timezone.now().isoformat(),
-                "details": details,
-            },
-            status=code,
+        from arcamitte.permissions import is_global_admin, is_global_auditor
+
+        expose_details = bool(
+            getattr(settings, "DEBUG", False)
+            or (
+                getattr(request, "user", None)
+                and request.user.is_authenticated
+                and (is_global_admin(request.user) or is_global_auditor(request.user))
+            )
         )
+        payload: dict[str, Any] = {
+            "status": health_status,
+            "timestamp": timezone.now().isoformat(),
+        }
+        if expose_details:
+            payload["details"] = details
+        return Response(payload, status=code)

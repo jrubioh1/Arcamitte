@@ -50,7 +50,7 @@ Puede remitir su clave mediante cualquiera de los siguientes dos encabezados est
 - `Authorization: Bearer arca_live_...`
 
 > [!NOTE]
-> Las claves de producción comienzan con el prefijo `arca_live_` y contienen 32 bytes de entropía generados por un CSPRNG criptográficamente seguro (`secrets.token_hex(32)`). En la base de datos de Arcamitte se almacena únicamente el hash SHA-256 del token para evitar exposición ante accesos indebidos a la BD.
+> Las claves de producción comienzan con el prefijo `arca_live_` y contienen 32 bytes de entropía generados por un CSPRNG criptográficamente seguro (`secrets.token_urlsafe(32)`). En la base de datos de Arcamitte se almacena únicamente el hash SHA-256 del token para evitar exposición ante accesos indebidos a la BD. Los tokens globales huérfanos o de emisores sin rol vigente de Administrador Global son rechazados automáticamente (`ENS op.acc.4`).
 
 ### Control de Ámbitos (Scopes)
 Al generar un token en el Dashboard de Arcamitte, se le asigna de manera estricta y granular uno o varios de los siguientes 3 alcances:
@@ -91,7 +91,8 @@ Permite a un sistema autorizado ingerir un archivo confidencial para su custodia
 | `original_file` | Binario | **Sí** | Archivo en formato documental permitido (PDF, DOCX, XLSX, PPTX, ODT, ODS, ODP, ODG, DOC, XLS, PPT). Máx. 50 MB. |
 | `allowed_emails` | Cadena / JSON | **Sí** | Correo o lista de correos autorizados para el canje con OTP (ej. `["destinatario@empresa.com"]` o `correo@empresa.com`). |
 | `description` | Cadena | No | Resumen u objeto informativo del trámite confidencial (máx. 2.000 caracteres). |
-| `burn_policy` | Cadena | No | Política de destrucción: `FIRST_ACCESS` (por defecto) o `ALL_RECIPIENTS`. |
+| `burn_policy` | Cadena | No | Política de destrucción: `FIRST_ACCESS` (por defecto) o `ALL_RECIPIENTS`. *(Nota: documentos con `classification=RESTRINGIDO` fuerzan `FIRST_ACCESS`)* |
+| `classification` | Cadena | No | Calificación de seguridad (`ENS mp.info.2`): `PUBLICO`, `USO_INTERNO`, `CONFIDENCIAL` (por defecto) o `RESTRINGIDO`. |
 | `expires_at` | ISO-8601 | No | Fecha/hora límite de disponibilidad. Por defecto: +14 días (si tampoco se indica `validity_hours`). |
 | `validity_hours` | Entero | No | Validez relativa en horas desde la ingesta (alternativa a `expires_at`, entre 1 y 8760). |
 | `origin_uo` | Cadena / Int | No (Opcional) | Alias o código de la UO interna emisora si se desea etiquetar en la malla de Arcamitte. |
@@ -251,3 +252,6 @@ Arcamitte expone su esquema normalizado OpenAPI 3 validado mediante `drf-spectac
 - **Esquema YAML/JSON OpenAPI:** `/api/schema/`
 - **Documentación Interactiva Swagger UI:** `/api/docs/`
 - **Documentación Interactiva Redoc:** `/api/redoc/`
+
+> [!IMPORTANT]
+> **Hardening ENS (`mp.s.2`):** En producción (`ARCAMITTE_DEBUG=false`), los endpoints OpenAPI permanecen **deshabilitados por defecto** (`ARCAMITTE_ENABLE_API_DOCS=false`). Cuando se habilitan explícitamente, requieren autenticación (`IsAuthenticated`). Adicionalmente, `/api/v1/health/` devuelve únicamente un estado mínimo (`status`, `timestamp`) a clientes no autenticados y reserva el diagnóstico detallado para Administradores Globales autenticados.

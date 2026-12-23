@@ -104,7 +104,7 @@ class UserUOMembership(models.Model):
     class Role(models.TextChoices):
         OPERATOR = "OPERATOR", _("Operador (Emisión y consulta de trámites)")
         AUDITOR = "AUDITOR", _(
-            "Auditor (Emisión, inspección y descarga legal preservada)"
+            "Auditor (Solo inspección, verificación forense y descarga legal preservada)"
         )
         ADMIN = "ADMIN", _(
             "Administrador de UO (Gestión de usuarios y documentos de la UO)"
@@ -232,6 +232,38 @@ class UserProfile(models.Model):
             "Otorga el máximo privilegio de gobierno criptográfico, perimetral y organizativo sobre toda la plataforma Arcamitte."
         ),
     )
+    is_global_auditor = models.BooleanField(
+        default=False,
+        db_index=True,
+        verbose_name=_("Auditor Global de Seguridad (Solo Lectura)"),
+        help_text=_(
+            "Rol segregado (ENS op.acc.3) con acceso global de solo lectura a registros de auditoría, verificación de cadena y recibos, sin permisos de escritura ni administración."
+        ),
+    )
+    previous_login_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("Fecha del último acceso anterior"),
+        help_text=_(
+            "Instante del inicio de sesión previo mostrado al usuario tras autenticarse (ENS op.acc.6)."
+        ),
+    )
+    failed_attempts_since_last_login = models.PositiveIntegerField(
+        default=0,
+        verbose_name=_("Intentos fallidos desde el último acceso"),
+        help_text=_(
+            "Número de intentos de acceso fallidos acumulados antes del último inicio de sesión exitoso (ENS op.acc.6)."
+        ),
+    )
+    account_expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        verbose_name=_("Fecha de expiración de la cuenta"),
+        help_text=_(
+            "Fecha límite tras la cual la cuenta queda inhabilitada automáticamente (ENS op.acc.4)."
+        ),
+    )
     totp_scratch_codes = models.JSONField(
         default=list,
         blank=True,
@@ -287,10 +319,19 @@ class UserProfile(models.Model):
         return is_totp_required_for_user(self.user)
 
     @property
+    def is_account_expired(self) -> bool:
+        """Determina si la cuenta ha superado su fecha de expiración programada (ENS op.acc.4)."""
+        if self.account_expires_at is None:
+            return False
+        return timezone.now() >= self.account_expires_at
+
+    @property
     def role_display_name(self) -> str:
         """Retorna el nombre del rol institucional limpio de Arcamitte."""
         if self.is_global_admin:
             return str(_("Administrador Global de Seguridad"))
+        if self.is_global_auditor:
+            return str(_("Auditor Global de Seguridad"))
         memberships = self.user.uo_memberships.filter(is_active=True).select_related(
             "uo"
         )
@@ -432,7 +473,7 @@ class UserProfile(models.Model):
 class PasswordHistory(models.Model):
     """
     Registro histórico de contraseñas previas por usuario para impedir su reutilización
-    (NIST SP 800-63B / ENS op.acc.5).
+    (NIST SP 800-63B / ENS op.acc.6).
     """
 
     user = models.ForeignKey(
@@ -571,6 +612,12 @@ class EncryptedDocument(models.Model):
         FIRST_ACCESS = "FIRST_ACCESS", _("Descarga única (primer acceso)")
         ALL_RECIPIENTS = "ALL_RECIPIENTS", _("Disponible para todos los destinatarios")
 
+    class Classification(models.TextChoices):
+        PUBLICO = "PUBLICO", _("Público (ENS Bajo)")
+        USO_INTERNO = "USO_INTERNO", _("Uso Interno (ENS Medio)")
+        CONFIDENCIAL = "CONFIDENCIAL", _("Confidencial (ENS Alto)")
+        RESTRINGIDO = "RESTRINGIDO", _("Restringido / Crítico (ENS Alto Reforzado)")
+
     _is_reactivated: bool = False
 
     original_filename = models.CharField(
@@ -616,6 +663,16 @@ class EncryptedDocument(models.Model):
         verbose_name=_("Política de destrucción"),
         help_text=_(
             "Determina si se destruye al primer acceso o tras el acceso de todos."
+        ),
+    )
+    classification = models.CharField(
+        max_length=20,
+        choices=Classification.choices,
+        default=Classification.CONFIDENCIAL,
+        db_index=True,
+        verbose_name=_("Calificación de la información (ENS mp.info.2)"),
+        help_text=_(
+            "Nivel de clasificación de seguridad asignado al documento para gobernar su tratamiento."
         ),
     )
     origin_uo = models.ForeignKey(
@@ -898,23 +955,26 @@ class AccessVerificationToken(models.Model):
     def set_otp_code(self, plain_otp: str) -> None:
         self.otp_code = self.hash_otp_code(plain_otp)
 
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """Garantiza que ningún código OTP se persista jamás en texto claro en BD (ENS op.acc.5)."""
+        if self.otp_code and not self.otp_code.startswith("hmac_sha256$"):
+            self.otp_code = self.hash_otp_code(self.otp_code)
+        super().save(*args, **kwargs)
+
     def verify_otp_code(self, candidate_otp: str) -> bool:
-        """Verifica en tiempo constante un código OTP contra el hash almacenado (o formato heredado)."""
+        """Verifica en tiempo constante un código OTP exclusivamente contra el hash HMAC-SHA256 almacenado."""
         import hmac
 
         clean = (candidate_otp or "").strip()
         stored = (self.otp_code or "").strip()
-        if not clean or not stored:
+        if not clean or not stored or not stored.startswith("hmac_sha256$"):
             return False
-        if stored.startswith("hmac_sha256$"):
-            parts = stored.split("$")
-            if len(parts) != 3:
-                return False
-            _, salt, _ = parts
-            expected = self.hash_otp_code(clean, salt=salt)
-            return hmac.compare_digest(stored, expected)
-        # Compatibilidad con tokens heredados en vuelo durante despliegues sin downtime
-        return hmac.compare_digest(stored, clean)
+        parts = stored.split("$")
+        if len(parts) != 3:
+            return False
+        _, salt, _ = parts
+        expected = self.hash_otp_code(clean, salt=salt)
+        return hmac.compare_digest(stored, expected)
 
     def __str__(self) -> str:
         status = (
@@ -987,16 +1047,56 @@ class AuditChainHead(models.Model):
         return f"AuditChainHead(#{self.last_log_id} -> {self.last_hash[:12]}...)"
 
 
+class ImmutableAuditQuerySet(models.QuerySet["Any"]):
+    """
+    QuerySet WORM (Write-Once Read-Many) para proteger registros y recibos de auditoría
+    frente a modificaciones o borrados masivos vía Django ORM (ENS op.exp.10 Nivel ALTO).
+    """
+
+    def update(self, **kwargs: Any) -> int:
+        raise PermissionDenied(
+            _(
+                "Operación bloqueada (ENS op.exp.10): los registros y recibos de auditoría son inmutables y no admiten update()."
+            )
+        )
+
+    def delete(self) -> tuple[int, dict[str, int]]:
+        raise PermissionDenied(
+            _(
+                "Operación bloqueada (ENS op.exp.10): los registros y recibos de auditoría son inmutables y no admiten delete()."
+            )
+        )
+
+    def bulk_update(self, objs: Any, fields: Any, batch_size: Optional[int] = None) -> int:
+        raise PermissionDenied(
+            _(
+                "Operación bloqueada (ENS op.exp.10): los registros y recibos de auditoría son inmutables y no admiten bulk_update()."
+            )
+        )
+
+
+class ImmutableAuditManager(models.Manager["Any"]):
+    def get_queryset(self) -> ImmutableAuditQuerySet:
+        return ImmutableAuditQuerySet(self.model, using=self._db)
+
+
 class DocumentAccessLog(models.Model):
     """
     Registro histórico de auditoría legal de accesos y ciclo de vida del documento.
-    Incorpora encadenamiento criptográfico (Hash Chaining) para garantizar el no repudio
-    y la integridad estricta del registro histórico contra manipulaciones en base de datos.
+    Incorpora encadenamiento criptográfico (Hash Chaining) e inmutabilidad WORM
+    para garantizar el no repudio y la integridad estricta (ENS op.exp.8 / op.exp.10).
     """
+
+    class Result(models.TextChoices):
+        SUCCESS = "SUCCESS", _("Éxito")
+        FAILURE = "FAILURE", _("Fallo")
+        DENIED = "DENIED", _("Denegado")
 
     class Action(models.TextChoices):
         SOLICITUD_OTP = "solicitud_otp", _("Solicitud de código de verificación")
         OTP_ENVIADO = "otp_enviado", _("Código de verificación enviado")
+        OTP_INTENTO_FALLIDO = "otp_intento_fallido", _("Intento fallido de código OTP")
+        DOCUMENTO_SUBIDO = "documento_subido", _("Documento cifrado y custodiado")
         DESCIFRADO_EXITOSO_BURN = "descifrado_exitoso_burn", _(
             "Descarga completada y retirada de la pasarela"
         )
@@ -1023,6 +1123,16 @@ class DocumentAccessLog(models.Model):
         )
         EXPORTACION_AUDITORIA = "exportacion_auditoria", _(
             "Exportación certificada de registros de auditoría"
+        )
+        LOGIN_EXITOSO = "login_exitoso", _("Inicio de sesión exitoso")
+        LOGIN_FALLIDO = "login_fallido", _("Intento de inicio de sesión fallido")
+        LOGOUT = "logout", _("Cierre de sesión de usuario")
+        TOTP_FALLIDO = "totp_fallido", _("Fallo de verificación 2FA/TOTP")
+        PASSWORD_CAMBIADO = "password_cambiado", _("Contraseña cambiada por el usuario")
+        PASSWORD_RESETEADO = "password_reseteado", _("Restablecimiento de contraseña iniciado/completado")
+        ACCESO_DENEGADO = "acceso_denegado", _("Acceso denegado (401/403)")
+        SESION_EXPIRADA_INACTIVIDAD = "sesion_expirada_inactividad", _(
+            "Sesión cerrada automáticamente por inactividad"
         )
         BLOQUEO_USUARIO = "bloqueo_usuario", _(
             "Bloqueo de seguridad de cuenta de usuario"
@@ -1060,9 +1170,15 @@ class DocumentAccessLog(models.Model):
         USUARIO_MODIFICADO = "usuario_modificado", _(
             "Cuenta o permisos de usuario modificados"
         )
+        UO_CREADA = "uo_creada", _("Unidad Organizativa creada")
         UO_MODIFICADA = "uo_modificada", _(
             "Unidad Organizativa o membresías modificadas"
         )
+        MIEMBRO_UO_MODIFICADO = "miembro_uo_modificado", _("Membresía de UO modificada")
+        MIEMBRO_UO_ELIMINADO = "miembro_uo_eliminado", _("Membresía de UO eliminada")
+        CARGA_MASIVA_EJECUTADA = "carga_masiva_ejecutada", _("Carga masiva JSON ejecutada")
+
+    objects = ImmutableAuditManager()
 
     document = models.ForeignKey(
         EncryptedDocument,
@@ -1089,6 +1205,20 @@ class DocumentAccessLog(models.Model):
         max_length=50,
         choices=Action.choices,
         verbose_name=_("Acción"),
+    )
+    result = models.CharField(
+        max_length=16,
+        choices=Result.choices,
+        default=Result.SUCCESS,
+        db_index=True,
+        verbose_name=_("Resultado del evento (ENS op.exp.8)"),
+    )
+    actor_username = models.CharField(
+        max_length=150,
+        blank=True,
+        default="",
+        db_index=True,
+        verbose_name=_("Identificador del actor"),
     )
     details = models.TextField(
         blank=True,
@@ -1176,7 +1306,43 @@ class DocumentAccessLog(models.Model):
         return f"[{self.created_at:%Y-%m-%d %H:%M:%S}] {self.email} -> {self.action} ({doc_name})"
 
     def calculate_payload_hash(self, prev_hash: str) -> str:
-        """Calcula el hash criptográfico SHA-256 del registro enlazado al bloque anterior."""
+        """
+        Calcula el hash criptográfico SHA-256 canónico del registro enlazado al bloque anterior,
+        cubriendo todos los campos forenses relevantes (ENS op.exp.10).
+        """
+        import hashlib
+        import json as _json
+
+        doc_hash = self.document_file_hash or (self.document.file_hash if self.document else "")
+        dt_str = (
+            self.created_at.isoformat()
+            if self.created_at
+            else timezone.now().isoformat()
+        )
+        canonical = _json.dumps(
+            {
+                "v": 2,
+                "prev": prev_hash,
+                "dt": dt_str,
+                "action": self.action,
+                "result": self.result or self.Result.SUCCESS,
+                "actor": self.actor_username or "",
+                "email": self.email,
+                "ip": self.ip_address or "",
+                "ua": self.user_agent or "",
+                "origin_uo_id": self.origin_uo_id,
+                "target_uo_id": self.target_uo_id,
+                "doc_hash": doc_hash,
+                "details": self.details,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def calculate_legacy_v1_payload_hash(self, prev_hash: str) -> str:
+        """Calcula el hash SHA-256 en formato heredado v1 para verificar registros previos a la migración."""
         import hashlib
 
         doc_hash = self.document_file_hash or (self.document.file_hash if self.document else "")
@@ -1194,7 +1360,7 @@ class DocumentAccessLog(models.Model):
         y atómico bajo concurrencia mediante select_for_update() sobre AuditChainHead(pk=1).
         """
         allow_system_update = kwargs.pop("allow_system_update", False)
-        if self.pk is not None and not allow_system_update:
+        if self.pk is not None and not (allow_system_update and getattr(settings, "DEBUG", False)):
             raise PermissionDenied(
                 _(
                     "Los registros de auditoría legal son estrictamente inmutables y no pueden modificarse."
@@ -1205,10 +1371,6 @@ class DocumentAccessLog(models.Model):
             self.created_at = timezone.now()
         if not self.document_file_hash and self.document_id and self.document:
             self.document_file_hash = self.document.file_hash
-
-        if self.log_hash:
-            super().save(*args, **kwargs)
-            return
 
         from django.db import IntegrityError, transaction
 
@@ -1222,12 +1384,11 @@ class DocumentAccessLog(models.Model):
                     pass
                 head = AuditChainHead.objects.select_for_update().get(pk=1)
 
-            if not self.previous_hash:
-                last_log = DocumentAccessLog.objects.order_by("-id").first()
-                if last_log and last_log.log_hash:
-                    self.previous_hash = last_log.log_hash
-                else:
-                    self.previous_hash = "0" * 64
+            last_log = DocumentAccessLog.objects.order_by("-id").first()
+            if last_log and last_log.log_hash:
+                self.previous_hash = last_log.log_hash
+            else:
+                self.previous_hash = "0" * 64
 
             self.log_hash = self.calculate_payload_hash(self.previous_hash)
             super().save(*args, **kwargs)
@@ -1239,8 +1400,9 @@ class DocumentAccessLog(models.Model):
     def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
         """
         Garantía de inmutabilidad: los registros de auditoría legal son estrictamente inmutables.
+        En producción (DEBUG=False) se prohíbe incluso force_hard_delete (ENS op.exp.10).
         """
-        if kwargs.pop("force_hard_delete", False):
+        if kwargs.pop("force_hard_delete", False) and getattr(settings, "DEBUG", False):
             return super().delete(*args, **kwargs)
         raise PermissionDenied(
             _(
@@ -1252,9 +1414,11 @@ class DocumentAccessLog(models.Model):
 class AuditExportReceipt(models.Model):
     """
     Recibo oficial inmutable de exportación de registros de auditoría.
-    Garantiza el no repudio registrando la fecha/hora, el operador, los filtros
-    y el hash SHA-256 del contenido exacto del archivo descargado.
+    Garantiza el no repudio registrando la fecha/hora, el operador, los filtros,
+    el hash SHA-256, el sello de tiempo RFC 3161 y la firma/sello electrónico (ENS mp.info.3 / op.exp.10).
     """
+
+    objects = ImmutableAuditManager()
 
     receipt_id = models.CharField(
         max_length=64,
@@ -1322,6 +1486,26 @@ class AuditExportReceipt(models.Model):
         verbose_name=_("Autoridad de Sellado de Tiempo (TSA)"),
         help_text=_("URL o entidad emisora del sello cualificado de tiempo."),
     )
+    digital_signature = models.TextField(
+        blank=True,
+        default="",
+        verbose_name=_("Firma / Sello Electrónico Base64 (ENS mp.info.3)"),
+        help_text=_(
+            "Firma criptográfica asimétrica (Ed25519/ECDSA/RSA-PSS) sobre el recibo y el volcado CSV."
+        ),
+    )
+    signature_algorithm = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        verbose_name=_("Algoritmo de firma electrónica"),
+    )
+    signing_key_fingerprint = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        verbose_name=_("Huella SHA-256 de la clave pública firmante"),
+    )
     created_at = models.DateTimeField(
         default=timezone.now,
         db_index=True,
@@ -1341,9 +1525,20 @@ class AuditExportReceipt(models.Model):
     def __str__(self) -> str:
         return f"[{self.receipt_id}] {self.records_count} logs - Hash={self.export_hash[:10]}... por {self.exported_by}"
 
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """Garantía de inmutabilidad WORM: los recibos de exportación son append-only (ENS op.exp.10)."""
+        allow_system_update = kwargs.pop("allow_system_update", False)
+        if self.pk is not None and not (allow_system_update and getattr(settings, "DEBUG", False)):
+            raise PermissionDenied(
+                _(
+                    "Los recibos de auditoría de exportación son estrictamente inmutables y no pueden modificarse."
+                )
+            )
+        super().save(*args, **kwargs)
+
     def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
         """Garantía de no repudio: los recibos de auditoría son estrictamente inmutables."""
-        if kwargs.pop("force_hard_delete", False):
+        if kwargs.pop("force_hard_delete", False) and getattr(settings, "DEBUG", False):
             return super().delete(*args, **kwargs)
         raise PermissionDenied(
             _(
@@ -1661,17 +1856,24 @@ class PlatformSecurityPolicy(models.Model):
     """
 
     mfa_enforced_for_auditors = models.BooleanField(
-        default=False,
+        default=True,
         verbose_name=_("Exigir 2FA Obligatorio para Auditores de UO"),
         help_text=_(
-            "Obliga a todos los usuarios con rol de Auditor en cualquier Unidad Organizativa a enrolar y validar un segundo factor TOTP."
+            "Obliga a todos los usuarios con rol de Auditor en cualquier Unidad Organizativa a enrolar y validar un segundo factor TOTP (ENS op.acc.6)."
         ),
     )
     mfa_enforced_for_operators = models.BooleanField(
-        default=False,
+        default=True,
         verbose_name=_("Exigir 2FA Obligatorio para Operadores de UO"),
         help_text=_(
-            "Obliga a todos los usuarios con rol de Operador en cualquier Unidad Organizativa a enrolar y validar un segundo factor TOTP."
+            "Obliga a todos los usuarios con rol de Operador en cualquier Unidad Organizativa a enrolar y validar un segundo factor TOTP (ENS op.acc.6)."
+        ),
+    )
+    mfa_enforced_for_all_users = models.BooleanField(
+        default=True,
+        verbose_name=_("Exigir 2FA Obligatorio para Todos los Usuarios (ENS Nivel ALTO)"),
+        help_text=_(
+            "Exige autenticación multifactor TOTP a todos los usuarios de la organización, incluidos usuarios sin UO asignada (ENS op.acc.6 Categoría ALTA)."
         ),
     )
     updated_at = models.DateTimeField(

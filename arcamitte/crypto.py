@@ -9,7 +9,7 @@ Formato binario autenticado ARCA1:
 - Secuencia de bloques autenticados (i = 0, 1, ..., N-1):
     * ct_len (uint32 BE, 4 bytes): longitud del bloque cifrado (incluyendo tag GCM de 16 bytes)
     * ct (ct_len bytes): AES-256-GCM(key=DEK_32B, nonce=nonce_prefix || uint32_BE(i),
-                         plaintext=chunk_i, aad=b"ARCA1" || uint32_BE(i) || uint8(is_final))
+                         plaintext=chunk_i, aad=b"ARCA1" || uint32_BE(chunk_size) || uint32_BE(i) || uint8(is_final))
 
 Propiedades de seguridad:
 - Confidencialidad e integridad AEAD con claves simétricas de 256 bits (NIST SP 800-38D).
@@ -20,15 +20,26 @@ Propiedades de seguridad:
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import io
+import os
 import secrets
 import struct
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import Any, BinaryIO
 
-from cryptography.exceptions import InvalidTag
+from cryptography.exceptions import InvalidSignature, InvalidTag
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+KEK_V2_PREFIX: bytes = b"ARCA_KEK_V2:"
+KEK_V2_NONCE_LEN: int = 12
+KEK_V2_HKDF_INFO: bytes = b"arcamitte-kek-v2-aes256gcm"
 
 MAGIC_HEADER: bytes = b"ARCA1"
 DEK_LENGTH_BYTES: int = 32
@@ -48,6 +59,192 @@ AAD_STRUCT = struct.Struct(">5sIIB")
 
 class ArcamitteCryptoError(Exception):
     """Excepción para fallos de formato, clave o autenticación AES-256-GCM."""
+
+
+class SecureSpooledTemporaryFile(tempfile.SpooledTemporaryFile[bytes]):
+    """
+    SpooledTemporaryFile que sanitiza físicamente el archivo temporal en disco
+    (sobrescritura con os.urandom + fsync + truncate(0)) al cerrarse si el flujo
+    superó max_size y volcó a disco (ENS mp.si.5 / NIST SP 800-88).
+    """
+
+    def _shred_rolled_file(self) -> None:
+        if not getattr(self, "_rolled", False):
+            return
+        file_obj = getattr(self, "_file", None)
+        if file_obj is None or getattr(file_obj, "closed", True):
+            return
+        try:
+            file_obj.seek(0, os.SEEK_END)
+            size = file_obj.tell()
+            if size > 0:
+                file_obj.seek(0)
+                remaining = size
+                while remaining > 0:
+                    chunk = min(65536, remaining)
+                    file_obj.write(os.urandom(chunk))
+                    remaining -= chunk
+                file_obj.flush()
+                os.fsync(file_obj.fileno())
+                file_obj.seek(0)
+                file_obj.truncate(0)
+                file_obj.flush()
+                os.fsync(file_obj.fileno())
+        except OSError:
+            pass
+
+    def close(self) -> None:
+        self._shred_rolled_file()
+        super().close()
+
+
+def _derive_aes256_kek(raw_fernet_key: str) -> bytes:
+    """
+    Deriva una clave simétrica AES-256 (32 bytes íntegros) mediante HKDF-SHA256
+    a partir de una clave maestra de 32 bytes base64 url-safe (CCN-STIC-807 Nivel ALTO).
+    Evita la degradación de Fernet a AES-128-CBC + HMAC-SHA256.
+    """
+    raw_material = base64.urlsafe_b64decode(raw_fernet_key.encode("utf-8"))
+    if len(raw_material) != 32:
+        raise ArcamitteCryptoError("La clave maestra debe decodificar exactamente 32 bytes (256 bits).")
+    hkdf = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=KEK_V2_HKDF_INFO,
+    )
+    return hkdf.derive(raw_material)
+
+
+class ArcamitteKeyring:
+    """
+    Llavero maestro de envoltura de claves (KEK) conforme a CCN-STIC-807 Nivel ALTO (ENS op.exp.11):
+    - Cifra TODOS los nuevos secretos (DEKs, secretos TOTP, cargas Outbox) con AES-256-GCM
+      autenticado (formato prefijado 'ARCA_KEK_V2:').
+    - Mantiene compatibilidad de descifrado y rotación en caliente con tokens MultiFernet heredados.
+    """
+
+    def __init__(self, key_strings: Sequence[str]) -> None:
+        if not key_strings:
+            raise ArcamitteCryptoError("El llavero maestro no puede estar vacío.")
+        self._aes_keys: list[tuple[bytes, AESGCM]] = []
+        fernet_instances: list[Fernet] = []
+        for raw_key in key_strings:
+            fernet_instances.append(Fernet(raw_key.encode("utf-8")))
+            derived = _derive_aes256_kek(raw_key)
+            key_id = hashlib.sha256(derived).digest()[:4]
+            self._aes_keys.append((key_id, AESGCM(derived)))
+        self._legacy_multi_fernet = MultiFernet(fernet_instances)
+
+    def encrypt(self, data: bytes, *, context: bytes = b"default") -> bytes:
+        """Cifra un secreto en AES-256-GCM usando la clave primaria del llavero."""
+        key_id, aesgcm = self._aes_keys[0]
+        nonce = secrets.token_bytes(KEK_V2_NONCE_LEN)
+        aad = KEK_V2_PREFIX + key_id + context
+        ct = aesgcm.encrypt(nonce, data, aad)
+        packed = base64.urlsafe_b64encode(key_id + nonce + ct)
+        return KEK_V2_PREFIX + packed
+
+    def decrypt(self, token: bytes, *, context: bytes = b"default") -> bytes:
+        """
+        Descifra un token ARCA_KEK_V2 (AES-256-GCM) probando el llavero completo,
+        o realiza fallback transparente a MultiFernet para tokens heredados.
+        """
+        if token.startswith(KEK_V2_PREFIX):
+            try:
+                raw = base64.urlsafe_b64decode(token[len(KEK_V2_PREFIX) :])
+            except Exception as exc:
+                raise InvalidToken("Token ARCA_KEK_V2 malformado.") from exc
+            if len(raw) < 4 + KEK_V2_NONCE_LEN + GCM_TAG_LENGTH:
+                raise InvalidToken("Token ARCA_KEK_V2 truncado.")
+            token_key_id = raw[:4]
+            nonce = raw[4 : 4 + KEK_V2_NONCE_LEN]
+            ct = raw[4 + KEK_V2_NONCE_LEN :]
+            # Probar primero las claves cuyo key_id coincide y luego el resto por robustez
+            ordered = [pair for pair in self._aes_keys if pair[0] == token_key_id] + [
+                pair for pair in self._aes_keys if pair[0] != token_key_id
+            ]
+            for key_id, aesgcm in ordered:
+                try:
+                    return aesgcm.decrypt(nonce, ct, KEK_V2_PREFIX + key_id + context)
+                except InvalidTag:
+                    continue
+            raise InvalidToken("Ninguna clave del llavero pudo autenticar el token ARCA_KEK_V2.")
+        return self._legacy_multi_fernet.decrypt(token)
+
+    def rotate(self, token: bytes, *, context: bytes = b"default") -> bytes:
+        """Descifra (v2 o Fernet heredado) y recifra siempre con la clave primaria en AES-256-GCM."""
+        plaintext = self.decrypt(token, context=context)
+        return self.encrypt(plaintext, context=context)
+
+
+def sign_audit_payload(payload_bytes: bytes, private_key_pem: bytes) -> tuple[str, str, str]:
+    """
+    Genera un sello/firma electrónica criptográfica sobre un volcado o recibo de auditoría
+    (ENS mp.info.3). Soporta claves Ed25519, ECDSA (P-256/P-384/P-521) y RSA-PSS (SHA-256).
+    Retorna (signature_b64, algorithm_name, public_key_sha256_fingerprint).
+    """
+    private_key = serialization.load_pem_private_key(private_key_pem, password=None)
+    pub_der = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    fingerprint = hashlib.sha256(pub_der).hexdigest()
+
+    if isinstance(private_key, ed25519.Ed25519PrivateKey):
+        sig = private_key.sign(payload_bytes)
+        alg = "Ed25519"
+    elif isinstance(private_key, ec.EllipticCurvePrivateKey):
+        sig = private_key.sign(payload_bytes, ec.ECDSA(hashes.SHA384()))
+        alg = f"ECDSA-{private_key.curve.name}-SHA384"
+    elif isinstance(private_key, rsa.RSAPrivateKey):
+        if private_key.key_size < 2048:
+            raise ArcamitteCryptoError("Clave RSA de firma electrónica inferior a 2048 bits.")
+        sig = private_key.sign(
+            payload_bytes,
+            padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH),
+            hashes.SHA256(),
+        )
+        alg = f"RSA-PSS-{private_key.key_size}-SHA256"
+    else:
+        raise ArcamitteCryptoError("Algoritmo de clave privada no soportado para firma de auditoría.")
+
+    return base64.b64encode(sig).decode("ascii"), alg, fingerprint
+
+
+def verify_audit_signature(
+    payload_bytes: bytes,
+    signature_b64: str,
+    public_key_pem: bytes,
+    expected_fingerprint: str = "",
+) -> bool:
+    """Verifica criptográficamente un sello electrónico de auditoría (ENS mp.info.3)."""
+    try:
+        public_key = serialization.load_pem_public_key(public_key_pem)
+        pub_der = public_key.public_bytes(
+            encoding=serialization.Encoding.DER,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        actual_fp = hashlib.sha256(pub_der).hexdigest()
+        if expected_fingerprint and not secrets.compare_digest(actual_fp, expected_fingerprint):
+            return False
+        sig_bytes = base64.b64decode(signature_b64.encode("ascii"), validate=True)
+        if isinstance(public_key, ed25519.Ed25519PublicKey):
+            public_key.verify(sig_bytes, payload_bytes)
+        elif isinstance(public_key, ec.EllipticCurvePublicKey):
+            public_key.verify(sig_bytes, payload_bytes, ec.ECDSA(hashes.SHA384()))
+        elif isinstance(public_key, rsa.RSAPublicKey):
+            public_key.verify(
+                sig_bytes,
+                payload_bytes,
+                padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=padding.PSS.MAX_LENGTH),
+                hashes.SHA256(),
+            )
+        else:
+            return False
+        return True
+    except (InvalidSignature, ValueError, TypeError):
+        return False
 
 
 def generate_dek() -> bytes:
@@ -146,14 +343,12 @@ def encrypt_stream_to_spooled_file(
     dek: bytes,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     max_in_memory: int = DEFAULT_SPOOL_MAX_BYTES,
-) -> tempfile.SpooledTemporaryFile[bytes]:
+) -> SecureSpooledTemporaryFile:
     """
-    Cifra input_stream en streaming hacia un SpooledTemporaryFile acotado en RAM.
+    Cifra input_stream en streaming hacia un SecureSpooledTemporaryFile acotado en RAM.
     El llamador es responsable de cerrar el archivo devuelto (p.ej. con 'with').
     """
-    spooled: tempfile.SpooledTemporaryFile[bytes] = tempfile.SpooledTemporaryFile(
-        max_size=max_in_memory
-    )
+    spooled = SecureSpooledTemporaryFile(max_size=max_in_memory)
     try:
         encrypt_stream(input_stream, spooled, dek=dek, chunk_size=chunk_size)  # type: ignore[arg-type]
         spooled.seek(0)
@@ -226,15 +421,13 @@ def decrypt_stream_to_spooled_file(
     input_stream: Any,
     dek: bytes,
     max_in_memory: int = DEFAULT_SPOOL_MAX_BYTES,
-) -> tempfile.SpooledTemporaryFile[bytes]:
+) -> SecureSpooledTemporaryFile:
     """
-    Autentica y descifra todos los bloques de un flujo ARCA1 hacia un SpooledTemporaryFile.
-    Si falla la autenticación de cualquier bloque, cierra y descarta el archivo temporal
+    Autentica y descifra todos los bloques de un flujo ARCA1 hacia un SecureSpooledTemporaryFile.
+    Si falla la autenticación de cualquier bloque, cierra y sobrescribe el archivo temporal
     sin exponer texto plano parcial.
     """
-    spooled: tempfile.SpooledTemporaryFile[bytes] = tempfile.SpooledTemporaryFile(
-        max_size=max_in_memory
-    )
+    spooled = SecureSpooledTemporaryFile(max_size=max_in_memory)
     try:
         for chunk in iter_decrypt_stream(input_stream, dek=dek):
             spooled.write(chunk)

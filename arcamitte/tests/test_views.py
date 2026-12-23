@@ -386,6 +386,7 @@ class ArcamitteViewsSecurityTestCase(TestCase):
         physical_path = self.document.encrypted_file.path
         self.assertTrue(os.path.exists(physical_path))
 
+        logs_before = DocumentAccessLog.objects.filter(document_id=self.document.pk).count()
         delete_url = reverse("admin:arcamitte_encrypteddocument_delete", args=[self.document.pk])
         resp = self.client.post(delete_url, {"post": "yes"})
         self.assertEqual(resp.status_code, 403)
@@ -393,7 +394,7 @@ class ArcamitteViewsSecurityTestCase(TestCase):
         # El documento, los tokens y los logs de auditoría continúan intactos
         self.assertTrue(EncryptedDocument.objects.filter(pk=self.document.pk).exists())
         self.assertEqual(AccessVerificationToken.objects.filter(document_id=self.document.pk).count(), 1)
-        self.assertEqual(DocumentAccessLog.objects.filter(document_id=self.document.pk).count(), 1)
+        self.assertEqual(DocumentAccessLog.objects.filter(document_id=self.document.pk).count(), logs_before)
         self.assertTrue(os.path.exists(physical_path))
 
     def test_admin_terminate_document_view_shreds_file_and_creates_vicisitud(self):
@@ -648,12 +649,13 @@ class ArcamitteViewsSecurityTestCase(TestCase):
         request_document_access(self.document.file_hash, self.allowed_email)
         self.assertTrue(DocumentAccessLog.objects.filter(document_id=self.document.pk).exists())
 
+        logs_before = DocumentAccessLog.objects.filter(document_id=self.document.pk).count()
         self.client.force_login(doc_deleter)
         delete_url = reverse("admin:arcamitte_encrypteddocument_delete", args=[self.document.pk])
         resp = self.client.post(delete_url, {"post": "yes"})
         self.assertEqual(resp.status_code, 403)
         self.assertTrue(EncryptedDocument.objects.filter(pk=self.document.pk).exists())
-        self.assertEqual(DocumentAccessLog.objects.filter(document_id=self.document.pk).count(), 1)
+        self.assertEqual(DocumentAccessLog.objects.filter(document_id=self.document.pk).count(), logs_before)
 
     def test_orm_delete_blocked_by_immutability(self):
         """
@@ -672,9 +674,16 @@ class ArcamitteViewsSecurityTestCase(TestCase):
         with self.assertRaises(PermissionDenied):
             log.delete()
 
-        # Con force_hard_delete=True se permite la limpieza controlada
-        log.delete(force_hard_delete=True)
-        self.assertFalse(DocumentAccessLog.objects.filter(pk=log.pk).exists())
+        # Con DEBUG=False (producción ENS op.exp.10), incluso force_hard_delete=True está bloqueado
+        with override_settings(DEBUG=False):
+            with self.assertRaises(PermissionDenied):
+                log.delete(force_hard_delete=True)
+            self.assertTrue(DocumentAccessLog.objects.filter(pk=log.pk).exists())
+
+        # Solo en DEBUG=True con force_hard_delete=True se permite limpieza controlada
+        with override_settings(DEBUG=True):
+            log.delete(force_hard_delete=True)
+            self.assertFalse(DocumentAccessLog.objects.filter(pk=log.pk).exists())
 
     def test_document_default_expiration_two_weeks(self):
         """

@@ -11,7 +11,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.12%20%7C%203.13%20%7C%203.14-blue?logo=python" alt="Python Version">
   <img src="https://img.shields.io/badge/Django-5.2-green?logo=django" alt="Django Version">
-  <img src="https://img.shields.io/badge/Security-AES--256--GCM%20%2B%20Fernet-red?logo=security" alt="Cryptography">
+  <img src="https://img.shields.io/badge/Security-AES--256--GCM%20%2B%20KEK%20v2-red?logo=security" alt="Cryptography">
   <img src="https://img.shields.io/badge/Standard-NIST%20SP%20800--88%20Sanitization-purple" alt="NIST Sanitization">
   <img src="https://img.shields.io/badge/Architecture-Zero--Trust%20Mesh-orange" alt="Zero Trust">
   <img src="https://img.shields.io/badge/Coverage-100%25%20Pytest%20Green-success" alt="Pytest Status">
@@ -49,9 +49,9 @@ Describe con exactitud técnica la arquitectura: el cliente cifra el contenido d
 
 ### Principios Fundamentales de Seguridad:
 1. **Entrega Referenciada por Hash SHA-256:** El cliente o sistema integrador nunca envía el documento original por canales inseguros para solicitarlo; únicamente referencia su identificador criptográfico unívoco SHA-256.
-2. **Cero Contraseñas Humanas (Zero-Knowledge):** No existen contraseñas memorizables. Cada documento se cifra en streaming por bloques mediante **AES-256-GCM (formato `ARCA1` con AAD anti-reordenamiento/truncamiento)** usando una clave simétrica efímera única de 256 bits (DEK) generada en RAM y protegida bajo cifrado de sobre (Envelope Encryption) con el llavero maestro `MultiFernet` (`ARCAMITTE_FERNET_KEYS`).
-3. **Malla Departamental Aislada (UO Mesh):** Soporte multi-entidad mediante Unidades Organizativas (UO). Los documentos viajan cifrados de una UO emisora a una UO receptora con segregación estricta de privilegios (Operador vs. Auditor).
-4. **Verificación Desatendida con OTP Efímero:** El destinatario legítimo solicita el archivo mediante su correo corporativo previamente autorizado y recibe un código OTP de 6 dígitos con caducidad estricta (15 min) y límite de intentos (máx. 3).
+2. **Cero Contraseñas Humanas (Zero-Knowledge):** No existen contraseñas memorizables. Cada documento se cifra en streaming por bloques mediante **AES-256-GCM (formato `ARCA1` con AAD anti-reordenamiento/truncamiento)** usando una clave simétrica efímera única de 256 bits (DEK) generada en RAM y protegida bajo cifrado de sobre (Envelope Encryption) con el llavero maestro **`ArcamitteKeyring` (`ARCA_KEK_V2`, AES-256-GCM derivado mediante HKDF-SHA256 sobre `ARCAMITTE_FERNET_KEYS`, con compatibilidad retroactiva transparente de descifrado `MultiFernet`)**.
+3. **Malla Departamental Aislada (UO Mesh):** Soporte multi-entidad mediante Unidades Organizativas (UO). Los documentos viajan cifrados de una UO emisora a una UO receptora con segregación estricta de funciones (`op.acc.3`: Operador emite/consulta, Auditor inspecciona/audita sin emitir, Auditor Global verifica la cadena global sin privilegios de escritura, Admin de UO gobierna su departamento).
+4. **Verificación Desatendida con OTP Efímero:** El destinatario legítimo solicita el archivo mediante su correo corporativo previamente autorizado y recibe un código OTP de 6 dígitos con caducidad estricta (15 min) y límite de intentos (máx. 3). El código se almacena exclusivamente como HMAC-SHA256 con sal aleatoria (nunca en claro).
 5. **Destrucción Segura Física y Crypto-Shredding (*Burn-After-Read* & Sanitización):** Al completarse el consumo (o alcanzarse la fecha de caducidad), la DEK se destruye irreversiblemente en base de datos (*Crypto-Shredding*, compatible con almacenamiento local y S3/MinIO) y, en almacenamiento local, el binario cifrado en disco es sobrescrito con bytes aleatorios criptográficos (`os.urandom`) + `fsync` antes de eliminarlo, garantizando cumplimiento **NIST SP 800-88**.
 6. **Tokens M2M de Conocimiento Cero:** La API de integración utiliza credenciales de máquina con prefijo `arca_live_...`. Solo se persiste el hash SHA-256 en base de datos.
 7. **Protección Contra Canales Laterales (Anti-Timing Attacks):** Los intentos de enumeración contra hashes inexistentes ejecutan retardos criptográficos sintéticos (PBKDF2) idénticos al cálculo de verificación real para mitigar ataques de temporización (CWE-208).
@@ -103,15 +103,17 @@ Arcamitte implementa un modelo jerárquico inclusivo con separación de responsa
 | Rol | Ámbito | Cifrar y Tramitar | Consultar Asientos | Descarga de Auditoría Forense Preservada | Terminar y Destruir Asiento | Gestión de Personal |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
 | **Operador** | UO Asignada | ✅ Sí | ✅ Sí (de su UO) | ❌ No | ❌ No | ❌ No |
-| **Auditor** | UO Asignada | ✅ Sí | ✅ Sí (de su UO) | ✅ **Sí (Exclusivo UO)** | ❌ No | ❌ No |
+| **Auditor** | UO Asignada | ❌ No *(segregado `op.acc.3`)* | ✅ Sí (de su UO) | ✅ **Sí (Solo su UO)** | ❌ No | ❌ No |
+| **Auditor Global** | Global | ❌ No *(solo lectura `op.acc.3`)* | ✅ Sí (Global) | ✅ **Sí (Global)** | ❌ No | ❌ No |
 | **Admin de UO** | UO Asignada | ✅ Sí | ✅ Sí (de su UO) | ✅ Sí (de su UO) | ✅ **Sí (Solo de su UO)** | ✅ Sí (Personal UO) |
-| **Superusuario** | Global | ✅ Sí | ✅ Sí (Global) | ✅ Sí (Global) | ✅ **Sí (Cualquier asiento)** | ✅ Sí (Global) |
+| **Admin Global** | Global | ✅ Sí | ✅ Sí (Global) | ✅ Sí (Global) | ✅ **Sí (Cualquier asiento)** | ✅ Sí (Global) |
 
 ### Atribuciones y Distinciones Específicas:
-1. **Operador Departamental (`Role.OPERATOR`):** Cifra y remite trámites entre departamentos. Consulta el estado de canje de los asientos asignados a su Unidad Organizativa. No tiene acceso a descargas periciales ni a la destrucción manual anticipada de asientos.
-2. **Auditor Departamental (`Role.AUDITOR`):** Posee todas las capacidades del operador más la potestad exclusiva de realizar **Descargas de Auditoría Forense Preservadas**. Esto permite al auditor inspeccionar o descargar el documento descifrado para diligencias de control legal o pericial **sin consumir el asiento ni destruir el archivo físico del servidor**, asentando un registro inmutable en auditoría (`ADMIN_DESCARGA_PRESERVADA`).
-3. **Administrador de UO (`Role.ADMIN`):** Conduce la gobernanza departamental: gestiona los miembros de su UO (altas, bajas, roles, reseteo de claves) y tiene la potestad exclusiva de revocar y clausurar anticipadamente («Terminar y Destruir por Vicisitud») los asientos emitidos por su departamento.
-4. **Superusuario del Sistema:** Ostenta autoridad global sobre la configuración del sistema, alta de UOs, directorio maestro de usuarios, expedición de tokens M2M, trazabilidad forense completa y clausura de cualquier asiento.
+1. **Operador Departamental (`Role.OPERATOR`):** Cifra y remite trámites entre departamentos. Consulta el estado de canje de los asientos asignados a su Unidad Organizativa. No tiene acceso a logs de auditoría, descargas periciales ni destrucción manual anticipada.
+2. **Auditor Departamental (`Role.AUDITOR`):** Rol estrictamente segregado de solo inspección y control (`ENS op.acc.3`). No puede emitir ni modificar documentos; puede consultar asientos/logs de su UO y realizar **Descargas de Auditoría Forense Preservadas** sin consumir el asiento ni destruir el archivo físico del servidor (`ADMIN_DESCARGA_PRESERVADA`).
+3. **Auditor Global de Seguridad (`UserProfile.is_global_auditor`):** Rol segregado de alcance global y solo lectura (`ENS op.acc.3`): consulta asientos, logs, recibos y ejecuta la verificación forense global de la cadena criptográfica sin permisos de escritura ni administración.
+4. **Administrador de UO (`Role.ADMIN`):** Conduce la gobernanza departamental: gestiona los miembros de su UO (altas, bajas, roles, enlaces seguros de restablecimiento) y puede revocar/clausurar anticipadamente («Terminar y Destruir por Vicisitud») los asientos emitidos por su departamento.
+5. **Administrador Global de Seguridad (`UserProfile.is_global_admin`):** Ostenta autoridad global sobre la configuración del sistema, alta de UOs, directorio maestro de usuarios, expedición de tokens M2M, trazabilidad forense completa y clausura de cualquier asiento.
 
 ### Principios de Seguridad en la UI y el Backend:
 - **Ocultación Dinámica de Acciones:** Si un usuario no tiene facultades para una acción (ej. destruir un documento o acceder a la gobernanza), los botones correspondientes (papelera de destrucción, sección de gobernanza, tokens M2M) no se renderizan en la interfaz de usuario.
@@ -137,7 +139,7 @@ Arcamitte proporciona tres interfaces diseñadas para distintos propósitos oper
 - **Python:** 3.12, 3.13 o 3.14
 - **Gestor de Paquetes:** [Poetry](https://python-poetry.org/) (o `pip`)
 - **Librerías Criptográficas y Web (producción):**
-  - `django >= 5.2.19, < 7.0`
+  - `django >= 5.2.20, < 7.0`
   - `djangorestframework >= 3.18.3`
   - `cryptography >= 50.0.2`
   - `drf-spectacular ^0.30.0`
@@ -183,7 +185,7 @@ ARCAMITTE_FERNET_KEY=TU_CLAVE_GENERADA_AQUI=
 > **Nota sobre caché en local:** En desarrollo local y tests **no es necesario Redis**. Por defecto `ARCAMITTE_CACHE_BACKEND` utiliza `locmem` (`django.core.cache.backends.locmem.LocMemCache`), manteniendo la caché en memoria del proceso Django.
 
 ### Paso 4: Inicializar la Base de Datos y el Entorno Staging
-El microservicio incluye un comando idempotente de arranque que crea la base de datos, aplica migraciones, provisiona la malla inicial de UOs (Seguridad, RRHH, Finanzas, Legal), crea el usuario superadministrador y prepara documentos de prueba:
+El microservicio incluye un comando idempotente de arranque (restringido a desarrollo/staging; bloqueado en producción salvo `ARCAMITTE_ALLOW_STAGING_SETUP=true` y excluido de la imagen Docker productiva) que crea la base de datos, aplica migraciones, provisiona la malla inicial de UOs (`DIRECCION`, `RRHH`, `LEGAL`, `AUDITORIA`), crea los perfiles de prueba y genera documentos de demostración:
 
 ```bash
 poetry run python manage.py setup_staging --clean
@@ -229,7 +231,7 @@ docker compose --profile s3 --profile av up -d --build
 - **API M2M Zero-Trust:** Validación estricta de `scopes`, IP allowlist CIDR opcional y `APITokenRateThrottle` compartido vía Redis.
 - **Outbox Transaccional y Scheduler Integrado:** Los envíos SMTP y webhooks SIEM se persisten cifrados con `MultiFernet` en PostgreSQL (`OutboundJob`) dentro de la misma transacción y se despachan de forma resiliente con reintentos exponenciales desde el contenedor `worker` (`manage.py run_outbox_worker`), que también ejecuta periódicamente `close_expired_documents` y `purge_expired_tokens`.
 - **Hardening Perimetral y Fail-Secure:** `DEBUG=False` y `/admin/` deshabilitado por defecto, validación obligatoria de `SECRET_KEY`, `ALLOWED_HOSTS`, `ARCAMITTE_FERNET_KEYS`, `ARCAMITTE_RFC3161_CA_BUNDLE` (si RFC 3161 está activo) y `ARCAMITTE_BASE_URL` HTTPS; cabeceras `CSP` con nonce por petición, `Permissions-Policy`, `HSTS`, `CORP`; marca de agua PDF en streaming en modo fail-closed antes del burn; verificación estricta de cadena X.509 y EKU `TIME_STAMPING` en RFC 3161.
-- **Endurecimiento de Contenedores (CIS Docker Benchmark):** `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs` noexec/nosuid, límites de RAM/CPU/PIDs y red interna aislada (`arcamitte_internal`).
+- **Endurecimiento de Contenedores (CIS Docker Benchmark):** `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs` noexec/nosuid, límites de RAM/CPU/PIDs, rotación de logs Docker, redes segmentadas (`arcamitte_db`, `arcamitte_cache`, `arcamitte_storage`, `arcamitte_av`, `arcamitte_egress`, `arcamitte_edge`) y perfil opcional `--profile proxy` con Nginx TLS 1.2/1.3 endurecido (`deploy/nginx/arcamitte.conf`).
 
 ### Caché Multi-Worker y Uso de Redis (Docker vs. Local / Sin Docker)
 
@@ -288,7 +290,7 @@ curl -X GET http://127.0.0.1:8000/api/v1/documents/c5f590b2b80041d8e1f5f3e9c68c3
 
 ## 10. Verificación de Seguridad y Pruebas Unitarias
 
-La suite de pruebas incluye **254 tests automatizados** con verificación rigurosa de controles de seguridad, validación de formatos mágicos, sanitización NIST SP 800-88, aislamiento de mallas UO, Outbox transaccional cifrado, ciclo de vida de usuarios/contraseñas, gobernanza jerárquica, defensas anti-fuerza bruta, autenticación multifactor 2FA (TOTP con HMAC-SHA256 y anti-replay), control de secuestro de sesiones (Session Hijacking), rotación dinámica de claves maestras, marcas de agua forenses invisibles en metadatos y telemetría SIEM:
+La suite de pruebas incluye **263 tests automatizados** con verificación rigurosa de controles de seguridad, cumplimiento ENS RD 311/2022 Categoría ALTA, validación de formatos mágicos, sanitización NIST SP 800-88, aislamiento de mallas UO, Outbox transaccional cifrado, ciclo de vida de usuarios/contraseñas, gobernanza jerárquica, defensas anti-fuerza bruta, autenticación multifactor 2FA (TOTP con HMAC-SHA256 de 256 bits y anti-replay), control de secuestro de sesiones (Session Hijacking), rotación dinámica de claves maestras (AES-256-GCM KEK v2), limpieza de metadatos, bloqueo de contenido activo, sello electrónico asimétrico, RFC 3161 fail-closed y telemetría SIEM:
 
 ```bash
 poetry run pytest -v
@@ -296,7 +298,7 @@ poetry run pytest -v
 
 Resultado verificado:
 ```text
-============================= 254 passed, 13 subtests passed =============================
+============================= 263 passed, 13 subtests passed =============================
 ```
 
 ### Casos de Prueba Avanzados y Escenarios de Abuso (Adversarial Testing)
@@ -328,32 +330,41 @@ El pipeline de GitHub Actions ([`.github/workflows/tests.yml`](.github/workflows
 
 ## 11. Cumplimiento de Estándares de Seguridad
 
-- **Esquema Nacional de Seguridad (ENS - Categoría ALTA) & eIDAS:**
-  - `op.acc.1 / op.acc.2`: Autenticación multifactor 2FA/TOTP conforme a RFC 6238 y opción de obligatoriedad para perfiles staff.
-  - `op.acc.5 / op.acc.6`: Complejidad mínima de contraseñas (12 caracteres), prohibición de reutilización (historial de 5), caducidad periódica a 90 días, control de concurrencia y limitación de intentos fallidos.
-  - `op.exp.8`: Trazabilidad, integridad inalterable de registros mediante *Hash Chaining* y no repudio legal de exportaciones de auditoría mediante recibos oficiales `AuditExportReceipt` y huellas SHA-256.
-  - `op.seg.4`: Detección perimetral y baneo en lista negra de IPs atacantes, enlace de sesión a IP de origen (Anti-Hijacking).
-  - `op.sec.4`: Soporte de rotación periódica de claves de cifrado en reposo (MultiFernet).
-- **NIST SP 800-88 Rev. 1 (Media Sanitization):** Sobrescritura aleatoria de almacenamiento físico previa desvinculación de inodo.
-- **NIST SP 800-63B (Digital Identity Guidelines - AAL2):** Verificación en dos pasos (TOTP con HMAC-SHA256 y secreto de 160 bits), contraseñas robustas y caducidad temporal.
+> **Nota sobre alcance ENS (RD 311/2022):** Arcamitte implementa los controles técnicos, arquitectónicos y documentales aplicables al microservicio en Categoría ALTA. La conformidad institucional plena y la certificación ENS (arts. 28 y 31 RD 311/2022) requieren adicionalmente medidas organizativas, físicas, contractuales y de operación bajo responsabilidad de la organización desplegadora. Véase la documentación completa de cumplimiento en [`docs/ens/DECLARACION_APLICABILIDAD_SOA.md`](docs/ens/DECLARACION_APLICABILIDAD_SOA.md).
+
+- **Esquema Nacional de Seguridad (ENS vigente, RD 311/2022 — Categoría ALTA) & eIDAS:**
+  - `op.acc.1 / op.acc.2 / op.acc.3 / op.acc.4`: Identificación única (correo/username case-insensitive), mínimo privilegio y aislamiento multi-tenant UO, segregación de funciones estricta (Operador vs. Auditor de solo inspección vs. Auditor Global vs. Admin UO/Global), caducidad de cuentas (`account_expires_at`), revocación inmediata de sesiones y control de tokens M2M con ámbito UO y vigencia máxima de 365 días.
+  - `op.acc.6`: Autenticación reforzada 2FA/TOTP (RFC 6238 HMAC-SHA256 con secreto de 256 bits y anti-replay) obligatoria por defecto para todos los usuarios (`PlatformSecurityPolicy`), hashing de contraseñas `ScryptPasswordHasher` + `PBKDF2`, política de contraseñas (12+ caracteres, historial de 5, caducidad 90 días), bloqueo tras 5 intentos fallidos, sesión concurrente única, enlace de sesión a IP y aviso post-login del último acceso y fallos previos.
+  - `mp.eq.2`: Bloqueo automático de sesión por inactividad (`ARCAMITTE_SESSION_IDLE_TIMEOUT=900` s).
+  - `op.exp.6 / op.exp.8 / op.exp.10 / op.exp.11`: Inspección antimalware ClamAV fail-closed en producción, bloqueo de contenido activo PDF/macros Office, registro exhaustivo de eventos (`who/when/what/where/result`) con cadena SHA-256 canónica + `AuditChainHead` anti-truncamiento, inmutabilidad en ORM (`ImmutableAuditQuerySet`) y cifrado de sobre AES-256-GCM en datos (`ARCA1`) y en KEK (`ARCA_KEK_V2`, HKDF-SHA256, rotación atómica con Outbox).
+  - `mp.info.2 / mp.info.3 / mp.info.4 / mp.info.5`: Calificación documental (`PUBLICO`, `USO_INTERNO`, `CONFIDENCIAL`, `RESTRINGIDO`), firma/sello electrónico asimétrico (Ed25519/ECDSA/RSA-PSS) en recibos de auditoría, sellado de tiempo RFC 3161 fail-closed con validación histórica sobre `TSTInfo.genTime`, y limpieza de metadatos PDF/Office (`ARCAMITTE_STRIP_DOCUMENT_METADATA=true`).
+  - `mp.si.5`: Sanitización NIST SP 800-88 + crypto-shredding + `SecureSpooledTemporaryFile` para ficheros temporales en disco.
+  - `mp.com.1–4 / mp.s.1 / mp.s.2`: Segmentación de redes en Docker Compose, TLS 1.2/1.3 CCN-STIC-807 en proxy Nginx, SMTP TLS/SSL obligatorio en producción sin contraseñas en claro en correos, `Cache-Control: no-store`, CSP estricta sin orígenes externos de fuentes, `/api/docs/` deshabilitado en producción por defecto y healthcheck público mínimo.
+- **NIST SP 800-88 Rev. 1 (Media Sanitization):** Sobrescritura aleatoria de almacenamiento físico previa desvinculación de inodo y crypto-shredding de DEK.
+- **NIST SP 800-63B (Digital Identity Guidelines - AAL2):** Verificación en dos pasos (TOTP con HMAC-SHA256 y secreto de 256 bits), contraseñas robustas y caducidad temporal.
 - **NIST SP 800-57 Part 1 Rev. 5 (Key Management):** Rotación de claves maestras criptográficas y separación de claves de cifrado de datos (DEK) y claves de cifrado de claves (KEK).
 - **NIST SP 800-53 Rev. 5:**
   - `AC-7`: Bloqueo automático de cuentas ante intentos no exitosos y alertas de seguridad.
-  - `AC-10 / AC-11`: Control de concurrencia de sesiones e invalidación por discrepancia de origen.
-  - `SC-13 / SC-28`: Cifrado criptográfico fuerte en reposo y en tránsito.
-  - `AC-3 / AC-6`: Menor privilegio y aislamiento departamental por UO.
-  - `AU-2 / AU-6 / AU-9 / AU-10 / AU-12`: Registro inmutable de eventos de acceso, conectores SIEM en tiempo real e integridad de registros de auditoría.
+  - `AC-10 / AC-11`: Control de concurrencia de sesiones, cierre por inactividad e invalidación por discrepancia de origen.
+  - `SC-13 / SC-28`: Cifrado criptográfico fuerte AES-256-GCM en reposo y TLS 1.2/1.3 en tránsito.
+  - `AC-3 / AC-6`: Menor privilegio, segregación de funciones y aislamiento departamental por UO.
+  - `AU-2 / AU-6 / AU-9 / AU-10 / AU-12`: Registro inmutable de eventos de acceso, conectores SIEM en tiempo real, sellado RFC 3161, firma electrónica e integridad de registros de auditoría.
 - **OWASP API Security Top 10 (2023):**
-  - `API1:2023 (BOLA)`: Aislamiento estricto de documentos por pertenencia de UO y usuario.
-  - `API2:2023 (Broken Auth)`: Tokens de conocimiento cero y OTPs efímeros con caducidad forzada.
-  - `API4:2023 (Unrestricted Resource Consumption)`: Limitación de tasa (throttling) en peticiones públicas y de API.
-  - `API8:2023 (Security Misconfiguration)`: Verificación en el arranque de la clave de producción `ARCAMITTE_FERNET_KEY`.
+  - `API1:2023 (BOLA)`: Aislamiento estricto de documentos y destinatarios UO por pertenencia y alcance de token.
+  - `API2:2023 (Broken Auth)`: Tokens de conocimiento cero, OTPs efímeros hasheados y 2FA obligatorio.
+  - `API4:2023 (Unrestricted Resource Consumption)`: Limitación de tasa (throttling) atómica en peticiones públicas y de API.
+  - `API8:2023 (Security Misconfiguration)`: Validación fail-closed en arranque (`validate_production_settings()`).
 
 ---
 
-## 12. Documentación Técnica Detallada
+## 12. Documentación Técnica y Cumplimiento ENS
 
-Para consultar la documentación completa de cada subsistema:
+Para consultar la documentación completa de cada subsistema y los artefactos ENS RD 311/2022:
+- [Declaración de Aplicabilidad ENS (RD 311/2022) Categoría ALTA — SoA](docs/ens/DECLARACION_APLICABILIDAD_SOA.md)
+- [Informe de Auditoría, Análisis de Brechas y Remediación ENS Alto](docs/ens/INFORME_AUDITORIA_ENS_ALTO.md)
+- [Análisis de Riesgos, Inventario de Activos y Conformidad Criptográfica](docs/ens/ANALISIS_RIESGOS_Y_ACTIVOS.md)
+- [Gobernanza, Normativa y Matriz de Responsabilidad Compartida ENS](docs/ens/GOBERNANZA_Y_NORMATIVA_ENS.md)
+- [Procedimientos de Operación, Gestión de Incidentes (CCN-STIC-817) y Continuidad](docs/ens/PROCEDIMIENTOS_OPERACION_INCIDENTES_CONTINUIDAD.md)
 - [Documentación Técnica y de Arquitectura Completa del MVP](docs/DOCUMENTACION_TECNICA_ARQUITECTURA_MVP.md)
 - [Guía de Arquitectura Criptográfica](docs/ARCHITECTURE.md)
 - [Referencia Completa de la API REST](docs/API_REFERENCE.md)

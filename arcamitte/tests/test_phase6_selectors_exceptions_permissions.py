@@ -156,7 +156,8 @@ class Phase6SelectorsExceptionsAndPermissionsTestCase(TestCase):
         self.assertEqual(get_scoped_audit_logs_for_user(self.user_a).count(), 0)
         self.assertGreaterEqual(get_scoped_audit_logs_for_user(self.admin_a).count(), 1)
         self.assertEqual(get_scoped_audit_logs_for_user(self.user_b).count(), 0)
-        self.assertEqual(get_recent_audit_logs_for_document(self.doc_a, limit=10).count(), 1)
+        # Incluye DOCUMENTO_SUBIDO (ENS op.exp.8) + el log explícito creado en setUp
+        self.assertEqual(get_recent_audit_logs_for_document(self.doc_a, limit=10).count(), 2)
 
     def test_unified_permissions_matrix(self) -> None:
         """Valida la matriz unificada de permisos (view, audit, burn, terminate)."""

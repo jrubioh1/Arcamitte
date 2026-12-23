@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -131,18 +131,29 @@ class APIV1ExtendedTestCase(TestCase):
         )
 
     def test_health_check_endpoint(self) -> None:
-        """El health check público /api/v1/health/ responde 200 sin autenticación."""
+        """El health check público /api/v1/health/ responde 200 con payload mínimo (ENS mp.s.2), y con detalle a Admin Global."""
         resp = self.client.get("/api/v1/health/")
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         data = resp.json()
         self.assertEqual(data["status"], "healthy")
-        self.assertIn("details", data)
-        self.assertEqual(data["details"]["database"], "ok")
-        self.assertEqual(data["details"]["cryptography_fernet"], "ok")
-        self.assertTrue(data["details"]["media_storage_writable"])
+        self.assertNotIn("details", data)
 
+        # Un Administrador Global autenticado sí obtiene el diagnóstico detallado
+        self.client.force_login(self.superuser)
+        resp_admin = self.client.get("/api/v1/health/")
+        self.assertEqual(resp_admin.status_code, status.HTTP_200_OK)
+        admin_data = resp_admin.json()
+        self.assertIn("details", admin_data)
+        self.assertEqual(admin_data["details"]["database"], "ok")
+        self.assertEqual(admin_data["details"]["cryptography_fernet"], "ok")
+        self.assertTrue(admin_data["details"]["media_storage_writable"])
+
+    @override_settings(ARCAMITTE_ENABLE_API_DOCS=True)
     def test_openapi_schema_and_docs_endpoints(self) -> None:
-        """Los endpoints de documentación OpenAPI 3 responden 200 OK."""
+        """Los endpoints de documentación OpenAPI 3 exigen autenticación (ENS mp.s.2) y responden 200 OK al usuario autenticado."""
+        self.assertEqual(self.client.get("/api/schema/").status_code, status.HTTP_401_UNAUTHORIZED)
+
+        self.client.force_login(self.superuser)
         resp_schema = self.client.get("/api/schema/")
         self.assertEqual(resp_schema.status_code, status.HTTP_200_OK)
 

@@ -1,4 +1,5 @@
 import getpass
+import re
 from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError
@@ -67,7 +68,7 @@ class Command(BaseCommand):
                 consumed_by = d.consumed_by or "-"
                 created_str = d.created_at.strftime("%Y-%m-%d %H:%M") if d.created_at else "-"
                 self.stdout.write(
-                    f"{d.id:<5} {d.original_filename[:26]:<28} {status_str:<14} {consumed_by[:22]:<24} {created_str:<16} {d.file_hash[:16]}..."
+                    f"{d.id:<5} {d.original_filename[:26]:<28} {status_str:<14} {consumed_by[:22]:<24} {created_str:<16} {d.file_hash}"
                 )
             self.stdout.write(self.style.SUCCESS(f"\nTotal: {docs.count()} documento(s) registrado(s).\n"))
             return
@@ -100,8 +101,10 @@ class Command(BaseCommand):
             return
 
         target = (options.get("target") or "").strip().lower()
-        if not target:
-            raise CommandError("Debe especificar el hash SHA-256 exacto del documento, o usar --list.")
+        if not target or not re.fullmatch(r"[0-9a-f]{64}", target):
+            raise CommandError(
+                "Debe especificar el hash SHA-256 exacto (64 caracteres hexadecimales) del documento, o usar --list."
+            )
 
         doc = EncryptedDocument.objects.filter(file_hash=target).first()
         if not doc:

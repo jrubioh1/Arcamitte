@@ -1121,11 +1121,18 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
         return custom_urls + urls
 
     def uo_recipients_view(self, request: HttpRequest, uo_id: int) -> JsonResponse:
-        """Endpoint JSON para obtener buzón y correos de miembros de una UO para auto-completado."""
+        """Endpoint JSON para obtener buzón y correos de miembros de una UO para auto-completado (ENS op.acc.2)."""
+        if not self.has_view_permission(request):
+            raise PermissionDenied(_("No tiene permisos para consultar miembros de Unidades Organizativas."))
         try:
             uo = OrganizationalUnit.objects.get(pk=uo_id, is_active=True)
         except OrganizationalUnit.DoesNotExist:
             return JsonResponse({"error": "UO no encontrada"}, status=404)
+        if not is_global_admin(request.user):
+            if not UserUOMembership.objects.filter(
+                user=request.user, uo=uo, is_active=True, uo__is_active=True
+            ).exists():
+                raise PermissionDenied(_("No pertenece a la Unidad Organizativa consultada."))
 
         memberships = (
             UserUOMembership.objects.filter(uo=uo, is_active=True, user__is_active=True)
@@ -1191,13 +1198,16 @@ class EncryptedDocumentAdmin(admin.ModelAdmin):
         })
 
     def audit_download_view(self, request: HttpRequest, object_id: str) -> HttpResponse:
-        """Vista de descarga de auditoría administrativa para staff autorizado."""
-        if not (is_global_admin(request.user) or request.user.has_perm("arcamitte.can_audit_download")):
-            raise PermissionDenied(_("No cuenta con permisos para realizar descargas de auditoría administrativa."))
-
+        """Vista de descarga de auditoría administrativa con control por objeto (ENS op.acc.2)."""
         doc = self.get_object(request, object_id)
         if not doc:
             raise Http404(_("Documento no encontrado."))
+        from arcamitte.permissions import can_audit_download
+
+        if not request.user.has_perm("arcamitte.can_audit_download") or not can_audit_download(
+            request.user, doc
+        ):
+            raise PermissionDenied(_("No cuenta con permisos para realizar descargas de auditoría administrativa sobre este documento."))
 
         if doc.is_consumed:
             messages.error(

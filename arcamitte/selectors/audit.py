@@ -9,7 +9,7 @@ from arcamitte.models import (
     OrganizationalUnit,
     UserUOMembership,
 )
-from arcamitte.permissions import is_global_admin
+from arcamitte.permissions import is_global_admin, is_global_auditor
 
 UserLike = AbstractBaseUser | AnonymousUser | None
 
@@ -27,7 +27,7 @@ def get_scoped_audit_logs_for_user(
     base_qs = DocumentAccessLog.objects.select_related(
         "document", "origin_uo", "target_uo"
     )
-    if is_global_admin(user):
+    if is_global_admin(user) or is_global_auditor(user):
         return base_qs.all()
 
     audited_uos = OrganizationalUnit.objects.filter(  # type: ignore[misc]

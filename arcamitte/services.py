@@ -311,32 +311,29 @@ def shred_and_delete_file(file_field: Any) -> bool:
         return False
 
 
-def get_fernet_engine() -> MultiFernet:
+def get_fernet_engine() -> Any:
     """
-    Retorna una instancia de MultiFernet con el llavero de claves maestras configuradas.
-    La primera clave es la clave activa primaria para operaciones de cifrado nuevas.
-    Las restantes claves secundarias permiten el descifrado transparente de documentos
-    históricos durante procesos de migración o rotación (NIST SP 800-57 Part 1).
-    Garantiza que cualquier override dinámico de ARCAMITTE_FERNET_KEY tenga prioridad inmediata.
+    Retorna el motor criptográfico ArcamitteKeyring (CCN-STIC-807 Nivel ALTO / ENS op.exp.11):
+    - Cifra todos los nuevos secretos (DEKs, TOTP, Outbox) con AES-256-GCM (ARCA_KEK_V2:).
+    - Mantiene descifrado y rotación en caliente transparente para tokens MultiFernet heredados.
     """
+    from arcamitte.crypto import ArcamitteKeyring
+
     primary_key = getattr(settings, "ARCAMITTE_FERNET_KEY", None)
     configured_keys = getattr(settings, "ARCAMITTE_FERNET_KEYS", [])
 
-    keys: list[str | bytes] = []
+    keys: list[str] = []
     if primary_key:
-        keys.append(primary_key)
+        keys.append(primary_key.decode("utf-8") if isinstance(primary_key, bytes) else str(primary_key))
     for k in configured_keys:
-        if k != primary_key and k not in keys:
-            keys.append(k)
+        k_str = k.decode("utf-8") if isinstance(k, bytes) else str(k)
+        if k_str not in keys:
+            keys.append(k_str)
 
     if not keys:
         raise ValueError("settings.ARCAMITTE_FERNET_KEY no se encuentra configurada.")
 
-    fernets: list[Fernet] = []
-    for k in keys:
-        k_bytes = k.encode("utf-8") if isinstance(k, str) else k
-        fernets.append(Fernet(k_bytes))
-    return MultiFernet(fernets)
+    return ArcamitteKeyring(keys)
 
 
 def record_audit_log(
@@ -349,10 +346,12 @@ def record_audit_log(
     origin_uo: Any = None,
     target_uo: Any = None,
     ip_address: str | None = None,
+    result: str | None = None,
+    actor_username: str = "",
 ) -> Any:
     """
     Crea y persiste un registro de auditoría en DocumentAccessLog con encadenamiento
-    criptográfico íntegro (Hash Chaining) conforme a ENS ALTA / eIDAS.
+    criptográfico íntegro (Hash Chaining) conforme a ENS RD 311/2022 (op.exp.8 / op.exp.10).
     """
     import json
     from django.core.serializers.json import DjangoJSONEncoder
@@ -369,6 +368,8 @@ def record_audit_log(
         document=document,
         email=email,
         action=action,
+        result=result or DocumentAccessLog.Result.SUCCESS,
+        actor_username=actor_username or "",
         details=details_str,
         origin_uo=origin_uo,
         target_uo=target_uo,
@@ -429,6 +430,33 @@ def reactivate_document(
         try:
             is_clean, threat_name = scan_file_stream(original_file)
             if not is_clean:
+                actor_obj = uploaded_by or admin_user
+                record_audit_log(
+                    action=DocumentAccessLog.Action.MALWARE_DETECTADO,
+                    email=getattr(actor_obj, "email", "desconocido") or "desconocido",
+                    ip=client_ip,
+                    user_agent=user_agent or "",
+                    result=DocumentAccessLog.Result.DENIED,
+                    actor_username=getattr(actor_obj, "username", ""),
+                    details={
+                        "threat_name": threat_name,
+                        "filename": getattr(original_file, "name", document.original_filename),
+                        "context": "reactivation",
+                    },
+                    document=document,
+                    origin_uo=origin_uo or document.origin_uo,
+                    target_uo=target_uo or document.target_uo,
+                )
+                dispatch_siem_event(
+                    event_type="malware_detected",
+                    details={
+                        "threat_name": threat_name,
+                        "filename": getattr(original_file, "name", document.original_filename),
+                        "context": "reactivation",
+                        "uploaded_by": getattr(actor_obj, "username", "anonymous"),
+                    },
+                    ip_address=client_ip,
+                )
                 raise ValidationError(
                     _(
                         "Amenaza de malware detectada por el motor antivirus: %(threat)s. "
@@ -770,6 +798,7 @@ def upload_and_encrypt_document(
     user_agent: str | None = None,
     precalculated_hash: str | None = None,
     expires_at: Any | None = None,
+    classification: str | None = None,
 ) -> EncryptedDocument:
     """
     Servicio de registro y cifrado desatendido de documentos confidenciales.
@@ -850,18 +879,32 @@ def upload_and_encrypt_document(
         if hasattr(admin_user, "is_authenticated") and admin_user.is_authenticated:
             uploaded_by = admin_user
 
-    # Comprobación de seguridad: El usuario debe pertenecer a la origin_uo si no es superusuario
+    # Comprobación de seguridad y segregación de funciones (ENS op.acc.2 / op.acc.3)
     if (
         uploaded_by is not None
         and not is_global_admin(uploaded_by)
     ):
+        from arcamitte.permissions import can_upload_to_uo
+
         if origin_uo is not None:
             if not UserUOMembership.objects.filter(
-                user=uploaded_by, uo=origin_uo, is_active=True
+                user=uploaded_by, uo=origin_uo, is_active=True, uo__is_active=True
             ).exists():
                 raise ValidationError(
                     _("El usuario no pertenece a la UO emisora seleccionada.")
                 )
+            if not can_upload_to_uo(uploaded_by, origin_uo):
+                raise ValidationError(
+                    _(
+                        "Segregación de funciones (ENS op.acc.3): el rol de Auditor es de solo inspección y no puede emitir ni cifrar documentos."
+                    )
+                )
+        elif not can_upload_to_uo(uploaded_by, None):
+            raise ValidationError(
+                _(
+                    "Segregación de funciones (ENS op.acc.3): su rol de auditoría no permite emitir nuevos documentos."
+                )
+            )
 
     normalized_emails = normalize_and_validate_email_list(allowed_emails)
     file_hash = (precalculated_hash or "").strip().lower() or calculate_file_sha256(
@@ -940,12 +983,23 @@ def upload_and_encrypt_document(
     clean_filename = os.path.basename(filename)
     encrypted_filename = f"{clean_filename}.enc"
 
-    doc_kwargs = {
+    effective_classification = (
+        classification
+        if classification in EncryptedDocument.Classification.values
+        else EncryptedDocument.Classification.CONFIDENCIAL
+    )
+    effective_burn_policy = burn_policy or EncryptedDocument.BurnPolicy.FIRST_ACCESS
+    # ENS mp.info.2: La clasificación RESTRINGIDO impone política de descarga única (FIRST_ACCESS)
+    if effective_classification == EncryptedDocument.Classification.RESTRINGIDO:
+        effective_burn_policy = EncryptedDocument.BurnPolicy.FIRST_ACCESS
+
+    doc_kwargs: dict[str, Any] = {
         "original_filename": clean_filename,
         "file_hash": file_hash,
         "encrypted_dek": encrypted_dek_str,
         "allowed_emails": normalized_emails,
-        "burn_policy": burn_policy or EncryptedDocument.BurnPolicy.FIRST_ACCESS,
+        "burn_policy": effective_burn_policy,
+        "classification": effective_classification,
         "is_consumed": False,
         "origin_uo": origin_uo,
         "target_uo": target_uo,
@@ -957,8 +1011,9 @@ def upload_and_encrypt_document(
         doc_kwargs["expires_at"] = expires_at
 
     # --------------------------------------------------------------------------
-    # FASE B: Sellado Criptográfico Cualificado de Tiempo (RFC 3161)
+    # FASE B: Sellado Criptográfico Cualificado de Tiempo (RFC 3161 — ENS mp.info.4)
     # --------------------------------------------------------------------------
+    rfc3161_obtained = False
     if getattr(settings, "ARCAMITTE_RFC3161_ENABLED", False):
         from arcamitte.timestamping import (
             request_rfc3161_timestamp,
@@ -973,22 +1028,18 @@ def upload_and_encrypt_document(
             doc_kwargs["timestamp_authority"] = getattr(
                 settings, "ARCAMITTE_RFC3161_TSA_URL", ""
             )
-            record_audit_log(
-                action=DocumentAccessLog.Action.SELLO_TIEMPO_RFC3161_GENERADO,
-                email=getattr(uploaded_by, "email", "sistema"),
-                ip=client_ip,
-                user_agent=user_agent or "",
-                details={
-                    "doc_hash": file_hash,
-                    "tsa_url": doc_kwargs["timestamp_authority"],
-                },
-                document=None,
-                origin_uo=origin_uo,
-                target_uo=target_uo,
-            )
+            rfc3161_obtained = True
         except TimestampingError as ts_exc:
+            if not getattr(settings, "ARCAMITTE_RFC3161_FAIL_OPEN", False):
+                raise ValidationError(
+                    _(
+                        "No se pudo obtener el sello de tiempo cualificado RFC 3161 obligatorio (Fail-Closed ENS mp.info.4)."
+                    )
+                ) from ts_exc
             logger.warning(
-                f"[RFC3161] No se pudo obtener sello de tiempo para el documento {file_hash[:12]}: {ts_exc}"
+                "[RFC3161 FAIL-OPEN] No se pudo obtener sello de tiempo para el documento %s: %s",
+                file_hash[:12],
+                ts_exc,
             )
 
     document = EncryptedDocument(**doc_kwargs)
@@ -1008,6 +1059,41 @@ def upload_and_encrypt_document(
                     cleanup_exc,
                 )
         raise
+
+    uploader_email = getattr(uploaded_by, "email", "") or getattr(uploaded_by, "username", "sistema")
+    uploader_username = getattr(uploaded_by, "username", "sistema")
+    record_audit_log(
+        action=DocumentAccessLog.Action.DOCUMENTO_SUBIDO,
+        email=uploader_email,
+        ip=client_ip,
+        user_agent=user_agent or "",
+        actor_username=uploader_username,
+        details={
+            "doc_hash": file_hash,
+            "filename": clean_filename,
+            "classification": effective_classification,
+            "burn_policy": effective_burn_policy,
+            "recipients_count": len(normalized_emails),
+        },
+        document=document,
+        origin_uo=origin_uo,
+        target_uo=target_uo,
+    )
+    if rfc3161_obtained:
+        record_audit_log(
+            action=DocumentAccessLog.Action.SELLO_TIEMPO_RFC3161_GENERADO,
+            email=uploader_email,
+            ip=client_ip,
+            user_agent=user_agent or "",
+            actor_username=uploader_username,
+            details={
+                "doc_hash": file_hash,
+                "tsa_url": document.timestamp_authority,
+            },
+            document=document,
+            origin_uo=origin_uo,
+            target_uo=target_uo,
+        )
 
     logger.info(
         f"[ARCAMITTE AUDIT] Documento registrado exitosamente: id={document.pk} "
@@ -1083,9 +1169,12 @@ def request_document_access(
             f"Servicio de Entrega Segura - Arcamitte"
         )
 
+        from arcamitte.utils import sanitize_email_subject
+
+        safe_doc_name = sanitize_email_subject(doc_name)
         dispatch_email(
             subject=_("Información sobre su solicitud: Documento '%(filename)s'")
-            % {"filename": doc_name},
+            % {"filename": safe_doc_name},
             message=post_consume_message,
             from_email=getattr(
                 settings, "DEFAULT_FROM_EMAIL", "no-reply@arcamitte.local"
@@ -1123,9 +1212,12 @@ def request_document_access(
         desc_part = (
             f"• Descripción: {document.description}\n" if document.description else ""
         )
+        from arcamitte.utils import sanitize_email_subject
+
+        safe_doc_name = sanitize_email_subject(doc_name)
         dispatch_email(
             subject=_("Aviso: Copia ya descargada de '%(filename)s'")
-            % {"filename": doc_name},
+            % {"filename": safe_doc_name},
             message=(
                 f"Estimado/a usuario/a,\n\n"
                 f"Le comunicamos que su dirección de correo ya ha descargado previamente este documento.\n\n"
@@ -1148,6 +1240,45 @@ def request_document_access(
 
     # Caso 3: Documento activo y correo en lista blanca (operación atómica con Outbox cifrado)
     if document.is_email_authorized(normalized_email):
+        # ENS op.acc.5: Límite horario acumulado de solicitudes OTP por (documento, correo)
+        hourly_limit = int(getattr(settings, "ARCAMITTE_OTP_EMAIL_HOURLY_LIMIT", 10) or 10)
+        one_hour_ago = timezone.now() - timedelta(hours=1)
+        recent_otp_count = AccessVerificationToken.objects.filter(
+            document=document,
+            email=normalized_email,
+            created_at__gte=one_hour_ago,
+        ).count()
+        if recent_otp_count >= hourly_limit:
+            _simulate_timing_mitigation_hash()
+            record_audit_log(
+                action=DocumentAccessLog.Action.ACCESO_DENEGADO,
+                email=normalized_email,
+                ip=client_ip,
+                user_agent=user_agent or "",
+                result=DocumentAccessLog.Result.DENIED,
+                document=document,
+                origin_uo=document.origin_uo,
+                target_uo=document.target_uo,
+                details={
+                    "motivo": "otp_hourly_limit_exceeded",
+                    "recent_count": recent_otp_count,
+                    "limit": hourly_limit,
+                },
+            )
+            return True, str(GENERIC_ACCESS_MESSAGE)
+
+        # Registrar SOLICITUD_OTP para trazabilidad completa y métrica otp_solicitados (ENS op.exp.8 / op.mon.2)
+        record_audit_log(
+            action=DocumentAccessLog.Action.SOLICITUD_OTP,
+            email=normalized_email,
+            ip=client_ip,
+            user_agent=user_agent or "",
+            document=document,
+            origin_uo=document.origin_uo,
+            target_uo=document.target_uo,
+            details="Solicitud de código OTP temporal procesada.",
+        )
+
         otp_code = "".join(secrets.choice("0123456789") for _ in range(6))
         expires_at = timezone.now() + timedelta(minutes=15)
 
@@ -1169,13 +1300,16 @@ def request_document_access(
             else "Por motivos de seguridad y confidencialidad, el documento dejará de estar disponible una vez completada la primera descarga."
         )
 
+        from arcamitte.utils import sanitize_email_subject
+
         doc_name = document.original_filename or f"Documento_{document.file_hash[:8]}"
+        safe_doc_name = sanitize_email_subject(doc_name)
         desc_part = (
             f"• Descripción: {document.description}\n" if document.description else ""
         )
         email_subject = str(
             _("Código de verificación para '%(filename)s' - Arcamitte")
-            % {"filename": doc_name}
+            % {"filename": safe_doc_name}
         )
         email_body = (
             f"Estimado/a usuario/a,\n\n"
@@ -1411,6 +1545,16 @@ def _prepare_delivery_stream_with_watermark(
     En caso contrario, devuelve el SpooledTemporaryFile en streaming sin cargarlo en RAM.
     """
     if not _stream_needs_pdf_watermark(document, decrypted_stream):
+        # ENS mp.info.5: Limpieza de metadatos en documentos OpenXML/ODF
+        if bool(getattr(settings, "ARCAMITTE_STRIP_DOCUMENT_METADATA", True)):
+            ext = os.path.splitext((document.original_filename or "").lower())[1]
+            if ext in {".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".odg"}:
+                from arcamitte.watermark import sanitize_office_document_stream
+
+                sanitized = sanitize_office_document_stream(decrypted_stream, ext)
+                if sanitized is not decrypted_stream:
+                    decrypted_stream.close()
+                    return True, sanitized, False, ""
         decrypted_stream.seek(0)
         return True, decrypted_stream, False, ""
 
@@ -1556,6 +1700,50 @@ def consume_document_stream_with_otp(
                     str(_("El documento ya no se encuentra disponible para su descarga.")),
                 )
 
+            # ENS op.acc.5: Verificar el OTP ANTES de revelar el estado del documento (anti-oráculo)
+            is_match = token.verify_otp_code(clean_otp)
+
+            if not is_match:
+                token.register_failed_attempt()
+                if token.failed_attempts >= 3:
+                    DocumentAccessLog.objects.create(
+                        document=document,
+                        email=token.email,
+                        action=DocumentAccessLog.Action.OTP_INVALIDO_BLOQUEADO,
+                        result=DocumentAccessLog.Result.DENIED,
+                        origin_uo=document.origin_uo,
+                        target_uo=document.target_uo,
+                        ip_address=client_ip,
+                        user_agent=user_agent,
+                    )
+                    return (
+                        False,
+                        None,
+                        "",
+                        str(
+                            _(
+                                "Ha superado el número máximo de intentos permitidos. El acceso ha sido bloqueado por seguridad."
+                            )
+                        ),
+                    )
+                DocumentAccessLog.objects.create(
+                    document=document,
+                    email=token.email,
+                    action=DocumentAccessLog.Action.OTP_INTENTO_FALLIDO,
+                    result=DocumentAccessLog.Result.FAILURE,
+                    origin_uo=document.origin_uo,
+                    target_uo=document.target_uo,
+                    ip_address=client_ip,
+                    user_agent=user_agent,
+                    details=f"Intento fallido #{token.failed_attempts} de verificación OTP.",
+                )
+                return (
+                    False,
+                    None,
+                    "",
+                    str(_("El código de verificación no es válido o ha expirado.")),
+                )
+
             if not document.is_consumed and document.is_expired():
                 check_and_expire_document(document, client_ip=client_ip, user_agent=user_agent)
                 token.is_used = True
@@ -1596,37 +1784,6 @@ def consume_document_stream_with_otp(
                             "Usted ya ha descargado este documento con anterioridad. Cada destinatario dispone de un único acceso."
                         )
                     ),
-                )
-
-            is_match = token.verify_otp_code(clean_otp)
-
-            if not is_match:
-                token.register_failed_attempt()
-                if token.failed_attempts >= 3:
-                    DocumentAccessLog.objects.create(
-                        document=document,
-                        email=token.email,
-                        action=DocumentAccessLog.Action.OTP_INVALIDO_BLOQUEADO,
-                        origin_uo=document.origin_uo,
-                        target_uo=document.target_uo,
-                        ip_address=client_ip,
-                        user_agent=user_agent,
-                    )
-                    return (
-                        False,
-                        None,
-                        "",
-                        str(
-                            _(
-                                "Ha superado el número máximo de intentos permitidos. El acceso ha sido bloqueado por seguridad."
-                            )
-                        ),
-                    )
-                return (
-                    False,
-                    None,
-                    "",
-                    str(_("El código de verificación no es válido o ha expirado.")),
                 )
 
             if not document.encrypted_file:
@@ -2214,13 +2371,10 @@ ROLE_PERMISSIONS_MAP: dict[str, list[str]] = {
         "view_encrypteddocument",
         "add_encrypteddocument",
         "change_encrypteddocument",
-        "view_documentaccesslog",
         "view_organizationalunit",
     ],
     UserUOMembership.Role.AUDITOR: [
         "view_encrypteddocument",
-        "add_encrypteddocument",
-        "change_encrypteddocument",
         "can_audit_download",
         "view_documentaccesslog",
         "view_organizationalunit",
@@ -2230,40 +2384,71 @@ ROLE_PERMISSIONS_MAP: dict[str, list[str]] = {
         "view_encrypteddocument",
         "add_encrypteddocument",
         "change_encrypteddocument",
-        "delete_encrypteddocument",
         "can_audit_download",
         "view_documentaccesslog",
-        "delete_documentaccesslog",
         "view_accessverificationtoken",
-        "delete_accessverificationtoken",
         "view_organizationalunit",
         "change_organizationalunit",
     ],
 }
 
 
+def revoke_user_sessions(user: Any) -> int:
+    """
+    Revoca inmediatamente la sesión activa registrada en UserProfile y cualquier sesión
+    Django asociada al usuario (ENS op.acc.4 — revocación efectiva en cambios de privilegios).
+    """
+    if not user or not getattr(user, "pk", None):
+        return 0
+    from django.contrib.sessions.models import Session
+
+    profile = get_or_create_user_profile(user)
+    revoked = 0
+    if profile.current_session_key:
+        deleted, _ = Session.objects.filter(session_key=profile.current_session_key).delete()
+        revoked += deleted
+        profile.current_session_key = ""
+        profile.save(update_fields=["current_session_key", "updated_at"])
+
+    target_uid = str(user.pk)
+    keys_to_delete: list[str] = []
+    for sess in Session.objects.filter(expire_date__gte=timezone.now()).iterator(chunk_size=500):
+        try:
+            data = sess.get_decoded()
+            if str(data.get("_auth_user_id", "")) == target_uid:
+                keys_to_delete.append(sess.session_key)
+        except Exception:
+            continue
+    if keys_to_delete:
+        deleted, _ = Session.objects.filter(session_key__in=keys_to_delete).delete()
+        revoked += deleted
+    return revoked
+
+
 def sync_user_role_permissions(user: Any, role: str | None = None) -> list[str]:
     """
-    Sincroniza y asigna los permisos y grupos de Django nativos correspondientes
-    a las membresías activas del usuario en Unidades Organizativas (OPERATOR, AUDITOR, ADMIN).
-    Garantiza que el usuario tenga acceso a las secciones del panel administrativo según su rol.
+    Sincroniza y reemplaza (revoca permisos previos obsoletos — ENS op.acc.4) los grupos y
+    permisos de Django correspondientes a las membresías activas del usuario en UOs activas.
     """
     if not user or is_global_admin(user):
         return []
 
     from django.contrib.auth.models import Group, Permission
 
-    user_roles = set()
+    user_roles: set[str] = set()
     if role:
         user_roles.add(role)
-    memberships = UserUOMembership.objects.filter(user=user, is_active=True)
+    memberships = UserUOMembership.objects.filter(
+        user=user, is_active=True, uo__is_active=True
+    )
     for m in memberships:
         user_roles.add(m.role)
 
     if not user_roles:
         user_roles.add(UserUOMembership.Role.OPERATOR)
 
-    assigned_codenames = set()
+    assigned_codenames: set[str] = set()
+    target_groups: list[Any] = []
     for r in user_roles:
         group_name = f"Arcamitte_{r}"
         group, _ = Group.objects.get_or_create(name=group_name)
@@ -2276,17 +2461,31 @@ def sync_user_role_permissions(user: Any, role: str | None = None) -> list[str]:
             )
         )
         group.permissions.set(group_permissions)
-        user.groups.add(group)
+        target_groups.append(group)
         assigned_codenames.update(role_perms)
 
-    # Asignar permisos directos en el usuario para resolución garantizada en sesión
+    managed_group_names = {f"Arcamitte_{r}" for r in UserUOMembership.Role.values}
+    stale_groups = user.groups.filter(name__in=managed_group_names).exclude(
+        pk__in=[g.pk for g in target_groups]
+    )
+    if stale_groups.exists():
+        user.groups.remove(*stale_groups)
+    if target_groups:
+        user.groups.add(*target_groups)
+
     direct_permissions = list(
         Permission.objects.filter(
             content_type__app_label="arcamitte",
             codename__in=assigned_codenames,
         )
     )
-    user.user_permissions.add(*direct_permissions)
+    stale_direct = user.user_permissions.filter(content_type__app_label="arcamitte").exclude(
+        pk__in=[p.pk for p in direct_permissions]
+    )
+    if stale_direct.exists():
+        user.user_permissions.remove(*stale_direct)
+    if direct_permissions:
+        user.user_permissions.add(*direct_permissions)
 
     return list(assigned_codenames)
 
@@ -2332,6 +2531,15 @@ def process_batch_import_json(data: Any) -> tuple[int, int, list[str]]:
     if not isinstance(uo_list, list) or not isinstance(user_list, list):
         raise ValidationError(
             _("'organizational_units' y 'users' deben ser listas JSON.")
+        )
+
+    max_batch_items = 500
+    if len(uo_list) > max_batch_items or len(user_list) > max_batch_items:
+        raise ValidationError(
+            _(
+                "La carga masiva excede el límite de seguridad de %(max_items)d registros por bloque."
+            )
+            % {"max_items": max_batch_items}
         )
 
     uos_processed = 0
@@ -2487,9 +2695,17 @@ def process_batch_import_json(data: Any) -> tuple[int, int, list[str]]:
                 )
                 target_memberships.append((target_uo, role))
 
-            # Desacoplamiento total de Django Admin:
-            # Los privilegios se gestionan exclusivamente mediante is_global_admin y roles UO
-            user = User.objects.filter(username=username).first()
+            # Desacoplamiento total de Django Admin y unicidad case-insensitive (ENS op.acc.1)
+            user = User.objects.filter(username__iexact=username).first()
+            if (
+                User.objects.filter(email__iexact=clean_email)
+                .exclude(pk=user.pk if user else None)
+                .exists()
+            ):
+                raise ValidationError(
+                    _("El correo '%(email)s' ya pertenece a otra cuenta en el sistema.")
+                    % {"email": clean_email}
+                )
             user_created = False
             must_change = False
             password_to_record = None
@@ -2629,43 +2845,63 @@ def generate_secure_temporary_password(length: int = 14) -> str:
 
 
 def reset_user_password_and_notify(
-    user: Any, requested_by: Any = None
+    user: Any,
+    requested_by: Any = None,
+    client_ip: str | None = None,
+    user_agent: str = "",
 ) -> tuple[bool, str]:
     """
-    Restablece la contraseña de un usuario a una clave temporal generada aleatoriamente,
-    activa la exigencia de cambio en el primer acceso (must_change_password = True)
-    y remite la credencial temporal a la dirección de correo del usuario.
+    Inicia un restablecimiento seguro de contraseña SIN transmitir contraseñas en texto
+    claro por correo electrónico (ENS mp.s.1 / op.acc.6 / op.acc.4):
+    - Invalida la contraseña actual y revoca sesiones activas del usuario.
+    - Activa must_change_password = True.
+    - Remite exclusivamente un enlace firmado de un solo uso con caducidad corta (30 min).
+    - Registra la acción en DocumentAccessLog.
     """
+    from django.contrib.auth.tokens import default_token_generator
+    from django.utils.encoding import force_bytes
+    from django.utils.http import urlsafe_base64_encode
+
     if not user or not getattr(user, "is_active", False):
         return False, str(_("El usuario no existe o se encuentra inactivo."))
 
     if not getattr(user, "email", None):
         return False, str(_("El usuario no tiene una dirección de correo configurada."))
 
-    temp_password = generate_secure_temporary_password(length=14)
-    try:
-        validate_password(temp_password, user=user)
-    except ValidationError:
-        pass
-    user.set_password(temp_password)
+    invalidation_pwd = generate_secure_temporary_password(length=24)
+    user.set_password(invalidation_pwd)
     user.save(update_fields=["password"])
+    revoke_user_sessions(user)
 
     profile = get_or_create_user_profile(user)
     profile.must_change_password = True
     profile.save(update_fields=["must_change_password", "updated_at"])
 
-    subject = str(_("[Arcamitte] Credenciales de acceso temporal y cambio obligatorio"))
+    uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+    token = default_token_generator.make_token(user)
+    base_url = getattr(settings, "ARCAMITTE_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+    try:
+        reset_path = reverse(
+            "dashboard:password_reset_confirm",
+            kwargs={"uidb64": uidb64, "token": token},
+        )
+    except Exception:
+        reset_path = f"/dashboard/recuperar-clave/{uidb64}/{token}/"
+    reset_url = f"{base_url}{reset_path}"
+    timeout_minutes = max(1, int(getattr(settings, "PASSWORD_RESET_TIMEOUT", 1800)) // 60)
+
+    subject = str(_("[Arcamitte] Enlace seguro de restablecimiento de contraseña"))
     full_name = user.get_full_name() or user.username
     message = (
         f"Estimado/a {full_name},\n\n"
-        f"Se ha generado una clave de acceso temporal para su cuenta en la plataforma Arcamitte.\n\n"
-        f"DATOS DE ACCESO TEMPORAL:\n"
+        f"Un administrador o solicitud de recuperación ha iniciado el restablecimiento seguro "
+        f"de su contraseña en la plataforma Arcamitte.\n\n"
+        f"Por motivos de seguridad (ENS Nivel ALTO), nunca se envían contraseñas en texto claro "
+        f"por correo electrónico. Sus sesiones previas han sido cerradas automáticamente.\n\n"
         f"• Usuario: {user.username}\n"
-        f"• Contraseña temporal: {temp_password}\n\n"
-        f"INSTRUCCIONES DE SEGURIDAD:\n"
-        f"1. Inicie sesión en la plataforma utilizando estas credenciales temporales.\n"
-        f"2. El sistema le exigirá de forma obligatoria establecer una nueva contraseña personal y segura en su primer acceso.\n"
-        f"3. Esta clave temporal no debe ser compartida con terceros.\n\n"
+        f"• Enlace de restablecimiento (un solo uso, válido {timeout_minutes} minutos):\n"
+        f"  {reset_url}\n\n"
+        f"Si usted no solicitó este cambio, contacte inmediatamente con el Responsable de Seguridad.\n\n"
         f"Atentamente,\n"
         f"Seguridad y Gobernanza de Acceso - Arcamitte"
     )
@@ -2682,20 +2918,35 @@ def reset_user_password_and_notify(
         if requested_by
         else "Autoservicio"
     )
+    record_audit_log(
+        action=DocumentAccessLog.Action.PASSWORD_RESETEADO,
+        email=user.email or user.username,
+        ip=client_ip,
+        user_agent=user_agent,
+        actor_username=req_info,
+        details={
+            "usuario_afectado": user.username,
+            "solicitado_por": req_info,
+            "metodo": "enlace_firmado_un_solo_uso",
+            "caducidad_minutos": timeout_minutes,
+        },
+    )
     logger.info(
-        f"[ARCAMITTE SECURITY] Reseteo de contraseña ejecutado para usuario '{user.username}' por '{req_info}'."
+        "[ARCAMITTE SECURITY] Enlace de restablecimiento seguro emitido para usuario pk=%s por '%s'.",
+        user.pk,
+        req_info,
     )
     return True, str(
         _(
-            "Se ha restablecido la contraseña y se ha remitido la clave temporal al correo del usuario."
+            "Se han revocado las sesiones activas y se ha remitido un enlace seguro de restablecimiento de un solo uso al correo del usuario."
         )
     )
 
 
 def is_uo_admin(user: Any, uo: OrganizationalUnit) -> bool:
     """
-    Verifica si el usuario dispone de privilegios de administración sobre la UO especificada.
-    Los superusuarios tienen privilegios sobre todas las UOs.
+    Verifica si el usuario dispone de privilegios de administración sobre la UO activa especificada.
+    Los administradores globales tienen privilegios sobre todas las UOs.
     """
     if not user or not user.is_authenticated:
         return False
@@ -2706,13 +2957,14 @@ def is_uo_admin(user: Any, uo: OrganizationalUnit) -> bool:
         uo=uo,
         role=UserUOMembership.Role.ADMIN,
         is_active=True,
+        uo__is_active=True,
     ).exists()
 
 
 def get_user_administered_uos(user: Any) -> Any:
     """
-    Retorna el conjunto de Unidades Organizativas donde el usuario tiene rol de Administrador.
-    Si es superusuario, retorna todas las UOs del sistema.
+    Retorna el conjunto de Unidades Organizativas activas donde el usuario tiene rol de Administrador.
+    Si es Administrador Global, retorna todas las UOs del sistema.
     """
     if not user or not user.is_authenticated:
         return OrganizationalUnit.objects.none()
@@ -2720,6 +2972,7 @@ def get_user_administered_uos(user: Any) -> Any:
         return OrganizationalUnit.objects.all().order_by("numeric_code")
     return (
         OrganizationalUnit.objects.filter(
+            is_active=True,
             memberships__user=user,
             memberships__role=UserUOMembership.Role.ADMIN,
             memberships__is_active=True,
@@ -2956,6 +3209,16 @@ def record_failed_login(username: str, client_ip: str | None = None) -> dict[str
             failed_count = profile.register_failed_login()
             result["attempts"] = failed_count
 
+            DocumentAccessLog.objects.create(
+                document=None,
+                email=user.email or user.username,
+                action=DocumentAccessLog.Action.LOGIN_FALLIDO,
+                result=DocumentAccessLog.Result.FAILURE,
+                actor_username=user.username,
+                details=f"Intento fallido #{failed_count} de autenticación para '{user.username}' desde IP {client_ip or 'desconocida'}.",
+                ip_address=client_ip,
+            )
+
             user_threshold = getattr(settings, "ARCAMITTE_USER_MAX_FAILED_LOGINS", 5)
             if failed_count >= user_threshold and not profile.is_locked:
                 lockout_min = getattr(
@@ -2964,11 +3227,12 @@ def record_failed_login(username: str, client_ip: str | None = None) -> dict[str
                 profile.lock_account(minutes=lockout_min)
                 result["user_locked"] = True
 
-                # Registrar vicisitud en auditoría
                 DocumentAccessLog.objects.create(
                     document=None,
                     email=user.email or user.username,
                     action=DocumentAccessLog.Action.BLOQUEO_USUARIO,
+                    result=DocumentAccessLog.Result.DENIED,
+                    actor_username=user.username,
                     details=(
                         f"Cuenta del usuario '{user.username}' bloqueada temporalmente ({lockout_min} min) "
                         f"tras {failed_count} intentos fallidos consecutivos desde IP {client_ip or 'desconocida'}."
@@ -2976,7 +3240,6 @@ def record_failed_login(username: str, client_ip: str | None = None) -> dict[str
                     ip_address=client_ip,
                 )
 
-                # Notificar al usuario afectado y al administrador
                 send_security_alert_user_locked(
                     user=user, client_ip=client_ip, lockout_minutes=lockout_min
                 )
@@ -3007,21 +3270,67 @@ def record_failed_login(username: str, client_ip: str | None = None) -> dict[str
                     ip=client_ip,
                 )
                 logger.warning(
-                    f"[ARCAMITTE SECURITY] Usuario {user.username} bloqueado por superar {failed_count} fallos."
+                    "[ARCAMITTE SECURITY] Usuario pk=%s bloqueado por superar %d fallos.",
+                    user.pk,
+                    failed_count,
                 )
+        else:
+            DocumentAccessLog.objects.create(
+                document=None,
+                email=clean_username[:254],
+                action=DocumentAccessLog.Action.LOGIN_FALLIDO,
+                result=DocumentAccessLog.Result.FAILURE,
+                actor_username=clean_username[:150],
+                details=f"Intento fallido de autenticación con identificador desconocido desde IP {client_ip or 'desconocida'}.",
+                ip_address=client_ip,
+            )
 
     return result
 
 
-def record_successful_login(user: Any, client_ip: str | None = None) -> None:
-    """Restablece los contadores de intentos fallidos tras un inicio de sesión exitoso."""
+def record_successful_login(
+    user: Any,
+    client_ip: str | None = None,
+    user_agent: str = "",
+) -> None:
+    """
+    Registra un inicio de sesión exitoso (ENS op.exp.8 / op.acc.6):
+    - Preserva la fecha de último acceso anterior y el número de fallos acumulados.
+    - Restablece los contadores de fallos y asienta LOGIN_EXITOSO en DocumentAccessLog.
+    """
     if not user or not user.is_authenticated:
         return
-    from arcamitte.models import get_or_create_user_profile
+    from arcamitte.models import DocumentAccessLog, get_or_create_user_profile
     from django.core.cache import cache
 
     profile = get_or_create_user_profile(user)
-    profile.reset_failed_logins()
+    prev_failed = int(profile.failed_login_attempts or 0)
+    prev_login = getattr(user, "last_login", None)
+
+    profile.previous_login_at = prev_login
+    profile.failed_attempts_since_last_login = prev_failed
+    profile.failed_login_attempts = 0
+    profile.locked_until = None
+    profile.save(
+        update_fields=[
+            "previous_login_at",
+            "failed_attempts_since_last_login",
+            "failed_login_attempts",
+            "locked_until",
+            "updated_at",
+        ]
+    )
+
+    DocumentAccessLog.objects.create(
+        document=None,
+        email=getattr(user, "email", "") or user.username,
+        action=DocumentAccessLog.Action.LOGIN_EXITOSO,
+        result=DocumentAccessLog.Result.SUCCESS,
+        actor_username=user.username,
+        details=f"Inicio de sesión exitoso de '{user.username}' desde IP {client_ip or 'desconocida'} (fallos previos: {prev_failed}).",
+        ip_address=client_ip,
+        user_agent=user_agent or None,
+    )
 
     if client_ip:
         cache.delete(f"arcamitte_ip_fails_{client_ip}")
@@ -3128,8 +3437,13 @@ def unban_ip(ip_address: str, operator: Any = None) -> bool:
     return True
 
 
-def unlock_user_account(user: Any, operator: Any = None) -> None:
-    """Desbloquea inmediatamente la cuenta de un usuario y registra la vicisitud."""
+def unlock_user_account(
+    user: Any,
+    operator: Any = None,
+    client_ip: str | None = None,
+    user_agent: str = "",
+) -> None:
+    """Desbloquea inmediatamente la cuenta de un usuario y registra la vicisitud con contexto forense."""
     from arcamitte.models import DocumentAccessLog, get_or_create_user_profile
 
     profile = get_or_create_user_profile(user)
@@ -3140,18 +3454,27 @@ def unlock_user_account(user: Any, operator: Any = None) -> None:
         document=None,
         email=admin_str,
         action=DocumentAccessLog.Action.BLOQUEO_USUARIO,
+        actor_username=admin_str,
+        ip_address=client_ip,
+        user_agent=user_agent or None,
         details=f"Cuenta del usuario '{user.username}' reactivada/desbloqueada manualmente por {admin_str}.",
     )
 
 
-def record_password_change(user: Any, raw_password: str) -> None:
+def record_password_change(
+    user: Any,
+    raw_password: str,
+    client_ip: str | None = None,
+    user_agent: str = "",
+) -> None:
     """
     Registra el cambio de contraseña:
     - Almacena el hash en PasswordHistory.
     - Poda entradas antiguas conservando sólo las últimas N según ARCAMITTE_PASSWORD_HISTORY_LIMIT.
     - Actualiza password_changed_at en UserProfile y restablece must_change_password.
+    - Asienta el evento PASSWORD_CAMBIADO en DocumentAccessLog (ENS op.exp.8 / op.acc.6).
     """
-    from arcamitte.models import PasswordHistory, get_or_create_user_profile
+    from arcamitte.models import DocumentAccessLog, PasswordHistory, get_or_create_user_profile
     from django.contrib.auth.hashers import make_password
 
     profile = get_or_create_user_profile(user)
@@ -3175,23 +3498,32 @@ def record_password_change(user: Any, raw_password: str) -> None:
     if old_ids:
         PasswordHistory.objects.filter(id__in=old_ids).delete()
 
+    DocumentAccessLog.objects.create(
+        document=None,
+        email=getattr(user, "email", "") or user.username,
+        action=DocumentAccessLog.Action.PASSWORD_CAMBIADO,
+        actor_username=user.username,
+        ip_address=client_ip,
+        user_agent=user_agent or None,
+        details=f"Contraseña actualizada satisfactoriamente para '{user.username}'.",
+    )
+
 
 def verify_audit_log_chain() -> dict[str, Any]:
     """
     Audita la integridad criptográfica de la cadena completa de logs de acceso (Hash Chaining).
-    Itera en streaming (chunk_size=1000) para evitar agotamiento de RAM y verifica desde
-    el bloque génesis ('0' * 64) que:
-    1. El 'previous_hash' coincide exactamente con el 'log_hash' del bloque anterior (o génesis).
-    2. El 'log_hash' recalculado sobre el payload coincide exactamente con el guardado en BD.
-    Si se detecta manipulación, inserción, borrado o truncamiento de cabecera,
-    identifica el ID del registro corrompido.
+    Itera en streaming (chunk_size=1000) y verifica:
+    1. 'previous_hash' == 'log_hash' del bloque anterior (o génesis '0' * 64).
+    2. 'log_hash' coincide con el hash canónico v2 (o heredado v1 para registros previos).
+    3. La cabeza final coincide exactamente con AuditChainHead(pk=1) para detectar truncamiento de cola (ENS op.exp.10).
     """
-    from arcamitte.models import DocumentAccessLog
+    from arcamitte.models import AuditChainHead, DocumentAccessLog
 
     logs_qs = DocumentAccessLog.objects.select_related("document").order_by("id")
     expected_prev = "0" * 64
     total_verified = 0
     head_hash = expected_prev
+    last_seen_id = 0
 
     for log in logs_qs.iterator(chunk_size=1000):
         if log.previous_hash != expected_prev:
@@ -3211,11 +3543,12 @@ def verify_audit_log_chain() -> dict[str, Any]:
                 "error": err_msg,
             }
 
-        recalculated = log.calculate_payload_hash(expected_prev)
-        if log.log_hash != recalculated:
+        recalculated_v2 = log.calculate_payload_hash(expected_prev)
+        recalculated_v1 = log.calculate_legacy_v1_payload_hash(expected_prev)
+        if log.log_hash not in (recalculated_v2, recalculated_v1):
             err_msg = (
                 f"Manipulación de datos en registro #{log.id}: log_hash '{log.log_hash[:12]}...' "
-                f"difiere del hash recalculado sobre el payload '{recalculated[:12]}...'."
+                f"difiere del hash recalculado sobre el payload '{recalculated_v2[:12]}...'."
             )
             dispatch_siem_event(
                 event_type="log_tamper",
@@ -3231,7 +3564,27 @@ def verify_audit_log_chain() -> dict[str, Any]:
 
         expected_prev = log.log_hash
         head_hash = log.log_hash
+        last_seen_id = log.id
         total_verified += 1
+
+    chain_head = AuditChainHead.objects.filter(pk=1).first()
+    if chain_head and (chain_head.last_log_id != last_seen_id or chain_head.last_hash != head_hash):
+        err_msg = (
+            f"Discrepancia en cabeza de cadena (posible truncamiento de cola): "
+            f"AuditChainHead registra #{chain_head.last_log_id} ({chain_head.last_hash[:12]}...), "
+            f"pero el último registro presente es #{last_seen_id} ({head_hash[:12]}...)."
+        )
+        dispatch_siem_event(
+            event_type="log_tamper",
+            details={"corrupted_log_id": last_seen_id, "error": err_msg},
+            actor="Auditor / Sistema",
+        )
+        return {
+            "is_valid": False,
+            "total_verified": total_verified,
+            "corrupted_log_id": last_seen_id,
+            "error": err_msg,
+        }
 
     return {
         "is_valid": True,
@@ -3358,9 +3711,29 @@ def create_certified_audit_export(
                 settings, "ARCAMITTE_RFC3161_TSA_URL", "https://timestamp.digicert.com"
             )
         except TimestampingError as ts_exc:
+            if not getattr(settings, "ARCAMITTE_RFC3161_FAIL_OPEN", False):
+                raise RuntimeError(
+                    f"Fallo obligatorio al obtener sello de tiempo RFC 3161 para exportación {receipt_code} (Fail-Closed ENS mp.info.4)."
+                ) from ts_exc
             logger.warning(
-                f"[RFC3161] Fallo al solicitar sello de tiempo para el recibo {receipt_code}: {ts_exc}"
+                "[RFC3161 FAIL-OPEN] Fallo al solicitar sello de tiempo para el recibo %s: %s",
+                receipt_code,
+                ts_exc,
             )
+
+    digital_signature = ""
+    signature_algorithm = ""
+    signing_key_fingerprint = ""
+    priv_key_path = str(getattr(settings, "ARCAMITTE_AUDIT_SIGNING_PRIVATE_KEY_PATH", "") or "").strip()
+    if priv_key_path:
+        from pathlib import Path
+        from arcamitte.crypto import sign_audit_payload
+
+        key_bytes = Path(priv_key_path).read_bytes()
+        signed_payload = f"{receipt_code}|{export_hash}|{count}".encode("utf-8")
+        digital_signature, signature_algorithm, signing_key_fingerprint = sign_audit_payload(
+            signed_payload, key_bytes
+        )
 
     receipt = AuditExportReceipt.objects.create(
         receipt_id=receipt_code,
@@ -3373,6 +3746,9 @@ def create_certified_audit_export(
         reason=safe_reason if reason else "",
         timestamp_token=timestamp_token_b64,
         timestamp_authority=tsa_authority,
+        digital_signature=digital_signature,
+        signature_algorithm=signature_algorithm,
+        signing_key_fingerprint=signing_key_fingerprint,
         created_at=timezone.now(),
     )
 
@@ -3462,19 +3838,55 @@ def verify_export_receipt(
                 "authority": receipt.timestamp_authority,
             }
         except Exception as ts_exc:
+            logger.warning("[RFC3161] Error verificando sello del recibo %s: %s", receipt.receipt_id, ts_exc)
             timestamp_verification = {
                 "has_timestamp": True,
                 "is_valid": False,
-                "message": f"Error verificando estructura del sello de tiempo: {ts_exc}",
+                "message": str(_("No se pudo verificar la estructura criptográfica del sello de tiempo.")),
                 "authority": receipt.timestamp_authority,
             }
+
+    signature_verification: dict[str, Any] = {"has_signature": bool(receipt.digital_signature)}
+    if receipt.digital_signature:
+        from pathlib import Path
+        from arcamitte.crypto import verify_audit_signature
+
+        pub_key_path = str(getattr(settings, "ARCAMITTE_AUDIT_SIGNING_PUBLIC_KEY_PATH", "") or "").strip()
+        if pub_key_path and Path(pub_key_path).is_file():
+            signed_payload = f"{receipt.receipt_id}|{receipt.export_hash}|{receipt.records_count}".encode("utf-8")
+            sig_ok = verify_audit_signature(
+                signed_payload,
+                receipt.digital_signature,
+                Path(pub_key_path).read_bytes(),
+                expected_fingerprint=receipt.signing_key_fingerprint,
+            )
+            signature_verification.update(
+                {
+                    "is_valid": sig_ok,
+                    "algorithm": receipt.signature_algorithm,
+                    "fingerprint": receipt.signing_key_fingerprint,
+                }
+            )
+        else:
+            signature_verification.update(
+                {
+                    "is_valid": False,
+                    "algorithm": receipt.signature_algorithm,
+                    "message": str(_("Clave pública de verificación no configurada (ARCAMITTE_AUDIT_SIGNING_PUBLIC_KEY_PATH).")),
+                }
+            )
 
     ts_ok = (
         True
         if not timestamp_verification.get("has_timestamp")
         else bool(timestamp_verification.get("is_valid"))
     )
-    overall_valid = (True if hash_match is None else bool(hash_match)) and ts_ok
+    sig_verified_ok = (
+        True
+        if not signature_verification.get("has_signature")
+        else bool(signature_verification.get("is_valid"))
+    )
+    overall_valid = (True if hash_match is None else bool(hash_match)) and ts_ok and sig_verified_ok
 
     return {
         "found": True,
@@ -3489,6 +3901,7 @@ def verify_export_receipt(
         "records_count": receipt.records_count,
         "reason": receipt.reason,
         "timestamp_verification": timestamp_verification,
+        "signature_verification": signature_verification,
     }
 
 
@@ -3617,18 +4030,19 @@ def rotate_master_keys(
     require_in_keyring: bool = False,
 ) -> dict[str, Any]:
     """
-    Ejecuta el recifrado atómico por lotes ordenados de todas las claves de datos (DEK)
-    y secretos TOTP en base de datos con una nueva clave maestra Fernet primaria
-    (NIST SP 800-57 Part 1 Rev. 5 / ENS op.sec.4).
+    Ejecuta el recifrado atómico por lotes ordenados de todas las claves de datos (DEK),
+    secretos TOTP y trabajos pendientes del Outbox con una nueva clave maestra primaria
+    en AES-256-GCM (NIST SP 800-57 Part 1 Rev. 5 / CCN-STIC-807 / ENS op.exp.11).
     """
-    from arcamitte.models import DocumentAccessLog, EncryptedDocument, UserProfile
+    from arcamitte.crypto import ArcamitteKeyring
+    from arcamitte.models import DocumentAccessLog, EncryptedDocument, OutboundJob, UserProfile
 
     clean_key = new_primary_key.strip()
     try:
         Fernet(clean_key.encode("utf-8"))
     except Exception as exc:
         raise ValidationError(
-            f"La clave maestra proporcionada no es una clave Fernet válida: {exc}"
+            f"La clave maestra proporcionada no es una clave maestra válida de 32 bytes base64: {exc}"
         ) from None
 
     existing_keys = list(
@@ -3641,12 +4055,13 @@ def rotate_master_keys(
         )
 
     all_keys = [clean_key] + [k for k in existing_keys if k != clean_key]
-    rotation_engine = MultiFernet(
-        [Fernet(k.encode("utf-8") if isinstance(k, str) else k) for k in all_keys]
+    rotation_engine = ArcamitteKeyring(
+        [k.decode("utf-8") if isinstance(k, bytes) else str(k) for k in all_keys]
     )
 
     rotated_docs_count = 0
     rotated_profiles_count = 0
+    rotated_outbox_count = 0
     batch_size = 200
 
     # 1. Recifrado por lotes deterministas (ordenados por PK para evitar deadlocks)
@@ -3699,8 +4114,31 @@ def rotate_master_keys(
                 UserProfile.objects.bulk_update(profiles, ["totp_secret", "updated_at"])
                 rotated_profiles_count += len(profiles)
 
+    # 3. Recifrado por lotes de trabajos Outbox pendientes con carga cifrada (ENS op.exp.11)
+    outbox_ids = list(
+        OutboundJob.objects.exclude(encrypted_payload="")
+        .order_by("id")
+        .values_list("id", flat=True)
+    )
+    for start in range(0, len(outbox_ids), batch_size):
+        chunk_ids = outbox_ids[start : start + batch_size]
+        with transaction.atomic():
+            jobs = list(
+                OutboundJob.objects.select_for_update(of=("self",))
+                .filter(pk__in=chunk_ids)
+                .exclude(encrypted_payload="")
+                .order_by("id")
+            )
+            for job in jobs:
+                job.encrypted_payload = rotation_engine.rotate(
+                    job.encrypted_payload.encode("utf-8")
+                ).decode("utf-8")
+            if jobs:
+                OutboundJob.objects.bulk_update(jobs, ["encrypted_payload"])
+                rotated_outbox_count += len(jobs)
+
     operator_email = getattr(operator, "email", "") or getattr(
-        operator, "username", "Sistema"
+        operator, "username", str(operator or "Sistema")
     )
     key_fingerprint = hashlib.sha256(clean_key.encode("utf-8")).hexdigest()[:16]
 
@@ -3708,9 +4146,11 @@ def rotate_master_keys(
         document=None,
         email=operator_email,
         action=DocumentAccessLog.Action.ROTACION_CLAVE_MAESTRA,
+        actor_username=getattr(operator, "username", str(operator or "Sistema")),
         details=(
-            f"Rotación de clave maestra completada exitosamente. "
+            f"Rotación de clave maestra (AES-256-GCM ARCA_KEK_V2) completada exitosamente. "
             f"Documentos recifrados: {rotated_docs_count}. Perfiles TOTP recifrados: {rotated_profiles_count}. "
+            f"Trabajos Outbox recifrados: {rotated_outbox_count}. "
             f"Huella nueva clave maestra (SHA-256): {key_fingerprint}..."
         ),
         ip_address=client_ip,
@@ -3721,6 +4161,7 @@ def rotate_master_keys(
         details={
             "rotated_documents": rotated_docs_count,
             "rotated_profiles": rotated_profiles_count,
+            "rotated_outbox_jobs": rotated_outbox_count,
             "new_key_fingerprint": key_fingerprint,
         },
         actor=operator_email,
@@ -3731,21 +4172,23 @@ def rotate_master_keys(
         "status": "success",
         "rotated_documents": rotated_docs_count,
         "rotated_profiles": rotated_profiles_count,
+        "rotated_outbox_jobs": rotated_outbox_count,
         "new_key_fingerprint": key_fingerprint,
     }
 
 
 def is_totp_mandatory_for_user(user: Any) -> bool:
     """
-    Determina si el 2FA es estrictamente obligatorio por política/rol (ignorando
-    si el usuario lo activó voluntariamente). Utilizado para decidir si un usuario
-    puede desactivar su 2FA voluntario.
+    Determina si el 2FA es estrictamente obligatorio por política/rol (ENS op.acc.6 Categoría ALTA):
+    - Siempre obligatorio para Administradores Globales, Auditores Globales y Admins de UO.
+    - Por defecto obligatorio también para Auditores, Operadores y usuarios sin UO (PlatformSecurityPolicy).
     """
     if not user or not user.is_authenticated:
         return False
 
     from arcamitte.permissions import (
         is_global_admin,
+        is_global_auditor,
         is_uo_admin,
         is_uo_auditor,
         is_uo_operator,
@@ -3758,11 +4201,12 @@ def is_totp_mandatory_for_user(user: Any) -> bool:
             getattr(user, "is_staff", False)
             or getattr(user, "is_superuser", False)
             or is_global_admin(user)
+            or is_global_auditor(user)
             or is_uo_admin(user)
         ):
             return True
 
-    if is_global_admin(user) or is_uo_admin(user):
+    if is_global_admin(user) or is_global_auditor(user) or is_uo_admin(user):
         return True
 
     if profile and getattr(profile, "is_mfa_enforced", False):
@@ -3772,12 +4216,15 @@ def is_totp_mandatory_for_user(user: Any) -> bool:
         from arcamitte.models import PlatformSecurityPolicy
 
         policy = PlatformSecurityPolicy.get_solo()
-        if policy.mfa_enforced_for_auditors and is_uo_auditor(user):
+        has_auditor = is_uo_auditor(user)
+        has_operator = is_uo_operator(user)
+        if has_auditor and policy.mfa_enforced_for_auditors:
             return True
-        if policy.mfa_enforced_for_operators and is_uo_operator(user):
+        if has_operator and policy.mfa_enforced_for_operators:
+            return True
+        if not has_auditor and not has_operator and getattr(policy, "mfa_enforced_for_all_users", True):
             return True
     except Exception as exc:
-        # Fail-closed en seguridad: si no se puede leer la directiva, exigir 2FA
         logger.error(
             "[ARCAMITTE SECURITY] Error al leer PlatformSecurityPolicy; aplicando fail-closed MFA: %s",
             exc,

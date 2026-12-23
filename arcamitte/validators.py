@@ -106,6 +106,8 @@ def normalize_and_validate_email_list(
         item_str = str(item).strip()
         if not item_str:
             return
+        if len(item_str) > 65536:
+            raise ValidationError("La lista de destinatarios excede el tamaño máximo seguro permitido.")
 
         # Detección de cadenas que representen listas JSON o literales Python
         if (item_str.startswith("[") and item_str.endswith("]")) or (
@@ -116,7 +118,7 @@ def normalize_and_validate_email_list(
                 if isinstance(parsed, (list, tuple)):
                     extract_candidates(parsed)
                     return
-            except (json.JSONDecodeError, ValueError, TypeError):
+            except (json.JSONDecodeError, ValueError, TypeError, RecursionError):
                 logger.debug(
                     "Cadena de entrada no es un array JSON válido, continuando análisis sintáctico."
                 )
@@ -126,7 +128,7 @@ def normalize_and_validate_email_list(
                 if isinstance(parsed, (list, tuple, set)):
                     extract_candidates(parsed)
                     return
-            except (ValueError, SyntaxError, MemoryError, TypeError):
+            except (ValueError, SyntaxError, MemoryError, TypeError, RecursionError):
                 logger.debug(
                     "Cadena de entrada no es un literal Python evaluable de forma segura."
                 )
@@ -213,11 +215,30 @@ def validate_document_file(file_obj: Any) -> None:
         raise ValidationError("El archivo es demasiado pequeño o está corrupto.")
 
     # 4. Verificación de firmas binarias según extensión
+    block_active_content = bool(getattr(settings, "ARCAMITTE_BLOCK_ACTIVE_CONTENT", True))
     if ext == ".pdf":
         if not header.startswith(MAGIC_PDF):
             raise ValidationError(
                 "Firma de archivo PDF inválida. El archivo no corresponde a un documento PDF legítimo."
             )
+        if block_active_content:
+            file_obj.seek(0)
+            scanned = 0
+            overlap = b""
+            forbidden_pdf_tokens = (b"/JavaScript", b"/JS ", b"/JS(", b"/JS<", b"/Launch", b"/RichMedia")
+            while scanned < max_file_size:
+                chunk = file_obj.read(65536)
+                if not chunk:
+                    break
+                scanned += len(chunk)
+                window = overlap + chunk
+                for token in forbidden_pdf_tokens:
+                    if token in window:
+                        raise ValidationError(
+                            "El documento PDF contiene código activo o acciones embebidas no permitidas (ENS op.exp.6)."
+                        )
+                overlap = window[-32:]
+            file_obj.seek(0)
 
     elif ext in {".doc", ".xls", ".ppt"}:
         if not header.startswith(MAGIC_OLE2):
@@ -262,6 +283,29 @@ def validate_document_file(file_obj: Any) -> None:
                     )
 
                 filenames = [entry.filename for entry in entries]
+
+                actual_uncompressed = 0
+                for entry in entries:
+                    lower_name = entry.filename.lower()
+                    if block_active_content and (
+                        "vbaproject.bin" in lower_name
+                        or "/macrosheets/" in lower_name
+                        or lower_name.startswith("basic/")
+                        or "/scripts/" in lower_name
+                    ):
+                        raise ValidationError(
+                            "El documento contiene macros o scripts embebidos bloqueados por política de seguridad (ENS op.exp.6)."
+                        )
+                    with zf.open(entry, "r") as member_stream:
+                        while True:
+                            piece = member_stream.read(65536)
+                            if not piece:
+                                break
+                            actual_uncompressed += len(piece)
+                            if actual_uncompressed > MAX_UNCOMPRESSED_ZIP_SIZE:
+                                raise ValidationError(
+                                    "El tamaño real descomprimido del documento excede los límites de seguridad (Anti-Zip Bomb)."
+                                )
 
                 # Validación estructural específica
                 if ext in {".odt", ".ods", ".odp", ".odg"}:
@@ -308,7 +352,7 @@ def validate_document_file(file_obj: Any) -> None:
 class CorporatePasswordComplexityValidator:
     """
     Validador de complejidad corporativa para contraseñas de usuarios en Arcamitte
-    (NIST SP 800-63B / ENS op.acc.5 / OWASP A07:2021).
+    (NIST SP 800-63B / ENS op.acc.6 / OWASP A07:2021).
     Exige longitud mínima (por defecto 12 caracteres), mayúsculas, minúsculas,
     dígitos y caracteres especiales.
     """
@@ -375,7 +419,7 @@ class CorporatePasswordComplexityValidator:
 class PasswordHistoryValidator:
     """
     Validador corporativo que impide la reutilización de las últimas N contraseñas previas
-    (NIST SP 800-63B / ENS op.acc.5).
+    (NIST SP 800-63B / ENS op.acc.6).
     """
 
     def __init__(self, history_limit: int = 5) -> None:

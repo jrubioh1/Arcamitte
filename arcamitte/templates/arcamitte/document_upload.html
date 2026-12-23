@@ -144,7 +144,19 @@
 						<label for="id_description" class="form-label fw-semibold">
 							{% trans "Descripción / Asunto del Trámite" %}
 						</label>
-						<textarea id="id_description" name="description" class="form-control" rows="2" placeholder="{% trans 'Documento confidencial tramitado a través de Arcamitte...' %}">{{ description_val }}</textarea>
+						<textarea id="id_description" name="description" class="form-control" rows="2" maxlength="2000" placeholder="{% trans 'Documento confidencial tramitado a través de Arcamitte...' %}">{{ description_val }}</textarea>
+					</div>
+
+					<div class="mb-3">
+						<label for="id_classification" class="form-label fw-semibold">
+							{% trans "Calificación de la Información (ENS mp.info.2)" %}
+						</label>
+						<select id="id_classification" name="classification" class="form-select">
+							{% for val, label in classification_choices %}
+								<option value="{{ val }}" {% if selected_classification == val %}selected{% endif %}>{{ label }}</option>
+							{% endfor %}
+						</select>
+						<div class="form-text small text-muted">{% trans "Los documentos calificados como Restringido aplican obligatoriamente política de primer acceso." %}</div>
 					</div>
 
 					<div class="row">

@@ -43,18 +43,19 @@ class _NoRedirectOpener(urllib.request.HTTPRedirectHandler):
 
 
 def _send_siem_payload(payload_data: dict[str, Any]) -> None:
-    webhook_url = str(payload_data.get("webhook_url") or "").strip()
-    webhook_token = str(payload_data.get("webhook_token") or "").strip()
-    body_obj = payload_data.get("body") or {}
+    from arcamitte.utils import build_hardened_ssl_context, validate_outbound_https_url
 
-    parsed = urllib.parse.urlparse(webhook_url)
-    allowed_schemes = (
-        ("http", "https") if getattr(settings, "DEBUG", False) else ("https",)
+    webhook_url = validate_outbound_https_url(
+        str(payload_data.get("webhook_url") or ""),
+        service_name="webhook SIEM",
     )
-    if parsed.scheme not in allowed_schemes or not parsed.netloc:
-        raise ValueError(
-            "La URL del webhook SIEM debe usar HTTPS en producción (o HTTP solo en DEBUG)."
-        )
+    # Leer el secreto SIEM desde settings en tiempo de despacho (evita persistirlo en BD/DLQ — ENS op.exp.10)
+    webhook_token = str(
+        payload_data.get("webhook_token")
+        or getattr(settings, "ARCAMITTE_SIEM_WEBHOOK_TOKEN", "")
+        or ""
+    ).strip()
+    body_obj = payload_data.get("body") or {}
 
     raw_body = json.dumps(body_obj, ensure_ascii=False).encode("utf-8")
     headers = {
@@ -70,7 +71,11 @@ def _send_siem_payload(payload_data: dict[str, Any]) -> None:
         headers=headers,
         method="POST",
     )
-    opener = urllib.request.build_opener(_NoRedirectOpener())
+    ca_bundle = str(getattr(settings, "ARCAMITTE_SIEM_CA_BUNDLE", "") or "").strip()
+    ssl_ctx = build_hardened_ssl_context(ca_bundle=ca_bundle)
+    opener = urllib.request.build_opener(
+        _NoRedirectOpener(), urllib.request.HTTPSHandler(context=ssl_ctx)
+    )
     with opener.open(req, timeout=5) as resp:  # noqa: S310  # nosec B310
         status_code = getattr(resp, "status", 200)
         if status_code >= 400:
@@ -143,13 +148,26 @@ def process_outbox_job(job: OutboundJob) -> bool:
         job.last_error = str(exc)[:1000]
         if next_attempt_num >= job.max_attempts:
             job.status = OutboundJob.Status.FAILED
+            # ENS op.exp.10 / mp.info.1: Purgar payload sensible (OTPs/PII) al mover definitivamente a DLQ
+            job.encrypted_payload = ""
             logger.error(
-                "[OUTBOX] Trabajo #%s (%s) movido a DLQ tras %d intentos: %s",
+                "[OUTBOX] Trabajo #%s (%s) movido a DLQ tras %d intentos (payload purgado): %s",
                 job.pk,
                 job.job_type,
                 next_attempt_num,
                 exc,
             )
+            if job.job_type != OutboundJob.JobType.SIEM_WEBHOOK:
+                try:
+                    from arcamitte.services import dispatch_siem_event
+
+                    dispatch_siem_event(
+                        event_type="outbox_dlq",
+                        details={"job_id": job.pk, "job_type": job.job_type, "attempts": next_attempt_num},
+                        actor="outbox_worker",
+                    )
+                except Exception:
+                    logger.debug("No se pudo emitir alerta SIEM de DLQ.", exc_info=True)
         else:
             delay_seconds = min(300, (2**next_attempt_num) * 5)
             job.status = OutboundJob.Status.PENDING
@@ -168,6 +186,7 @@ def process_outbox_job(job: OutboundJob) -> bool:
             update_fields=[
                 "attempts",
                 "status",
+                "encrypted_payload",
                 "next_attempt_at",
                 "locked_at",
                 "last_error",
@@ -236,7 +255,7 @@ def enqueue_siem_job(
     webhook_token: str,
     body: dict[str, Any],
 ) -> OutboundJob:
-    """Registra un evento SIEM cifrado con prioridad LOW en OutboundJob."""
+    """Registra un evento SIEM cifrado con prioridad LOW en OutboundJob (sin persistir el secreto Bearer en BD)."""
     max_attempts = max(1, int(getattr(settings, "ARCAMITTE_OUTBOX_MAX_ATTEMPTS", 5)))
     job = OutboundJob(
         job_type=OutboundJob.JobType.SIEM_WEBHOOK,
@@ -244,18 +263,29 @@ def enqueue_siem_job(
         status=OutboundJob.Status.PENDING,
         max_attempts=max_attempts,
     )
-    job.set_payload(
-        {
-            "webhook_url": webhook_url,
-            "webhook_token": webhook_token,
-            "body": body,
-        }
-    )
+    # Solo persistimos la URL y el cuerpo; el token Bearer se lee desde settings en el momento del envío.
+    payload_obj: dict[str, Any] = {
+        "webhook_url": webhook_url,
+        "body": body,
+    }
+    if webhook_token and webhook_token != getattr(settings, "ARCAMITTE_SIEM_WEBHOOK_TOKEN", ""):
+        payload_obj["webhook_token"] = webhook_token
+    job.set_payload(payload_obj)
     job.save()
 
     if bool(getattr(settings, "ARCAMITTE_OUTBOX_IMMEDIATE_DELIVERY", False)):
         process_outbox_job(job)
     return job
+
+
+def purge_old_outbox_jobs(days: int = 30) -> int:
+    """Purga trabajos Outbox completados (SENT/FAILED) con antigüedad superior a N días (ENS mp.info.1)."""
+    cutoff = timezone.now() - datetime.timedelta(days=max(1, days))
+    deleted_count, _ = OutboundJob.objects.filter(
+        status__in=[OutboundJob.Status.SENT, OutboundJob.Status.FAILED],
+        created_at__lt=cutoff,
+    ).delete()
+    return deleted_count
 
 
 def drain_outbox_batch(batch_size: int = 25) -> tuple[int, int]:

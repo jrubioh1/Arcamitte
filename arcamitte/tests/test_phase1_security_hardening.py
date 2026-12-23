@@ -310,8 +310,17 @@ class Phase1SecurityHardeningTestCase(TestCase):
     # 4. Audit Chain Head y detección de truncamiento de cabecera
     # ------------------------------------------------------------------
     def test_audit_chain_head_and_head_truncation_detection(self) -> None:
-        """AuditChainHead sincroniza inserciones y verify_audit_log_chain detecta borrado del génesis."""
-        DocumentAccessLog.objects.all().delete()
+        """AuditChainHead sincroniza inserciones, el ORM bloquea delete() y verify_audit_log_chain detecta borrado SQL directo."""
+        from django.core.exceptions import PermissionDenied
+        from django.db import connection
+
+        # El ORM bloquea explícitamente el borrado masivo de logs (ENS op.exp.10)
+        with self.assertRaises(PermissionDenied):
+            DocumentAccessLog.objects.all().delete()
+
+        # Limpiar por SQL directo solo para arrancar la prueba con una cadena limpia
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM arcamitte_documentaccesslog")
         AuditChainHead.objects.all().delete()
 
         log1 = DocumentAccessLog.objects.create(
@@ -331,8 +340,9 @@ class Phase1SecurityHardeningTestCase(TestCase):
         self.assertTrue(valid_res["is_valid"])
         self.assertEqual(valid_res["total_verified"], 2)
 
-        # Simular truncamiento malicioso del bloque génesis directamente en BD
-        DocumentAccessLog.objects.filter(pk=log1.pk).delete()
+        # Simular truncamiento malicioso del bloque génesis directamente en SQL fuera del ORM
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM arcamitte_documentaccesslog WHERE id = %s", [log1.pk])
 
         tampered_res = verify_audit_log_chain()
         self.assertFalse(tampered_res["is_valid"])

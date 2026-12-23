@@ -317,6 +317,7 @@ class Command(BaseCommand):
         if doc_3.encrypted_file:
             shred_and_delete_file(doc_3.encrypted_file)
 
+        doc_3.encrypted_file = None
         doc_3.encrypted_dek = ""
         doc_3.is_consumed = True
         doc_3.consumed_by = "auditor_rrhh@arcamitte.local"
@@ -324,6 +325,7 @@ class Command(BaseCommand):
         doc_3.consumed_recipients = ["auditor_rrhh@arcamitte.local"]
         doc_3.save(
             update_fields=[
+                "encrypted_file",
                 "encrypted_dek",
                 "is_consumed",
                 "consumed_by",

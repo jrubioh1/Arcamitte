@@ -19,6 +19,10 @@ if os.environ.get("ARCAMITTE_DB_ENGINE", "").lower() in ("postgresql", "postgres
         "dbname": os.environ.get("ARCAMITTE_DB_NAME", "arcamitte"),
         "user": os.environ.get("ARCAMITTE_DB_USER", "arcamitte"),
         "password": os.environ.get("ARCAMITTE_DB_PASSWORD", ""),
+        "sslmode": os.environ.get(
+            "ARCAMITTE_DB_SSLMODE",
+            "prefer" if os.environ.get("ARCAMITTE_DEBUG", "false").lower() == "true" else "require",
+        ),
         "connect_timeout": 2,
     }
     while True:
@@ -52,8 +56,8 @@ if [[ "${ARCAMITTE_RUN_MIGRATIONS:-false}" == "true" ]]; then
     python manage.py migrate --noinput
 fi
 
-# Validación de arranque Django antes de aceptar tráfico o iniciar worker
-python manage.py check --deploy --fail-level ERROR
+# Validación estricta de despliegue Django antes de aceptar tráfico o iniciar worker (ENS op.exp.2)
+python manage.py check --deploy --fail-level WARNING
 
 # Si se pasa un comando explícito (ej. worker outbox/scheduler), ejecutarlo tras esperar BD/Redis
 if [[ "$#" -gt 0 ]]; then
