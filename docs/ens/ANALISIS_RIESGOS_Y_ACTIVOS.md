@@ -57,8 +57,8 @@ Escala de riesgo residual: **1–4 Bajo**, **5–9 Medio**, **10–15 Alto**, **
 
 | Función Criptográfica | Algoritmo / Primitiva Implementada | Conformidad CCN-STIC-807 (Nivel ALTO) | Referencia en Código |
 | :--- | :--- | :--- | :--- |
-| Cifrado simétrico de documentos (DEK) | **AES-256-GCM** por bloques de 64 KB (`ARCA1` con AAD por bloque y bandera `is_final`) | ✅ Admitido (AEAD 256 bits) | `arcamitte/crypto.py` (`encrypt_stream_to_file`, `decrypt_stream`) |
-| Envoltura de claves maestras (KEK) | **AES-256-GCM** con derivación **HKDF-SHA256** (`ArcamitteKeyring`, `ARCA_KEK_V2:`) | ✅ Admitido (256 bits AEAD; compatibilidad solo descifrado para tokens `MultiFernet` previos) | `arcamitte/crypto.py` (`ArcamitteKeyring`) |
+| Cifrado simétrico de documentos (DEK) | **AES-256-GCM** por bloques de 64 KB (`ARCA1` con AAD por bloque y bandera `is_final`) | ✅ Admitido (AEAD 256 bits) | `arcamitte/crypto.py` (`encrypt_stream_to_spooled_file`, `iter_decrypt_stream`) |
+| Envoltura de claves maestras (KEK) | **AES-256-GCM** con derivación **HKDF-SHA256** (`ArcamitteKeyring`, `ARCA_KEK_V2:`) | ✅ Admitido (256 bits AEAD exclusivo, sin fallback `MultiFernet`) | `arcamitte/crypto.py` (`ArcamitteKeyring`) |
 | Derivación / Hash de contraseñas | **Scrypt** (`ScryptPasswordHasher` primario) + fallback PBKDF2-SHA256 | ✅ Admitido (resistente a GPU/ASIC) | `config/settings.py` (`PASSWORD_HASHERS`) |
 | Integridad y encadenamiento de auditoría | **SHA-256** sobre JSON canónico + `AuditChainHead` | ✅ Admitido (>= 256 bits) | `arcamitte/models.py`, `arcamitte/services.py` |
 | Autenticación 2FA / TOTP | **HMAC-SHA256** (RFC 6238) con secreto CSPRNG de **256 bits** | ✅ Admitido | `arcamitte/totp.py` |

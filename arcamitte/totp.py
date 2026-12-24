@@ -169,19 +169,14 @@ def hash_scratch_code(code: str) -> str:
 
 def verify_scratch_code(candidate_code: str, stored_hash: str) -> bool:
     """
-    Verifica un código de rescate contra su hash almacenado en tiempo constante.
-    Soporta hashes salteados PBKDF2/Django (formato actual) y hashes hex SHA-256 heredados.
+    Verifica un código de rescate contra su hash salteado PBKDF2-SHA256 en tiempo constante.
     """
     from django.contrib.auth.hashers import check_password
 
     clean = normalize_scratch_code(candidate_code)
-    if not clean or not stored_hash:
+    if not clean or not stored_hash or "$" not in stored_hash:
         return False
-    if "$" in stored_hash:
-        return bool(check_password(clean, stored_hash))
-    # Compatibilidad con hashes SHA-256 heredados de 64 caracteres hex
-    legacy_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
-    return hmac.compare_digest(legacy_hash, stored_hash)
+    return bool(check_password(clean, stored_hash))
 
 
 def generate_scratch_codes(count: int = 8) -> Tuple[list[str], list[str]]:

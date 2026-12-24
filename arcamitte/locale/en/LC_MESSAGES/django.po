@@ -7391,3 +7391,22 @@ msgstr "Success"
 #, python-format
 msgid "Último acceso anterior registrado: <strong>%(prev)s UTC</strong>."
 msgstr "Last previous login recorded: <strong>%(prev)s UTC</strong>."
+
+
+#, python-format
+msgid "Usuario %(username)s creado exitosamente. Se ha remitido un enlace seguro de restablecimiento de un solo uso a su correo."
+msgstr "User %(username)s created successfully. A secure single-use password reset link has been sent to their email."
+
+
+msgid "Auditor Global"
+msgstr "Global Auditor"
+
+msgid "Crear Usuario y Enviar Enlace Seguro"
+msgstr "Create User and Send Secure Link"
+
+msgid "Cree una nueva cuenta de acceso. Se remitirá automáticamente un enlace seguro de restablecimiento de un solo uso por correo."
+msgstr "Create a new access account. A secure single-use password reset link will be automatically emailed."
+
+
+msgid "Carga útil cifrada (AES-256-GCM)"
+msgstr "Encrypted payload (AES-256-GCM)"

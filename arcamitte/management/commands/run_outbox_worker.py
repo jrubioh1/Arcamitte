@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import signal
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,12 @@ from django.core.management.base import BaseCommand
 from arcamitte.outbox import drain_outbox_batch, purge_old_outbox_jobs
 
 logger = logging.getLogger("arcamitte.worker")
-HEARTBEAT_PATH = Path(os.environ.get("ARCAMITTE_WORKER_HEARTBEAT_PATH", "/tmp/arcamitte_worker.heartbeat"))
+HEARTBEAT_PATH = Path(
+    os.environ.get(
+        "ARCAMITTE_WORKER_HEARTBEAT_PATH",
+        str(Path(tempfile.gettempdir()) / "arcamitte_worker.heartbeat"),
+    )
+)
 
 
 class Command(BaseCommand):
@@ -117,12 +123,12 @@ class Command(BaseCommand):
                 try:
                     from arcamitte.services import verify_audit_log_chain
 
-                    ok_chain, checked, err_msg = verify_audit_log_chain()
-                    if not ok_chain:
+                    chain_res = verify_audit_log_chain()
+                    if not chain_res.get("is_valid", False):
                         logger.critical(
                             "[WORKER][ENS op.exp.10] INTEGRIDAD DE CADENA DE AUDITORÍA COMPROMETIDA (%d logs): %s",
-                            checked,
-                            err_msg,
+                            int(chain_res.get("total_verified", 0)),
+                            chain_res.get("error", "Error desconocido"),
                         )
                 except Exception as exc:
                     logger.error("[WORKER] Error en verify_audit_log_chain: %s", exc, exc_info=True)

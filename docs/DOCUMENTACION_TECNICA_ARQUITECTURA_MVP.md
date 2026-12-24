@@ -32,7 +32,7 @@ La primera versión operativa (Minimum Viable Product) de Arcamitte incluye las 
 
 | Subsistema / Módulo | Funcionalidades Incluidas en el MVP |
 | :--- | :--- |
-| **Cifrado de Sobre (*Envelope Encryption*)** | Cifrado simétrico AEAD en streaming por bloques **AES-256-GCM** (formato `ARCA1` con AAD por bloque) con clave de datos efímera (DEK) de 256 bits generada en RAM por archivo. Envoltura de la DEK con el llavero maestro **`ArcamitteKeyring` (`ARCA_KEK_V2`, AES-256-GCM derivado mediante HKDF-SHA256, con descifrado retroactivo `MultiFernet`)**. |
+| **Cifrado de Sobre (*Envelope Encryption*)** | Cifrado simétrico AEAD en streaming por bloques **AES-256-GCM** (formato `ARCA1` con AAD por bloque) con clave de datos efímera (DEK) de 256 bits generada en RAM por archivo. Envoltura de la DEK con el llavero maestro **`ArcamitteKeyring` (`ARCA_KEK_V2`, AES-256-GCM derivado mediante HKDF-SHA256)**. |
 | **Políticas de Consumo y Borrado Seguro** | Dos modalidades de entrega (`FIRST_ACCESS` — destrucción inmediata tras el primer canje — y `ALL_RECIPIENTS` — conservación hasta que todos los destinatarios autorizados descarguen, forzada a `FIRST_ACCESS` para documentos calificados `RESTRINGIDO`). Sanitización de disco NIST SP 800-88 con `os.urandom` previa a `unlink` + *Crypto-Shredding* de DEK en BD (compatible con local y S3/MinIO). |
 | **Portal Público de Canje Desatendido** | Interfaz pública accesible por hash SHA-256. Proceso de dos pasos: solicitud de acceso mediante correo previamente autorizado y verificación mediante código OTP de 6 dígitos (almacenado solo como HMAC-SHA256 con sal aleatoria, nunca en claro) con caducidad (15 min) y límite de fallos (máx. 3 intentos). |
 | **Gobernanza de Identidades y 2FA/TOTP** | Autenticación administrativa nativa de dos factores basada en tiempo (RFC 6238 / RFC 4226) con algoritmo HMAC-SHA256, secreto de 256 bits, códigos de rescate con hash Scrypt/PBKDF2, obligatoriedad por defecto para todos los usuarios (`PlatformSecurityPolicy`), cierre por inactividad (`mp.eq.2`), expiración de cuenta (`op.acc.4`) y reseteo administrativo auditado. |
@@ -309,7 +309,7 @@ sequenceDiagram
     actor Operador as Operador UO / API Client
     participant API as Vistas / APIDocumentRootView
     participant Services as services.upload_and_encrypt_document
-    participant Crypto as Fernet Engine (CSPRNG)
+    participant Crypto as ArcamitteKeyring (AES-256-GCM)
     participant TSA as Autoridad Sellado RFC 3161
     participant Storage as Sistema de Archivos (/media)
     participant DB as Base de Datos
@@ -317,9 +317,9 @@ sequenceDiagram
     Operador->>API: Subida de archivo (Multipart) + UO Origen/Destino + Emails autorizados
     API->>Services: Procesar binario y validar restricciones
     Services->>Services: Calcular SHA-256 del binario original (file_hash)
-    Services->>Crypto: Generar DEK efímera única en RAM (Fernet.generate_key)
-    Services->>Crypto: Cifrar contenido con DEK
-    Services->>Crypto: Cifrar DEK con KEK del servidor (ARCAMITTE_FERNET_KEY)
+    Services->>Crypto: Generar DEK efímera única de 256 bits en RAM (secrets.token_bytes(32))
+    Services->>Crypto: Cifrar contenido en streaming AES-256-GCM (ARCA1) con DEK
+    Services->>Crypto: Envolver DEK con KEK AES-256-GCM (ArcamitteKeyring / ARCA_KEK_V2)
     Services->>Storage: Guardar binario cifrado en disco (.bin)
 
     opt Sellado Temporal RFC 3161 Activado
@@ -375,15 +375,15 @@ sequenceDiagram
 
 ### 3.1 Criptografía y Gestión de Secretos
 Arcamitte adopta un enfoque defensivo alineado con el **NIST SP 800-53** y el **Esquema Nacional de Seguridad (ENS)** en su nivel Alto:
-- **Cifrado en Reposo (Cifrado de Sobre AEAD):** Ningún archivo en claro se almacena jamás en el sistema de almacenamiento. Cada archivo recibe una clave de cifrado de datos (DEK) independiente de 256 bits (`secrets.token_bytes(32)`) y se cifra en streaming por bloques mediante **AES-256-GCM (`ARCA1`)**. La DEK es a su vez envuelta con el llavero maestro del servidor (`MultiFernet` / `ARCAMITTE_FERNET_KEYS`), almacenada en base de datos y destruida mediante *Crypto-Shredding* al finalizar el asiento.
+- **Cifrado en Reposo (Cifrado de Sobre AEAD):** Ningún archivo en claro se almacena jamás en el sistema de almacenamiento. Cada archivo recibe una clave de cifrado de datos (DEK) independiente de 256 bits (`secrets.token_bytes(32)`) y se cifra en streaming por bloques mediante **AES-256-GCM (`ARCA1`)**. La DEK es a su vez envuelta con el llavero maestro del servidor (`ArcamitteKeyring`, `ARCA_KEK_V2` AES-256-GCM vía HKDF-SHA256 sobre `ARCAMITTE_FERNET_KEYS`), almacenada en base de datos y destruida mediante *Crypto-Shredding* al finalizar el asiento.
 - **Generación Segura de Entropía:** Prohibición estricta de generadores pseudoaleatorios deterministas (`random.random()`). Todas las sales criptográficas, tokens y nonces se generan utilizando `secrets.token_bytes(16)` o `os.urandom()`.
 - **Funciones de Hashing:** El cálculo de huellas digitales de documentos, recibos de auditoría y tokens API utiliza exclusivamente **SHA-256** (NIST FIPS 180-4). Se han purgado y reemplazado todos los usos de funciones obsoletas o vulnerables (MD5, SHA-1) en el repositorio.
 - **Mitigación de Ataques de Temporización (CWE-208):** Durante la solicitud de acceso a documentos inexistentes o con correos no autorizados, el servicio ejecuta cómputos sintéticos de PBKDF2 (`_simulate_timing_mitigation_hash`) con sal aleatoria para garantizar que el tiempo de respuesta sea constante, impidiendo a un atacante inferir si un archivo o correo existe en la base de datos.
 
 ### 3.2 Gobernanza de Identidades y Autenticación Multifactor (2FA)
 - **Implementación Pura de TOTP (RFC 6238 / RFC 4226):** El módulo [`arcamitte/totp.py`](file:///home/jorge/GitHubRepositories/Arcamitte/arcamitte/totp.py) implementa la generación y validación de contraseñas de un solo uso por tiempo en Python puro, calculando HMAC-SHA256 con ventana de tolerancia de ±1 paso (30 segundos).
-- **Códigos de Rescate (*Scratch Codes*):** Durante el enrolamiento, se generan códigos alfanuméricos de contingencia de 10 caracteres con `secrets.choice`. Estos códigos se persisten en base de datos exclusivamente en formato hash SHA-256, destruyéndose de forma unívoca tras su uso.
-- **Bloqueo Inteligente de Cuentas:** Las cuentas con 5 intentos fallidos de autenticación consecutivos se bloquean automáticamente durante 15 minutos (`locked_until`), evitando ataques de fuerza bruta.
+- **Códigos de Rescate (*Scratch Codes*):** Durante el enrolamiento, se generan 8 códigos alfanuméricos de contingencia de 16 caracteres (`XXXX-XXXX-XXXX-XXXX`, 80 bits de entropía) con `secrets.choice`. Estos códigos se persisten en base de datos exclusivamente en formato hash salteado **PBKDF2-SHA256**, destruyéndose de forma unívoca tras su uso.
+- **Bloqueo Inteligente de Cuentas:** Las cuentas con 5 intentos fallidos de autenticación consecutivos se bloquean automáticamente durante 30 minutos (`locked_until`, configurable mediante `ARCAMITTE_USER_LOCKOUT_DURATION_MINUTES`), evitando ataques de fuerza bruta.
 - **Reseteo Administrativo Auditado:** Los administradores globales pueden restablecer el 2FA de un usuario bloqueado; esta acción revoca inmediatamente la sesión activa y genera un evento de auditoría con severidad de alerta en los logs de seguridad.
 
 ### 3.3 Trazabilidad, Sellado Temporal y No Repudio
@@ -511,7 +511,7 @@ cp .env.example .env
 | Variable / Clave | Propósito y Requisitos de Seguridad | Ejemplo / Valor por Defecto |
 | :--- | :--- | :--- |
 | `SECRET_KEY` | Clave secreta de Django para firma de sesiones y CSRF. Mínimo 50 caracteres aleatorios. | Generar con `poetry run python -c "import secrets; print(secrets.token_urlsafe(50))"` |
-| `ARCAMITTE_FERNET_KEY` | Clave maestra (KEK) para cifrar las DEKs de los documentos en base de datos. Longitud de 32 bytes en Base64 seguro. | Generar con `poetry run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `ARCAMITTE_FERNET_KEY` | Clave maestra (KEK) de 256 bits para envolver las DEKs, secretos TOTP y Outbox mediante `ArcamitteKeyring` (AES-256-GCM vía HKDF-SHA256). Longitud de 32 bytes en Base64 url-safe. | Generar con `poetry run python -c "from arcamitte.crypto import generate_master_key; print(generate_master_key())"` |
 | `DEBUG` | Bandera de depuración. **Debe ser `False` en entornos productivos**. | `False` |
 | `ALLOWED_HOSTS` | Lista de nombres de host / dominios autorizados separados por coma. | `arcamitte.empresa.local,127.0.0.1` |
 | `ARCAMITTE_RFC3161_TSA_URL` | Endpoint HTTP de la Autoridad de Sellado de Tiempo cualificada RFC 3161. | `https://timestamp.digicert.com` |

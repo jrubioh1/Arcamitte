@@ -385,7 +385,7 @@ class UserProfile(models.Model):
             )
 
     def set_totp_secret(self, plain_secret: str) -> None:
-        """Cifra el secreto TOTP con el motor MultiFernet unificado del servidor."""
+        """Cifra el secreto TOTP con el llavero maestro AES-256-GCM (ArcamitteKeyring)."""
         from arcamitte.services import get_fernet_engine
 
         engine = get_fernet_engine()
@@ -1341,19 +1341,6 @@ class DocumentAccessLog(models.Model):
         )
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
-    def calculate_legacy_v1_payload_hash(self, prev_hash: str) -> str:
-        """Calcula el hash SHA-256 en formato heredado v1 para verificar registros previos a la migración."""
-        import hashlib
-
-        doc_hash = self.document_file_hash or (self.document.file_hash if self.document else "")
-        dt_str = (
-            self.created_at.isoformat()
-            if self.created_at
-            else timezone.now().isoformat()
-        )
-        payload = f"{prev_hash}|{dt_str}|{self.action}|{self.email}|{self.ip_address or ''}|{doc_hash}|{self.details}"
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
     def save(self, *args: Any, **kwargs: Any) -> None:
         """
         Garantiza la inmutabilidad (append-only) y el encadenamiento criptográfico lineal
@@ -1907,7 +1894,7 @@ class OutboundJob(models.Model):
     """
     Cola Transactional Outbox cifrada en PostgreSQL para el despacho fiable y aislado
     de correos electrónicos (OTP, alertas de seguridad) y webhooks SIEM.
-    - El payload JSON se cifra en reposo con el llavero MultiFernet y se purga al completarse.
+    - El payload JSON se cifra en reposo con el llavero maestro AES-256-GCM (ArcamitteKeyring) y se purga al completarse.
     - Los workers consumen trabajos con select_for_update(skip_locked=True) ordenados por prioridad.
     """
 
@@ -1945,7 +1932,7 @@ class OutboundJob(models.Model):
     encrypted_payload = models.TextField(
         blank=True,
         default="",
-        verbose_name=_("Carga útil cifrada (MultiFernet)"),
+        verbose_name=_("Carga útil cifrada (AES-256-GCM)"),
     )
     attempts = models.PositiveSmallIntegerField(
         default=0,

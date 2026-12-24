@@ -741,7 +741,7 @@ TRANSLATIONS = {
     "Amenaza de malware detectada por el motor antivirus: %(threat)s. La reactivación ha sido bloqueada.": "Malware threat detected by antivirus engine: %(threat)s. Reactivation has been blocked.",
     "Baja (Webhooks SIEM)": "Low (SIEM Webhooks)",
     "Bloqueado en": "Locked at",
-    "Carga útil cifrada (MultiFernet)": "Encrypted payload (MultiFernet)",
+    "Carga útil cifrada (AES-256-GCM)": "Encrypted payload (AES-256-GCM)",
     "Confirmar nueva contraseña": "Confirm new password",
     "Correo de auditoría": "Audit email",
     "Correo electrónico SMTP": "SMTP Email",
@@ -905,6 +905,10 @@ TRANSLATIONS = {
     "Ámbito Departamental (UO — ENS op.acc.2)": "Departmental Scope (OU — ENS op.acc.2)",
     "Éxito": "Success",
     "Último acceso anterior registrado: <strong>%(prev)s UTC</strong>.": "Last previous login recorded: <strong>%(prev)s UTC</strong>.",
+    "Usuario %(username)s creado exitosamente. Se ha remitido un enlace seguro de restablecimiento de un solo uso a su correo.": "User %(username)s created successfully. A secure single-use password reset link has been sent to their email.",
+    "Auditor Global": "Global Auditor",
+    "Cree una nueva cuenta de acceso. Se remitirá automáticamente un enlace seguro de restablecimiento de un solo uso por correo.": "Create a new access account. A secure single-use password reset link will be automatically emailed.",
+    "Crear Usuario y Enviar Enlace Seguro": "Create User and Send Secure Link",
 }
 
 
@@ -916,7 +920,8 @@ def extract_code_msgids(arcamitte_dir: Path) -> set[str]:
             continue
         try:
             tree = ast.parse(py_file.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, SyntaxError) as exc:
+            print(f"[WARN] Skipping unparseable Python file {py_file}: {exc}")
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
@@ -1001,18 +1006,20 @@ def update_po_file(po_path: Path, code_msgids: set[str], lang: str) -> tuple[int
         if not b.strip():
             continue
         lines = b.split("\n")
-        is_fuzzy = any(l.strip().startswith("#, fuzzy") for l in lines)
-        has_python_format = any("python-format" in l for l in lines if l.startswith("#,"))
+        is_fuzzy = any(line.strip().startswith("#, fuzzy") for line in lines)
+        has_python_format = any(
+            "python-format" in line for line in lines if line.startswith("#,")
+        )
 
         # Remove '#, fuzzy' or strip 'fuzzy' from flag line
         clean_lines = []
-        for l in lines:
-            if l.strip() == "#, fuzzy":
+        for line in lines:
+            if line.strip() == "#, fuzzy":
                 continue
-            elif l.startswith("#, fuzzy, "):
-                clean_lines.append("#, " + l[len("#, fuzzy, ") :])
+            elif line.startswith("#, fuzzy, "):
+                clean_lines.append("#, " + line[len("#, fuzzy, ") :])
             else:
-                clean_lines.append(l)
+                clean_lines.append(line)
         lines = clean_lines
 
         msgid_parts = []
@@ -1020,19 +1027,19 @@ def update_po_file(po_path: Path, code_msgids: set[str], lang: str) -> tuple[int
         msgstr_idx = -1
         mode = None
 
-        for i, l in enumerate(lines):
-            if l.startswith("msgid "):
+        for i, line in enumerate(lines):
+            if line.startswith("msgid "):
                 mode = "id"
-                msgid_parts.append(l[6:].strip('"'))
-            elif l.startswith("msgstr "):
+                msgid_parts.append(line[6:].strip('"'))
+            elif line.startswith("msgstr "):
                 mode = "str"
                 msgstr_idx = i
-                msgstr_parts.append(l[7:].strip('"'))
-            elif l.startswith('"') and l.endswith('"'):
+                msgstr_parts.append(line[7:].strip('"'))
+            elif line.startswith('"') and line.endswith('"'):
                 if mode == "id":
-                    msgid_parts.append(l[1:-1])
+                    msgid_parts.append(line[1:-1])
                 elif mode == "str":
-                    msgstr_parts.append(l[1:-1])
+                    msgstr_parts.append(line[1:-1])
 
         raw_msgid = unescape_po_string("".join(msgid_parts))
         raw_msgstr = unescape_po_string("".join(msgstr_parts))
@@ -1104,14 +1111,14 @@ def compile_mo_file(po_path: Path, mo_path: Path) -> int:
     for b in blocks:
         if "msgid " not in b:
             continue
-        if any(l.strip().startswith("#, fuzzy") for l in b.splitlines()):
+        if any(line.strip().startswith("#, fuzzy") for line in b.splitlines()):
             continue
         lines = b.splitlines()
         mode = None
         msgid_parts = []
         msgstr_parts = []
-        for l in lines:
-            l_strip = l.strip()
+        for line in lines:
+            l_strip = line.strip()
             if l_strip.startswith("#"):
                 continue
             if l_strip.startswith("msgid "):

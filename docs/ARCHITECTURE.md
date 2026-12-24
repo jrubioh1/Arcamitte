@@ -88,7 +88,7 @@ Arcamitte aplica el patrón criptográfico de **Cifrado de Sobre** recomendado p
 
 ### 2.2 Clave Maestra del Servidor (KEK - Key Encryption Key)
 1. La DEK de 32 bytes generada en RAM nunca se almacena en texto plano en la base de datos.
-2. La DEK se envuelve utilizando el llavero maestro **`ArcamitteKeyring`** (`ARCA_KEK_V2`, AES-256-GCM con claves de 256 bits derivadas vía HKDF-SHA256 desde `ARCAMITTE_FERNET_KEYS` y compatibilidad de descifrado retroactivo para tokens heredados `MultiFernet`, conforme a ENS `op.exp.11` / CCN-STIC-807):
+2. La DEK se envuelve utilizando el llavero maestro **`ArcamitteKeyring`** (`ARCA_KEK_V2`, AES-256-GCM con claves de 256 bits derivadas vía HKDF-SHA256 desde `ARCAMITTE_FERNET_KEYS`, conforme a ENS `op.exp.11` / CCN-STIC-807):
    ```python
    engine = get_fernet_engine()  # ArcamitteKeyring
    encrypted_dek = engine.encrypt(dek).decode("utf-8")  # prefijo ARCA_KEK_V2:...

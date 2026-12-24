@@ -13,7 +13,6 @@ import threading
 from datetime import timedelta
 from typing import Any, BinaryIO, cast
 
-from cryptography.fernet import Fernet, MultiFernet
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
@@ -313,9 +312,8 @@ def shred_and_delete_file(file_field: Any) -> bool:
 
 def get_fernet_engine() -> Any:
     """
-    Retorna el motor criptográfico ArcamitteKeyring (CCN-STIC-807 Nivel ALTO / ENS op.exp.11):
-    - Cifra todos los nuevos secretos (DEKs, TOTP, Outbox) con AES-256-GCM (ARCA_KEK_V2:).
-    - Mantiene descifrado y rotación en caliente transparente para tokens MultiFernet heredados.
+    Retorna el motor criptográfico ArcamitteKeyring (CCN-STIC-807 Nivel ALTO / ENS op.exp.11),
+    que cifra y descifra todos los secretos (DEKs, TOTP, Outbox) en AES-256-GCM (ARCA_KEK_V2:).
     """
     from arcamitte.crypto import ArcamitteKeyring
 
@@ -517,6 +515,8 @@ def reactivate_document(
             locked_doc.allowed_emails = normalized_emails
             if burn_policy:
                 locked_doc.burn_policy = burn_policy
+            if locked_doc.classification == EncryptedDocument.Classification.RESTRINGIDO:
+                locked_doc.burn_policy = EncryptedDocument.BurnPolicy.FIRST_ACCESS
             if new_description is not None:
                 locked_doc.description = new_description
             if origin_uo is not None:
@@ -1506,8 +1506,8 @@ def _apply_forensic_watermark_if_needed(
 
 def _decrypt_document_to_spooled_file(document: EncryptedDocument) -> BinaryIO:
     """
-    Descifra la DEK (MultiFernet) y el archivo binario en streaming AES-256-GCM (ARCA1)
-    hacia un SpooledTemporaryFile acotado en RAM con cierre determinista del stream origen.
+    Descifra la DEK (ArcamitteKeyring AES-256-GCM) y el archivo binario en streaming AES-256-GCM (ARCA1)
+    hacia un SecureSpooledTemporaryFile acotado en RAM con cierre determinista del stream origen.
     """
     if not document.encrypted_dek:
         raise ArcamitteCryptoError("La DEK del documento ha sido destruida (Crypto-Shredded).")
@@ -2418,6 +2418,11 @@ def revoke_user_sessions(user: Any) -> int:
             if str(data.get("_auth_user_id", "")) == target_uid:
                 keys_to_delete.append(sess.session_key)
         except Exception:
+            logger.debug(
+                "[ARCAMITTE] Sesión ilegible omitida durante revocación para usuario pk=%s.",
+                user.pk,
+                exc_info=True,
+            )
             continue
     if keys_to_delete:
         deleted, _ = Session.objects.filter(session_key__in=keys_to_delete).delete()
@@ -2697,11 +2702,10 @@ def process_batch_import_json(data: Any) -> tuple[int, int, list[str]]:
 
             # Desacoplamiento total de Django Admin y unicidad case-insensitive (ENS op.acc.1)
             user = User.objects.filter(username__iexact=username).first()
-            if (
-                User.objects.filter(email__iexact=clean_email)
-                .exclude(pk=user.pk if user else None)
-                .exists()
-            ):
+            email_conflict_qs = User.objects.filter(email__iexact=clean_email)
+            if user is not None and user.pk is not None:
+                email_conflict_qs = email_conflict_qs.exclude(pk=user.pk)
+            if email_conflict_qs.exists():
                 raise ValidationError(
                     _("El correo '%(email)s' ya pertenece a otra cuenta en el sistema.")
                     % {"email": clean_email}
@@ -3058,7 +3062,9 @@ def can_user_or_token_decrypt_for_audit(
 
     user = getattr(request, "user", None)
     if user and user.is_authenticated:
-        if is_global_admin(user):
+        from arcamitte.permissions import is_global_auditor
+
+        if is_global_admin(user) or is_global_auditor(user):
             return True
         uo_ids = [
             uid
@@ -3110,7 +3116,9 @@ def get_scoped_audit_logs_for_request(
 
     user = getattr(request, "user", None)
     if user and user.is_authenticated:
-        if is_global_admin(user):
+        from arcamitte.permissions import is_global_auditor
+
+        if is_global_admin(user) or is_global_auditor(user):
             return DocumentAccessLog.objects.all().select_related(
                 "document", "origin_uo", "target_uo"
             )
@@ -3543,12 +3551,11 @@ def verify_audit_log_chain() -> dict[str, Any]:
                 "error": err_msg,
             }
 
-        recalculated_v2 = log.calculate_payload_hash(expected_prev)
-        recalculated_v1 = log.calculate_legacy_v1_payload_hash(expected_prev)
-        if log.log_hash not in (recalculated_v2, recalculated_v1):
+        recalculated = log.calculate_payload_hash(expected_prev)
+        if log.log_hash != recalculated:
             err_msg = (
                 f"Manipulación de datos en registro #{log.id}: log_hash '{log.log_hash[:12]}...' "
-                f"difiere del hash recalculado sobre el payload '{recalculated_v2[:12]}...'."
+                f"difiere del hash recalculado sobre el payload '{recalculated[:12]}...'."
             )
             dispatch_siem_event(
                 event_type="log_tamper",
@@ -4034,12 +4041,12 @@ def rotate_master_keys(
     secretos TOTP y trabajos pendientes del Outbox con una nueva clave maestra primaria
     en AES-256-GCM (NIST SP 800-57 Part 1 Rev. 5 / CCN-STIC-807 / ENS op.exp.11).
     """
-    from arcamitte.crypto import ArcamitteKeyring
+    from arcamitte.crypto import ArcamitteKeyring, validate_master_key
     from arcamitte.models import DocumentAccessLog, EncryptedDocument, OutboundJob, UserProfile
 
     clean_key = new_primary_key.strip()
     try:
-        Fernet(clean_key.encode("utf-8"))
+        clean_key = validate_master_key(clean_key)
     except Exception as exc:
         raise ValidationError(
             f"La clave maestra proporcionada no es una clave maestra válida de 32 bytes base64: {exc}"

@@ -9,13 +9,13 @@ Esta guía está dirigida a Oficiales de Seguridad de la Información (CISO), Ad
 Arcamitte centraliza toda su gobernanza a través de su portal bespoke:
 
 ### 1.1 Cyber-Ops Bespoke Dashboard (`/dashboard/`)
-Panel de control visual moderno desarrollado con el **Arcamitte Design System** (CSS nativo sin dependencias externas de Tailwind ni CDNs de scripts), optimizado para operaciones de alta seguridad (ENS ALTO / Zero Trust). El panel nativo `/admin/` de Django permanece **deshabilitado por defecto** (`ARCAMITTE_ENABLE_DJANGO_ADMIN=false`):
+Panel de control visual moderno desarrollado con el **Arcamitte Design System** (CSS nativo sin dependencias externas de Tailwind ni Google Fonts; los componentes de analítica/selectores cargan desde `cdn.jsdelivr.net` protegidos con SRI `sha384`), optimizado para operaciones de alta seguridad (ENS ALTO / Zero Trust). El panel nativo `/admin/` de Django permanece **deshabilitado por defecto** (`ARCAMITTE_ENABLE_DJANGO_ADMIN=false`):
 - **Resumen Ejecutivo (KPIs):** Conteo de documentos bajo custodia activa, archivos consumidos y sanitizados, UOs registradas y volumen de eventos.
 - **Gestor Documental:** Listado paginado con filtros por UO y estado, buscador en tiempo real por nombre de archivo o hash SHA-256.
 - **Subida Segura:** Asistente de custodia con cálculo de hash SHA-256 en streaming en servidor durante el cifrado, selección de UO emisora/receptora y política de destrucción.
 - **Detalle y Auditoría:** Inspección de metadatos, línea temporal de eventos y finalización anticipada por vicisitud.
 - **Gestión de UOs y Miembros:** Alta y edición de unidades organizativas y asignación de usuarios con roles de Operador, Auditor o Administrador de UO.
-- **Directorio de Usuarios:** Creación y modificación de cuentas con contraseñas temporales automáticas de alta entropía.
+- **Directorio de Usuarios:** Creación y modificación de cuentas con enlaces seguros firmados de restablecimiento de un solo uso (sin transmisión de contraseñas en claro por correo).
 - **Carga Masiva (JSON):** Aprovisionamiento simultáneo e idempotente de UOs y usuarios desde el propio Dashboard.
 - **Gobernanza 2FA y Perímetro:** Despliegue de segundo factor TOTP (RFC 6238), reseteo de claves y baneo preventivo de IPs sospechosas.
 - **Pasarela de Tokens API:** Generación de credenciales M2M con scopes específicos y revocación inmediata.

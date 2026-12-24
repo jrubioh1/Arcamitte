@@ -170,6 +170,12 @@ class APIDocumentUploadSerializer(serializers.Serializer):
         required=False,
         help_text="Política de destrucción ('FIRST_ACCESS' o 'ALL_RECIPIENTS').",
     )
+    classification = serializers.ChoiceField(
+        choices=EncryptedDocument.Classification.choices,
+        default=EncryptedDocument.Classification.CONFIDENCIAL,
+        required=False,
+        help_text="Calificación de seguridad ENS mp.info.2 ('PUBLICO', 'USO_INTERNO', 'CONFIDENCIAL', 'RESTRINGIDO').",
+    )
     expires_at = serializers.DateTimeField(
         required=False,
         allow_null=True,
@@ -285,6 +291,7 @@ class APIDocumentListSerializer(serializers.ModelSerializer):
             "file_hash",
             "original_filename",
             "burn_policy",
+            "classification",
             "is_consumed",
             "status",
             "origin_uo_alias",
@@ -320,6 +327,7 @@ class APIDocumentDetailSerializer(serializers.ModelSerializer):
             "original_filename",
             "description",
             "burn_policy",
+            "classification",
             "is_consumed",
             "consumed_at",
             "consumed_by",

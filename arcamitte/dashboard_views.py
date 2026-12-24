@@ -47,8 +47,8 @@ from arcamitte.permissions import (
     can_manage_api_tokens,
     can_manage_security_perimeter,
     is_global_admin,
+    is_global_auditor,
     is_uo_admin,
-    is_uo_auditor,
 )
 from arcamitte.security_utils import (
     redirect_to_next_or_default,
@@ -643,6 +643,8 @@ class DashboardDocumentUploadView(LoginRequiredMixin, View):
                 "description_val": description,
                 "selected_origin_uo": origin_uo_id,
                 "selected_target_uo": target_uo_id,
+                "classification_choices": EncryptedDocument.Classification.choices,
+                "selected_classification": classification,
             }
             return render(request, self.template_name, context, status=400)
 
@@ -789,34 +791,11 @@ class DashboardDocumentDetailView(LoginRequiredMixin, View):
                 }
             )
 
-        can_audit_download = False
-        if file_exists and not doc.is_consumed:
-            if is_global_admin(user):
-                can_audit_download = True
-            else:
-                user_auditor_uos = list(
-                    UserUOMembership.objects.filter(
-                        user=user,
-                        is_active=True,
-                        role__in=[
-                            UserUOMembership.Role.AUDITOR,
-                            UserUOMembership.Role.ADMIN,
-                        ],
-                    ).values_list("uo_id", flat=True)
-                )
-                is_auditor_user = bool(user_auditor_uos)
-                is_uo_match = (
-                    doc.origin_uo_id and doc.origin_uo_id in user_auditor_uos
-                ) or (doc.target_uo_id and doc.target_uo_id in user_auditor_uos)
-                is_own_upload = bool(
-                    doc.uploaded_by_id and doc.uploaded_by_id == user.id
-                )
-                if (
-                    is_uo_match
-                    or (is_auditor_user and is_own_upload)
-                    or (doc.origin_uo_id is None and is_own_upload)
-                ):
-                    can_audit_download = True
+        from arcamitte.permissions import can_audit_download as _can_audit_download
+
+        can_audit_download = bool(
+            file_exists and not doc.is_consumed and _can_audit_download(user, doc)
+        )
 
         can_terminate = False
         if (
@@ -1490,6 +1469,16 @@ class DashboardUOCreateView(LoginRequiredMixin, UserPassesTestMixin, View):
         form = OrganizationalUnitForm(request.POST, is_global_admin=True)
         if form.is_valid():
             uo = form.save()
+            record_audit_log(
+                document=None,
+                action=DocumentAccessLog.Action.UO_CREADA,
+                email=request.user.email or request.user.username,
+                ip=get_client_ip(request),
+                user_agent=request.META.get("HTTP_USER_AGENT", "")[:500],
+                origin_uo=uo,
+                actor_username=request.user.username,
+                details={"uo_alias": uo.alias, "numeric_code": uo.numeric_code},
+            )
             messages.success(
                 request,
                 _("Unidad Organizativa %(alias)s creada exitosamente.")
@@ -2155,7 +2144,7 @@ class DashboardUserCreateView(LoginRequiredMixin, View):
                 messages.success(
                     request,
                     _(
-                        "Usuario %(username)s creado exitosamente. Se ha remitido una contraseña temporal a su correo."
+                        "Usuario %(username)s creado exitosamente. Se ha remitido un enlace seguro de restablecimiento de un solo uso a su correo."
                     )
                     % {"username": user.username},
                 )
@@ -2577,12 +2566,14 @@ class DashboardPasswordChangeView(LoginRequiredMixin, View):
 def get_user_analytics_uos(user: Any) -> models.QuerySet[OrganizationalUnit]:
     """
     Retorna el conjunto de Unidades Organizativas sobre las que el usuario puede ver métricas analíticas.
-    Superusuarios: todas las UOs activas.
+    Administradores Globales y Auditores Globales: todas las UOs activas.
     Admins o Auditores de UO: sus UOs asignadas.
     """
+    from arcamitte.permissions import is_global_auditor
+
     if not user or not user.is_authenticated:
         return OrganizationalUnit.objects.none()
-    if is_global_admin(user):
+    if is_global_admin(user) or is_global_auditor(user):
         return OrganizationalUnit.objects.filter(is_active=True).order_by(
             "numeric_code"
         )
@@ -2613,8 +2604,10 @@ class DashboardAnalyticsView(LoginRequiredMixin, TemplateView):
     def dispatch(self, request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
         if not request.user.is_authenticated:
             return redirect(self.login_url)
+        from arcamitte.permissions import is_global_auditor
+
         analytics_uos = get_user_analytics_uos(request.user)
-        if not is_global_admin(request.user) and not analytics_uos.exists():
+        if not (is_global_admin(request.user) or is_global_auditor(request.user)) and not analytics_uos.exists():
             raise PermissionDenied(
                 _(
                     "No dispone de privilegios de analítica en ninguna Unidad Organizativa."
@@ -2623,9 +2616,11 @@ class DashboardAnalyticsView(LoginRequiredMixin, TemplateView):
         return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
+        from arcamitte.permissions import is_global_auditor
+
         context = super().get_context_data(**kwargs)
         analytics_uos = get_user_analytics_uos(self.request.user)
-        if is_global_admin(self.request.user):
+        if is_global_admin(self.request.user) or is_global_auditor(self.request.user):
             analytics_users = User.objects.filter(is_active=True).order_by("username")
         else:
             analytics_users = (
@@ -2719,9 +2714,10 @@ def filter_analytics_querysets(
 
     if requested_uo and not filter_no_origin_uo:
         # Búsqueda estrictamente acotada al perímetro autorizado del usuario (anti-oráculo cross-tenant)
+        has_global_scope = is_global_admin(request.user) or is_global_auditor(request.user)
         uo_search_pool = (
             OrganizationalUnit.objects.filter(is_active=True)
-            if is_global_admin(request.user)
+            if has_global_scope
             else analytics_uos
         )
         target_uo_obj = uo_search_pool.filter(alias=requested_uo.upper()).first()
@@ -2735,7 +2731,7 @@ def filter_analytics_querysets(
                 | models.Q(name__icontains=requested_uo)
             ).first()
         if not target_uo_obj:
-            if not is_global_admin(request.user):
+            if not has_global_scope:
                 return (
                     None,
                     None,
@@ -2778,7 +2774,7 @@ def filter_analytics_querysets(
                 | models.Q(document__origin_uo__isnull=True)
             )
         )
-        if not is_global_admin(request.user):
+        if not (is_global_admin(request.user) or is_global_auditor(request.user)):
             docs_qs = docs_qs.filter(
                 models.Q(target_uo__in=analytics_uos)
                 | models.Q(uploaded_by=request.user)
@@ -2811,7 +2807,7 @@ def filter_analytics_querysets(
                 | models.Q(document__origin_uo=target_uo_obj)
                 | models.Q(document__target_uo=target_uo_obj)
             )
-    elif not is_global_admin(request.user):
+    elif not (is_global_admin(request.user) or is_global_auditor(request.user)):
         docs_qs = docs_qs.filter(
             models.Q(origin_uo__in=analytics_uos)
             | models.Q(target_uo__in=analytics_uos)
@@ -2828,7 +2824,7 @@ def filter_analytics_querysets(
     if requested_user:
         user_pool = (
             User.objects.all()
-            if is_global_admin(request.user)
+            if (is_global_admin(request.user) or is_global_auditor(request.user))
             else User.objects.filter(
                 uo_memberships__uo__in=analytics_uos, uo_memberships__is_active=True
             ).distinct()
@@ -2966,8 +2962,10 @@ class DashboardAnalyticsDataView(LoginRequiredMixin, View):
     login_url = "dashboard:login"
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> JsonResponse:
+        from arcamitte.permissions import is_global_auditor
+
         analytics_uos = get_user_analytics_uos(request.user)
-        if not is_global_admin(request.user) and not analytics_uos.exists():
+        if not (is_global_admin(request.user) or is_global_auditor(request.user)) and not analytics_uos.exists():
             return JsonResponse(
                 {"error": _("Acceso no autorizado a métricas analíticas.")}, status=403
             )
@@ -3244,7 +3242,12 @@ class DashboardAnalyticsDataView(LoginRequiredMixin, View):
                 "security": security_metrics,
                 "meta": meta,
                 "scope_info": {
-                    "is_global": is_global_admin(request.user) and not target_uo_obj and meta.get("uo") != "NONE",
+                    "is_global": (
+                        is_global_admin(request.user)
+                        or is_global_auditor(request.user)
+                    )
+                    and not target_uo_obj
+                    and meta.get("uo") != "NONE",
                     "uo_alias": (
                         str(_("Sin UO de origen (Asientos Personales)"))
                         if meta.get("uo") == "NONE"
@@ -3253,7 +3256,10 @@ class DashboardAnalyticsDataView(LoginRequiredMixin, View):
                             if target_uo_obj
                             else (
                                 str(_("Global (Toda la Organización)"))
-                                if is_global_admin(request.user)
+                                if (
+                                    is_global_admin(request.user)
+                                    or is_global_auditor(request.user)
+                                )
                                 else (
                                     analytics_uos.first().alias
                                     if analytics_uos.count() == 1
@@ -3276,8 +3282,10 @@ class DashboardAnalyticsDrilldownView(LoginRequiredMixin, View):
     login_url = "dashboard:login"
 
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> JsonResponse:
+        from arcamitte.permissions import is_global_auditor
+
         analytics_uos = get_user_analytics_uos(request.user)
-        if not is_global_admin(request.user) and not analytics_uos.exists():
+        if not (is_global_admin(request.user) or is_global_auditor(request.user)) and not analytics_uos.exists():
             return JsonResponse({"error": _("Acceso no autorizado.")}, status=403)
 
         docs_qs, logs_qs, target_uo_obj, meta, err_resp = filter_analytics_querysets(
@@ -3900,19 +3908,24 @@ class Dashboard2FAGovernanceView(LoginRequiredMixin, View):
                 for m in u.uo_memberships.all()
                 if m.is_active and m.uo.is_active
             }
+            user_is_global_auditor = bool(
+                profile and getattr(profile, "is_global_auditor", False)
+            )
+            has_auditor_role = UserUOMembership.Role.AUDITOR in active_roles
+            has_operator_role = UserUOMembership.Role.OPERATOR in active_roles
             is_required = (
                 is_enabled
                 or user_is_global
+                or user_is_global_auditor
                 or is_enforced
                 or (UserUOMembership.Role.ADMIN in active_roles)
                 or (mfa_staff_required and (u.is_staff or u.is_superuser))
+                or (policy.mfa_enforced_for_auditors and has_auditor_role)
+                or (policy.mfa_enforced_for_operators and has_operator_role)
                 or (
-                    policy.mfa_enforced_for_auditors
-                    and (UserUOMembership.Role.AUDITOR in active_roles)
-                )
-                or (
-                    policy.mfa_enforced_for_operators
-                    and (UserUOMembership.Role.OPERATOR in active_roles)
+                    getattr(policy, "mfa_enforced_for_all_users", True)
+                    and not has_auditor_role
+                    and not has_operator_role
                 )
             )
 
@@ -3963,11 +3976,18 @@ class Dashboard2FAGovernanceView(LoginRequiredMixin, View):
             policy.mfa_enforced_for_operators = (
                 request.POST.get("mfa_enforced_for_operators") == "on"
             )
+            if "mfa_enforced_for_all_users" in request.POST or request.POST.get(
+                "has_all_users_toggle"
+            ):
+                policy.mfa_enforced_for_all_users = (
+                    request.POST.get("mfa_enforced_for_all_users") == "on"
+                )
             policy.updated_by = request.user
             policy.save(
                 update_fields=[
                     "mfa_enforced_for_auditors",
                     "mfa_enforced_for_operators",
+                    "mfa_enforced_for_all_users",
                     "updated_by",
                     "updated_at",
                 ]
@@ -4202,10 +4222,11 @@ class DashboardAuditExportView(LoginRequiredMixin, View):
     login_url = "dashboard:login"
 
     def post(self, request: HttpRequest) -> HttpResponse:
+        from arcamitte.permissions import can_view_audit_logs
         from arcamitte.selectors.audit import get_scoped_audit_logs_for_user
 
         user = request.user
-        if not (is_global_admin(user) or is_uo_admin(user) or is_uo_auditor(user)):
+        if not can_view_audit_logs(user):
             raise PermissionDenied(
                 _(
                     "Se requieren privilegios de Administrador o Auditor para exportar auditorías certificadas."

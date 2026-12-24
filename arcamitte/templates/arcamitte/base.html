@@ -52,7 +52,7 @@
 					</a>
 				</li>
 
-				{% if user_can_view_audit_logs and dashboard_mode != 'operational' %}
+				{% if user_can_view_audit_logs and dashboard_mode != 'operational' or is_global_auditor %}
 				<li class="arca-nav-header">
 					{% trans "Seguridad y Auditoría" %}
 				</li>
@@ -192,6 +192,10 @@
 								<span class="badge bg-danger-subtle text-danger border border-danger-subtle ms-1 d-none d-sm-inline-flex align-items-center" style="font-size:0.65rem;">
 									<i data-feather="shield" style="width:10px;height:10px;" class="me-1" aria-hidden="true"></i>{% trans "Superusuario" %}
 								</span>
+							{% elif is_global_auditor %}
+								<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1 d-none d-sm-inline-flex align-items-center" style="font-size:0.65rem;">
+									<i data-feather="eye" style="width:10px;height:10px;" class="me-1" aria-hidden="true"></i>{% trans "Auditor Global" %}
+								</span>
 							{% elif user_primary_role == 'AUDITOR' %}
 								<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle ms-1 d-none d-sm-inline-flex align-items-center" style="font-size:0.65rem;">
 									<i data-feather="eye" style="width:10px;height:10px;" class="me-1" aria-hidden="true"></i>{% trans "Auditor" %}{% if user_primary_uo_alias %} ({{ user_primary_uo_alias }}){% endif %}
@@ -221,6 +225,11 @@
 										<span class="badge bg-danger-subtle text-danger border border-danger-subtle d-inline-flex align-items-center gap-1 w-100 py-1 px-2" style="font-size:0.72rem;">
 											<i data-feather="shield" style="width:12px;height:12px;" aria-hidden="true"></i>
 											<span>{% trans "Superusuario Global" %}</span>
+										</span>
+									{% elif is_global_auditor %}
+										<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle d-inline-flex align-items-center gap-1 w-100 py-1 px-2" style="font-size:0.72rem;">
+											<i data-feather="eye" style="width:12px;height:12px;" aria-hidden="true"></i>
+											<span>{% trans "Auditor Global de Seguridad" %}</span>
 										</span>
 									{% elif user_primary_role == 'AUDITOR' %}
 										<span class="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle d-inline-flex align-items-center gap-1 w-100 py-1 px-2" style="font-size:0.72rem;">

@@ -8,7 +8,7 @@ from django.http import HttpRequest
 from django.utils import timezone
 
 from arcamitte.models import APIToken, EncryptedDocument, OrganizationalUnit
-from arcamitte.permissions import is_global_admin
+from arcamitte.permissions import is_global_admin, is_global_auditor
 
 UserLike = AbstractBaseUser | AnonymousUser | None
 
@@ -44,7 +44,7 @@ def get_scoped_documents_for_request(
 
     user: UserLike = getattr(request, "user", None)
     if user is not None and user.is_authenticated and getattr(user, "is_active", False):
-        if is_global_admin(user):
+        if is_global_admin(user) or is_global_auditor(user):
             return _base_document_queryset().all()
 
         user_uos = OrganizationalUnit.objects.filter(  # type: ignore[misc]
@@ -76,7 +76,7 @@ def get_active_documents_for_user(
     qs = _base_document_queryset().filter(is_consumed=False).filter(
         models.Q(expires_at__gt=now) | models.Q(expires_at__isnull=True)
     )
-    if is_global_admin(user):
+    if is_global_admin(user) or is_global_auditor(user):
         return qs
 
     user_uos = OrganizationalUnit.objects.filter(  # type: ignore[misc]
@@ -100,7 +100,7 @@ def get_document_by_hash_for_user(
         return None
 
     qs = _base_document_queryset().filter(file_hash=clean_hash)
-    if is_global_admin(user):
+    if is_global_admin(user) or is_global_auditor(user):
         return qs.first()
 
     user_uos = OrganizationalUnit.objects.filter(  # type: ignore[misc]

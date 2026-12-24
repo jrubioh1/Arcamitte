@@ -6,7 +6,7 @@ from django.http import HttpRequest
 from django.utils.translation import gettext_lazy as _
 
 from arcamitte.models import UserUOMembership
-from arcamitte.permissions import is_global_admin
+from arcamitte.permissions import is_global_admin, is_global_auditor
 
 
 def arcamitte_dashboard_context(request: HttpRequest) -> dict[str, Any]:
@@ -21,6 +21,7 @@ def arcamitte_dashboard_context(request: HttpRequest) -> dict[str, Any]:
             "csp_nonce": csp_nonce,
             "dashboard_mode": "operational",
             "is_global_admin": False,
+            "is_global_auditor": False,
             "user_is_uo_admin": False,
             "user_is_auditor": False,
             "user_can_view_audit_logs": False,
@@ -32,7 +33,8 @@ def arcamitte_dashboard_context(request: HttpRequest) -> dict[str, Any]:
         }
 
     is_global = is_global_admin(user)
-    default_mode = "governance" if is_global else "operational"
+    is_global_aud = is_global_auditor(user)
+    default_mode = "governance" if (is_global or is_global_aud) else "operational"
     mode = request.session.get("dashboard_mode", default_mode)
 
     active_memberships = list(
@@ -46,14 +48,19 @@ def arcamitte_dashboard_context(request: HttpRequest) -> dict[str, Any]:
     active_roles = {m.role for m in active_memberships}
 
     is_admin = is_global or (UserUOMembership.Role.ADMIN in active_roles)
-    is_auditor = is_global or (UserUOMembership.Role.AUDITOR in active_roles)
+    is_auditor = is_global or is_global_aud or (UserUOMembership.Role.AUDITOR in active_roles)
 
-    can_view_audit_logs = is_global or is_admin or is_auditor
+    can_view_audit_logs = is_global or is_global_aud or is_admin or is_auditor
     can_view_analytics = can_view_audit_logs
 
     if is_global:
         user_primary_role = "GLOBAL_ADMIN"
         user_primary_role_display = str(_("Administrador Global"))
+        user_primary_uo_alias = ""
+        user_primary_uo_name = ""
+    elif is_global_aud:
+        user_primary_role = "GLOBAL_AUDITOR"
+        user_primary_role_display = str(_("Auditor Global de Seguridad"))
         user_primary_uo_alias = ""
         user_primary_uo_name = ""
     elif primary_membership:
@@ -71,6 +78,7 @@ def arcamitte_dashboard_context(request: HttpRequest) -> dict[str, Any]:
         "csp_nonce": csp_nonce,
         "dashboard_mode": mode,
         "is_global_admin": is_global,
+        "is_global_auditor": is_global_aud,
         "user_is_uo_admin": is_admin,
         "user_is_auditor": is_auditor,
         "user_can_view_audit_logs": can_view_audit_logs,

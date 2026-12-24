@@ -54,8 +54,8 @@ ARCHIVE_ENC="${BACKUP_DIR}/arcamitte_backup_${TIMESTAMP}.tar.gz.enc"
 tar -czf - -C "${WORKDIR}" . | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass "file:${PASSPHRASE_FILE}" -out "${ARCHIVE_ENC}"
 chmod 0600 "${ARCHIVE_ENC}"
 
-# 4. Manifiesto de integridad SHA-256
-sha256sum "${ARCHIVE_ENC}" > "${ARCHIVE_ENC}.sha256"
+# 4. Manifiesto de integridad SHA-256 (ruta relativa portátil al basename)
+(cd "$(dirname "${ARCHIVE_ENC}")" && sha256sum "$(basename "${ARCHIVE_ENC}")") > "${ARCHIVE_ENC}.sha256"
 chmod 0600 "${ARCHIVE_ENC}.sha256"
 
 echo "OK: Backup cifrado generado en ${ARCHIVE_ENC} (SHA-256 verificado en ${ARCHIVE_ENC}.sha256)."

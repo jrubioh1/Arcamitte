@@ -646,7 +646,7 @@ class APIDocumentRootView(APIView):
 
     @extend_schema(
         summary="Alta y cifrado de nuevo documento confidencial",
-        description="Registra y cifra un documento con clave simétrica única DEK envuelta en Fernet (Zero-Knowledge Storage).",
+        description="Registra y cifra un documento en streaming AES-256-GCM (ARCA1) con DEK única de 256 bits envuelta mediante ArcamitteKeyring AES-256-GCM (Zero-Knowledge Storage).",
         request=APIDocumentUploadSerializer,
         responses={201: OpenApiTypes.OBJECT},
     )
@@ -671,6 +671,9 @@ class APIDocumentRootView(APIView):
                 description=data.get("description", ""),
                 allowed_emails=data["allowed_emails"],
                 burn_policy=data.get("burn_policy", EncryptedDocument.BurnPolicy.FIRST_ACCESS),
+                classification=data.get(
+                    "classification", EncryptedDocument.Classification.CONFIDENCIAL
+                ),
                 expires_at=data.get("expires_at"),
                 origin_uo=origin_uo,
                 target_uo=data.get("target_uo"),
@@ -699,6 +702,7 @@ class APIDocumentRootView(APIView):
                 "file_hash": document.file_hash,
                 "original_filename": document.original_filename,
                 "burn_policy": document.burn_policy,
+                "classification": document.classification,
                 "allowed_emails": document.allowed_emails,
                 "expires_at": document.expires_at.isoformat() if document.expires_at else None,
                 "origin_uo": document.origin_uo.alias if document.origin_uo else None,
@@ -966,7 +970,7 @@ class APIHealthCheckView(APIView):
 
     @extend_schema(
         summary="Sonda de salud técnica y observabilidad",
-        description="Verifica conectividad con base de datos, motor de cifrado Fernet y almacenamiento de medios.",
+        description="Verifica conectividad con base de datos, motor de cifrado maestro AES-256-GCM (ArcamitteKeyring) y almacenamiento de medios.",
         responses={200: OpenApiTypes.OBJECT},
     )
     def get(self, request: HttpRequest, *args: Any, **kwargs: Any) -> Response:

@@ -49,7 +49,7 @@ Describe con exactitud técnica la arquitectura: el cliente cifra el contenido d
 
 ### Principios Fundamentales de Seguridad:
 1. **Entrega Referenciada por Hash SHA-256:** El cliente o sistema integrador nunca envía el documento original por canales inseguros para solicitarlo; únicamente referencia su identificador criptográfico unívoco SHA-256.
-2. **Cero Contraseñas Humanas (Zero-Knowledge):** No existen contraseñas memorizables. Cada documento se cifra en streaming por bloques mediante **AES-256-GCM (formato `ARCA1` con AAD anti-reordenamiento/truncamiento)** usando una clave simétrica efímera única de 256 bits (DEK) generada en RAM y protegida bajo cifrado de sobre (Envelope Encryption) con el llavero maestro **`ArcamitteKeyring` (`ARCA_KEK_V2`, AES-256-GCM derivado mediante HKDF-SHA256 sobre `ARCAMITTE_FERNET_KEYS`, con compatibilidad retroactiva transparente de descifrado `MultiFernet`)**.
+2. **Cero Contraseñas Humanas (Zero-Knowledge):** No existen contraseñas memorizables. Cada documento se cifra en streaming por bloques mediante **AES-256-GCM (formato `ARCA1` con AAD anti-reordenamiento/truncamiento)** usando una clave simétrica efímera única de 256 bits (DEK) generada en RAM y protegida bajo cifrado de sobre (Envelope Encryption) con el llavero maestro **`ArcamitteKeyring` (`ARCA_KEK_V2`, AES-256-GCM derivado mediante HKDF-SHA256 sobre `ARCAMITTE_FERNET_KEYS`)**.
 3. **Malla Departamental Aislada (UO Mesh):** Soporte multi-entidad mediante Unidades Organizativas (UO). Los documentos viajan cifrados de una UO emisora a una UO receptora con segregación estricta de funciones (`op.acc.3`: Operador emite/consulta, Auditor inspecciona/audita sin emitir, Auditor Global verifica la cadena global sin privilegios de escritura, Admin de UO gobierna su departamento).
 4. **Verificación Desatendida con OTP Efímero:** El destinatario legítimo solicita el archivo mediante su correo corporativo previamente autorizado y recibe un código OTP de 6 dígitos con caducidad estricta (15 min) y límite de intentos (máx. 3). El código se almacena exclusivamente como HMAC-SHA256 con sal aleatoria (nunca en claro).
 5. **Destrucción Segura Física y Crypto-Shredding (*Burn-After-Read* & Sanitización):** Al completarse el consumo (o alcanzarse la fecha de caducidad), la DEK se destruye irreversiblemente en base de datos (*Crypto-Shredding*, compatible con almacenamiento local y S3/MinIO) y, en almacenamiento local, el binario cifrado en disco es sobrescrito con bytes aleatorios criptográficos (`os.urandom`) + `fsync` antes de eliminarlo, garantizando cumplimiento **NIST SP 800-88**.
@@ -74,7 +74,7 @@ sequenceDiagram
     Emisor->>Arca: Envío de archivo + UO Origen/Destino + Correos autorizados
     Arca->>Arca: Generar DEK única de 256 bits (CSPRNG en RAM)
     Arca->>Arca: Cifrar archivo en streaming AES-256-GCM por bloques (ARCA1)
-    Arca->>Arca: Cifrar DEK con MultiFernet KEK (Envelope Encryption)
+    Arca->>Arca: Cifrar DEK con ArcamitteKeyring KEK v2 (AES-256-GCM)
     Arca->>Storage: Guardar binario cifrado (.enc en Local o S3/MinIO)
     Arca->>DB: Registrar metadatos, SHA-256, DEK cifrada y UO Mesh
 
@@ -144,7 +144,7 @@ Arcamitte proporciona tres interfaces diseñadas para distintos propósitos oper
   - `cryptography >= 50.0.2`
   - `drf-spectacular ^0.30.0`
   - `segno ^1.6.6` (generación QR SVG para 2FA/TOTP)
-  - `pypdf ^7.0.0` (estampado forense de metadatos PDF)
+  - `pypdf ^7.2.0` (estampado forense de metadatos PDF y mitigación CVE-2026-150312)
 
 ---
 
@@ -169,9 +169,9 @@ Copie la plantilla de variables de entorno:
 cp .env.example .env
 ```
 
-Genere una clave simétrica Fernet de 32 bytes en formato url-safe base64:
+Genere una clave maestra simétrica de 256 bits (32 bytes en formato url-safe base64):
 ```bash
-poetry run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+poetry run python -c "from arcamitte.crypto import generate_master_key; print(generate_master_key())"
 ```
 Para desarrollo local, edite `.env` con los ajustes mínimos:
 ```dotenv
@@ -225,11 +225,11 @@ docker compose --profile s3 --profile av up -d --build
 ```
 
 ### Controles de Seguridad Aplicados en Producción
-- **Cifrado de Sobre AEAD en Streaming (`ARCA1`):** AES-256-GCM por bloques de 64 KB con AAD anti-reordenamiento/truncamiento + envoltura de DEKs de 256 bits con `MultiFernet`.
+- **Cifrado de Sobre AEAD en Streaming (`ARCA1`):** AES-256-GCM por bloques de 64 KB con AAD anti-reordenamiento/truncamiento + envoltura de DEKs de 256 bits con `ArcamitteKeyring` (`ARCA_KEK_V2`, AES-256-GCM vía HKDF-SHA256).
 - **Sanitización Física + Crypto-Shredding:** Sobrescritura NIST SP 800-88 en local y destrucción irreversible de `encrypted_dek` en BD para cualquier storage (local o S3/MinIO).
 - **Concurrencia y Auditoría Inmutable:** Bloqueos `select_for_update()` en canje OTP y en cabeza de cadena (`AuditChainHead`) para prevenir bifurcaciones de hash chaining; verificación streaming desde génesis.
 - **API M2M Zero-Trust:** Validación estricta de `scopes`, IP allowlist CIDR opcional y `APITokenRateThrottle` compartido vía Redis.
-- **Outbox Transaccional y Scheduler Integrado:** Los envíos SMTP y webhooks SIEM se persisten cifrados con `MultiFernet` en PostgreSQL (`OutboundJob`) dentro de la misma transacción y se despachan de forma resiliente con reintentos exponenciales desde el contenedor `worker` (`manage.py run_outbox_worker`), que también ejecuta periódicamente `close_expired_documents` y `purge_expired_tokens`.
+- **Outbox Transaccional y Scheduler Integrado:** Los envíos SMTP y webhooks SIEM se persisten cifrados con `ArcamitteKeyring` (`ARCA_KEK_V2`) en PostgreSQL (`OutboundJob`) dentro de la misma transacción y se despachan de forma resiliente con reintentos exponenciales desde el contenedor `worker` (`manage.py run_outbox_worker`), que también ejecuta periódicamente `close_expired_documents`, `verify_audit_log_chain()`, `purge_expired_tokens`, `clearsessions` y `purge_old_outbox_jobs`.
 - **Hardening Perimetral y Fail-Secure:** `DEBUG=False` y `/admin/` deshabilitado por defecto, validación obligatoria de `SECRET_KEY`, `ALLOWED_HOSTS`, `ARCAMITTE_FERNET_KEYS`, `ARCAMITTE_RFC3161_CA_BUNDLE` (si RFC 3161 está activo) y `ARCAMITTE_BASE_URL` HTTPS; cabeceras `CSP` con nonce por petición, `Permissions-Policy`, `HSTS`, `CORP`; marca de agua PDF en streaming en modo fail-closed antes del burn; verificación estricta de cadena X.509 y EKU `TIME_STAMPING` en RFC 3161.
 - **Endurecimiento de Contenedores (CIS Docker Benchmark):** `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `tmpfs` noexec/nosuid, límites de RAM/CPU/PIDs, rotación de logs Docker, redes segmentadas (`arcamitte_db`, `arcamitte_cache`, `arcamitte_storage`, `arcamitte_av`, `arcamitte_egress`, `arcamitte_edge`) y perfil opcional `--profile proxy` con Nginx TLS 1.2/1.3 endurecido (`deploy/nginx/arcamitte.conf`).
 
@@ -307,7 +307,7 @@ La batería de tests incluye pruebas específicas contra vectores de ataque y es
 - **Marcas de Agua Forenses en Metadatos (Invisible Stamping) y Hardening Anti-DoS:** Inyección indeleble de trazabilidad forense en el diccionario de metadatos (`/Info`) del PDF sin alterar visualmente las páginas del documento, junto con protección de límite de 1.000 páginas frente a ataques de agotamiento de recursos (`test_advanced_security_phase_b.py`).
 - **Prevención de Secuestro de Sesión (Session Hijacking):** Detección perimetral de discrepancia de IP en peticiones HTTP con cookies activas, invalidación inmediata de sesión, alerta SIEM y registro forense inalterable en `SessionSecurityMiddleware`.
 - **Control de Concurrencia (Single Concurrent Session):** Revocación automática de sesiones anteriores al detectarse un nuevo inicio de sesión desde otro navegador o dispositivo.
-- **Rotación Criptográfica en Caliente (MultiFernet Keyring):** Recifrado transaccional atómico de claves de datos (DEK) en reposo sin pérdida de disponibilidad mediante `python manage.py rotate_master_key`.
+- **Rotación Criptográfica en Caliente (`ArcamitteKeyring` AES-256-GCM):** Recifrado transaccional atómico de claves de datos (DEK), secretos TOTP y trabajos `OutboundJob` en reposo sin pérdida de disponibilidad mediante `python manage.py rotate_master_key`.
 - **Ataques de Fuerza Bruta y Credential Stuffing:** Bloqueo automático de cuentas tras 5 intentos fallidos consecutivos, baneo de IPs tras 10 fallos e intercepción perimetral con `HTTP 403 Forbidden` en `IPBanMiddleware`.
 - **Evasión de Contraseñas (Password Reuse Bypass):** Verificación con `PasswordHistoryValidator` impidiendo alternar o reutilizar cualquiera de las últimas 5 contraseñas previas.
 - **Manipulación de Base de Datos (Data Tampering):** Detección inmediata de adulteración de registros mediante verificación de cadena criptográfica (*Hash Chaining* secuencial).
@@ -318,7 +318,7 @@ La batería de tests incluye pruebas específicas contra vectores de ataque y es
 ### Controles de Seguridad Automatizados en CI/CD (SAST, SCA, Secretos y Contenedores)
 El pipeline de GitHub Actions ([`.github/workflows/tests.yml`](.github/workflows/tests.yml) y [`.github/workflows/security.yml`](.github/workflows/security.yml)) ejecuta automáticamente en cada push, pull request y auditoría semanal:
 - **Tests y System Check:** `manage.py check` y suite completa `pytest` en Python 3.13 y 3.14.
-- **Lint y Shell:** `ruff check` sobre `arcamitte/` y `config/`, y `shellcheck` sobre `scripts/docker-entrypoint.sh`.
+- **Lint y Shell:** `ruff check` sobre `arcamitte/`, `config/`, `scripts/` y `manage.py`, y `shellcheck` sobre `scripts/docker-entrypoint.sh`, `scripts/backup_ens.sh` y `scripts/restore_verify_ens.sh`.
 - **SCA (`pip-audit`):** auditoría estricta de CVEs sobre las dependencias bloqueadas en `poetry.lock`.
 - **SAST Python (`bandit`):** análisis estático bloqueante para severidades Media y Alta.
 - **SAST OWASP + Reglas Custom (`semgrep`):** reglas `p/python`, `p/django`, `p/owasp-top-ten` y reglas propias en [`.semgrep/arcamitte-rules.yml`](.semgrep/arcamitte-rules.yml) (prohibición de `print()`, `mark_safe()`, RNG/hash débil y cifrado en RAM heredado).

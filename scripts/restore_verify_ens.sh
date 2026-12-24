@@ -28,20 +28,35 @@ if [[ -z "${PASSPHRASE_FILE}" || ! -f "${PASSPHRASE_FILE}" ]]; then
     exit 1
 fi
 
-if [[ -f "${ARCHIVE_ENC}.sha256" ]]; then
-    sha256sum -c "${ARCHIVE_ENC}.sha256"
-else
-    echo "ADVERTENCIA: No se encontró manifiesto ${ARCHIVE_ENC}.sha256." >&2
+if [[ ! -f "${ARCHIVE_ENC}.sha256" ]]; then
+    echo "ERROR: Falta el manifiesto obligatorio ${ARCHIVE_ENC}.sha256 (Fail-Closed ENS mp.info.6)." >&2
+    exit 1
 fi
+(cd "$(dirname "${ARCHIVE_ENC}")" && sha256sum -c "$(basename "${ARCHIVE_ENC}.sha256")")
 
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass "file:${PASSPHRASE_FILE}" -in "${ARCHIVE_ENC}" | tar -xzf - -C "${WORKDIR}"
 
 if [[ -f "${WORKDIR}/database.dump" ]]; then
+    if [[ ! -s "${WORKDIR}/database.dump" ]]; then
+        echo "ERROR: El volcado PostgreSQL está vacío." >&2
+        exit 1
+    fi
     if command -v pg_restore >/dev/null 2>&1; then
         pg_restore --list "${WORKDIR}/database.dump" >/dev/null
     fi
     echo "OK: Volcado PostgreSQL validado (${WORKDIR}/database.dump)."
 elif [[ -f "${WORKDIR}/database.sqlite3" ]]; then
+    if [[ ! -s "${WORKDIR}/database.sqlite3" ]]; then
+        echo "ERROR: El volcado SQLite está vacío." >&2
+        exit 1
+    fi
+    if command -v sqlite3 >/dev/null 2>&1; then
+        INTEGRITY="$(sqlite3 "${WORKDIR}/database.sqlite3" "PRAGMA integrity_check;")"
+        if [[ "${INTEGRITY}" != "ok" ]]; then
+            echo "ERROR: Fallo en PRAGMA integrity_check de SQLite: ${INTEGRITY}" >&2
+            exit 1
+        fi
+    fi
     echo "OK: Volcado SQLite validado (${WORKDIR}/database.sqlite3)."
 else
     echo "ERROR: El archivo de backup no contiene volcado de base de datos." >&2

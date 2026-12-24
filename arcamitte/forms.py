@@ -242,11 +242,15 @@ class UserManagementForm(forms.ModelForm):
         if self.is_global_admin:
             initial_mfa = False
             initial_global = False
+            initial_global_auditor = False
+            initial_expires = None
             if self.instance and getattr(self.instance, "pk", None):
                 profile = getattr(self.instance, "arcamitte_profile", None)
                 if profile:
                     initial_mfa = getattr(profile, "is_mfa_enforced", False)
                     initial_global = getattr(profile, "is_global_admin", False)
+                    initial_global_auditor = getattr(profile, "is_global_auditor", False)
+                    initial_expires = getattr(profile, "account_expires_at", None)
 
             self.fields["is_mfa_enforced"] = forms.BooleanField(
                 required=False,
@@ -264,6 +268,28 @@ class UserManagementForm(forms.ModelForm):
                 initial=initial_global,
                 help_text=_(
                     "Concede soberanía y control total sobre toda la plataforma sin restricciones: gestión de todas las UOs, todos los usuarios, credenciales API M2M y auditoría forense global."
+                ),
+            )
+            self.fields["is_global_auditor"] = forms.BooleanField(
+                required=False,
+                label=_("Auditor Global de Seguridad (Solo Lectura)"),
+                widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+                initial=initial_global_auditor,
+                help_text=_(
+                    "Rol segregado (ENS op.acc.3) con acceso global de solo lectura a registros de auditoría, verificación de cadena y recibos, sin permisos de escritura ni administración."
+                ),
+            )
+            self.fields["account_expires_at"] = forms.DateTimeField(
+                required=False,
+                label=_("Fecha de expiración de la cuenta"),
+                widget=forms.DateTimeInput(
+                    attrs={"class": "form-control", "type": "datetime-local"},
+                    format="%Y-%m-%dT%H:%M",
+                ),
+                input_formats=["%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"],
+                initial=initial_expires.strftime("%Y-%m-%dT%H:%M") if initial_expires else None,
+                help_text=_(
+                    "Fecha límite tras la cual la cuenta queda inhabilitada automáticamente (ENS op.acc.4)."
                 ),
             )
             if self.is_self:
@@ -432,11 +458,23 @@ class UserManagementForm(forms.ModelForm):
             if self.is_global_admin:
                 is_global = self.cleaned_data.get("is_global_admin", False)
                 profile.is_global_admin = is_global
+                update_fields = ["is_global_admin"]
                 if "is_mfa_enforced" in self.cleaned_data:
                     profile.is_mfa_enforced = self.cleaned_data.get(
                         "is_mfa_enforced", False
                     )
-                profile.save(update_fields=["is_global_admin", "is_mfa_enforced"])
+                    update_fields.append("is_mfa_enforced")
+                if "is_global_auditor" in self.cleaned_data:
+                    profile.is_global_auditor = self.cleaned_data.get(
+                        "is_global_auditor", False
+                    )
+                    update_fields.append("is_global_auditor")
+                if "account_expires_at" in self.cleaned_data:
+                    profile.account_expires_at = self.cleaned_data.get(
+                        "account_expires_at"
+                    )
+                    update_fields.append("account_expires_at")
+                profile.save(update_fields=update_fields)
             user.arcamitte_profile = profile
         return user
 

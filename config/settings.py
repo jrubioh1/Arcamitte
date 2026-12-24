@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import base64
 import importlib.util
 import ipaddress
 import logging
 import os
+import secrets
 import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from cryptography.fernet import Fernet
 from django.core.exceptions import ImproperlyConfigured
 
 logger = logging.getLogger("arcamitte.config")
@@ -88,6 +89,13 @@ def _is_test_runtime() -> bool:
     return ("pytest" in sys.modules) or ("test" in sys.argv)
 
 
+def _validate_master_key_material(candidate: str) -> None:
+    raw_bytes = candidate.encode("ascii")
+    decoded = base64.urlsafe_b64decode(raw_bytes)
+    if len(decoded) != 32 or base64.urlsafe_b64encode(decoded) != raw_bytes:
+        raise ValueError("La clave debe decodificar exactamente 32 bytes en base64 url-safe.")
+
+
 def resolve_fernet_keys(
     raw_single_key: str,
     raw_keyring: str,
@@ -95,7 +103,7 @@ def resolve_fernet_keys(
     allow_ephemeral: bool = False,
 ) -> list[str]:
     """
-    Valida y resuelve el llavero MultiFernet maestro del servidor.
+    Valida y resuelve el llavero maestro AES-256-GCM (ArcamitteKeyring) del servidor.
     - En DEBUG=False: prohíbe claves vacías, placeholders o inválidas (ImproperlyConfigured).
     - En DEBUG=True: exige clave válida salvo ejecución de tests o allow_ephemeral explícito.
     """
@@ -110,11 +118,11 @@ def resolve_fernet_keys(
     validated: list[str] = []
     for idx, candidate in enumerate(candidates):
         try:
-            Fernet(candidate.encode("utf-8"))
+            _validate_master_key_material(candidate)
             validated.append(candidate)
         except (TypeError, ValueError) as exc:
             raise ImproperlyConfigured(
-                f"[ARCAMITTE SECURITY CRITICAL] Clave Fernet #{idx + 1} inválida: {exc}. "
+                f"[ARCAMITTE SECURITY CRITICAL] Clave maestra #{idx + 1} inválida: {exc}. "
                 "Configure claves simétricas reales de 32 bytes base64 url-safe."
             ) from exc
 
@@ -123,12 +131,12 @@ def resolve_fernet_keys(
 
     if debug and allow_ephemeral:
         logger.warning(
-            "[ARCAMITTE SECURITY WARNING] Usando clave Fernet efímera solo para tests/desarrollo."
+            "[ARCAMITTE SECURITY WARNING] Usando clave maestra efímera solo para tests/desarrollo."
         )
-        return [Fernet.generate_key().decode("utf-8")]
+        return [base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii")]
 
     raise ImproperlyConfigured(
-        "[ARCAMITTE SECURITY CRITICAL] Falta una clave Fernet maestra válida en "
+        "[ARCAMITTE SECURITY CRITICAL] Falta una clave maestra válida de 256 bits en "
         "ARCAMITTE_FERNET_KEY / ARCAMITTE_FERNET_KEYS (no se permite fallback aleatorio)."
     )
 
@@ -718,7 +726,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # CONFIGURACIÓN DE ARCAMITTE Y CRIPTOGRAFÍA
 # ==============================================================================
 
-# Claves maestras Fernet (Llavero MultiFernet para rotación sin downtime)
+# Claves maestras KEK de 256 bits (Llavero ArcamitteKeyring AES-256-GCM para rotación sin downtime)
 raw_fernet = _get_setting("ARCAMITTE_FERNET_KEY", fallback="")
 raw_fernet_keys = _get_setting("ARCAMITTE_FERNET_KEYS", fallback="")
 allow_ephemeral_dev_key = _is_test_runtime() or _get_bool_setting(

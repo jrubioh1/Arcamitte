@@ -328,8 +328,6 @@ def apply_watermark_to_pdf_stream(
     Aplica la marca de agua forense en metadatos leyendo desde un stream seekable
     y escribiendo hacia un SpooledTemporaryFile para evitar múltiples copias en RAM.
     """
-    import tempfile
-
     if hasattr(pdf_stream, "seek"):
         pdf_stream.seek(0)
 

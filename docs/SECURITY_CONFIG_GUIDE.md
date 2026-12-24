@@ -67,10 +67,9 @@ Esta es una de las dudas más habituales: **¿Qué pasa cuando roto la clave mae
 ### La respuesta corta:
 > **Las claves maestras antiguas NO se descartan automáticamente**. Y está pensado así a propósito por seguridad absoluta: si se eliminaran solas antes de que confirmes que todo está en orden, o si tuvieras una copia de seguridad antigua, perderías los datos para siempre.
 
-### ¿Cómo funciona el "Llavero" (`ArcamitteKeyring` AES-256-GCM + compatibilidad `MultiFernet`)?
-Arcamitte maneja en memoria un **Llavero Criptográfico (`ArcamitteKeyring`)** alimentado por `ARCAMITTE_FERNET_KEYS` (claves de 32 bytes en base64 url-safe):
-- **Cifrado activo (`ARCA_KEK_V2:`):** Deriva una KEK dedicada de 256 bits vía HKDF-SHA256 y cifra cada DEK, secreto TOTP y payload de Outbox con **AES-256-GCM** (conforme a ENS `op.exp.11` / CCN-STIC-807).
-- **Descifrado retroactivo transparente:** Si encuentra un token legado en formato `MultiFernet` (AES-128-CBC + HMAC-SHA256), lo descifra de forma transparente y `rotate_master_key` lo actualiza automáticamente a `ARCA_KEK_V2:`.
+### ¿Cómo funciona el "Llavero" (`ArcamitteKeyring` AES-256-GCM)?
+Arcamitte maneja en memoria un **Llavero Criptográfico (`ArcamitteKeyring`)** alimentado por `ARCAMITTE_FERNET_KEYS` (claves maestras simétricas de 32 bytes en base64 url-safe):
+- **Cifrado y descifrado exclusivo (`ARCA_KEK_V2:`):** Deriva una KEK dedicada de 256 bits vía **HKDF-SHA256** por cada clave configurada y cifra cada DEK, secreto TOTP y payload de Outbox con **AES-256-GCM** autenticado (conforme a ENS `op.exp.11` / CCN-STIC-807 Nivel ALTO). Cualquier token sin formato `ARCA_KEK_V2:` es rechazado.
 
 ```bash
 # Llavero de claves maestras separadas por coma (.env)
@@ -97,7 +96,7 @@ sequenceDiagram
     autonumber
     actor Admin as Administrador
     participant CLI as rotate_master_key
-    participant Engine as MultiFernet Keyring
+    participant Engine as ArcamitteKeyring (AES-256-GCM)
     participant DB as Base de Datos
 
     Admin->>CLI: Ejecuta comando de rotación
@@ -165,7 +164,7 @@ ARCAMITTE_FERNET_KEYS=Clave_Actual_2026,Clave_Anterior_2025,Clave_Previa_2024
 1. **Cobertura total del ciclo de Backups y Recuperación ante Desastres (DR):**  
    Si rotas la clave una vez al año (o cada 6 meses), tener 3 claves en el llavero cubre entre **1 y 2 años de historial de copias de seguridad**. Si mañana tienes que restaurar una base de datos antigua de hace 10 meses para una auditoría o un peritaje judicial, Arcamitte arrancará y la podrá leer a la primera sin que nadie tenga que buscar llaves contrarreloj.
 2. **Cero impacto en rendimiento:**  
-   Probar 3 claves en memoria RAM mediante el motor Fernet tarda microsegundos imperceptibles (0.0001 segundos). No hay sobrecarga alguna para el servidor.
+   Probar 3 claves en memoria RAM mediante `ArcamitteKeyring` (AES-256-GCM con `key_id` indexado) tarda microsegundos imperceptibles. No hay sobrecarga alguna para el servidor.
 3. **Regla de purga según la Política de Retención de Backups:**  
    La regla para sacar una clave de `.env` es muy sencilla:  
    > *«Solo retira una clave vieja de `.env` cuando todos los backups que fueron cifrados con ella hayan sido legalmente destruidos o purgados por caducidad (ej. pasados 2 años).»*  

@@ -69,20 +69,21 @@ Todo incidente gestionado debe archivarse en el registro institucional del SOC c
 - **Regla 3-2-1:** 3 copias (producción + backup local cifrado + copia externa off-site inmutable/WORM), 2 soportes distintos, 1 fuera de las instalaciones.
 - **Ejecución de copia:**
   ```bash
-  export BACKUP_PASSPHRASE="$(cat /run/secrets/backup_passphrase)"
-  ./scripts/backup_ens.sh /var/backups/arcamitte
+  export ARCAMITTE_BACKUP_PASSPHRASE_FILE="/run/secrets/backup_passphrase"
+  export ARCAMITTE_BACKUP_DIR="/var/backups/arcamitte"
+  ./scripts/backup_ens.sh
   ```
-  Genera un volcado lógico PostgreSQL (`pg_dump`) + archivo `media/` cifrados con **AES-256-CBC + PBKDF2-SHA256** (OpenSSL) y manifiesto `SHA256SUMS` verificable.
+  Genera un volcado lógico PostgreSQL (`pg_dump`) + archivo `media/` cifrados con **AES-256-CBC + PBKDF2-SHA256** (OpenSSL) y manifiesto `<archivo>.tar.gz.enc.sha256` verificable.
 - **Separación de claves:** Las copias de seguridad **NUNCA** deben incluir el fichero `.env` ni `ARCAMITTE_FERNET_KEYS`; el llavero maestro se respalda por separado en el gestor de secretos/HSM corporativo (modelo N-2 recomendado).
 
 ### 3.3 Pruebas Periódicas de Restauración (`op.cont.3`)
 - **Periodicidad:** Mensual automatizada de integridad y **semestral** de simulacro completo con acta firmada.
 - **Verificación automatizada:**
   ```bash
-  export BACKUP_PASSPHRASE="$(cat /run/secrets/backup_passphrase)"
-  ./scripts/restore_verify_ens.sh /var/backups/arcamitte/<timestamp>
+  export ARCAMITTE_BACKUP_PASSPHRASE_FILE="/run/secrets/backup_passphrase"
+  ./scripts/restore_verify_ens.sh /var/backups/arcamitte/arcamitte_backup_<timestamp>.tar.gz.enc
   ```
-  El script verifica las huellas SHA-256, descifra el backup en un directorio temporal aislado (`0700`), valida la integridad del archivo tar/SQL y elimina el directorio temporal al finalizar. En simulacro semestral, levantar una instancia aislada con el volcado restaurado y ejecutar `verify_audit_log_chain()` + prueba de descarga de documento cifrado.
+  El script valida obligatoriamente en modo fail-closed el manifiesto `.sha256`, descifra el backup en un directorio temporal aislado (`0700`), verifica la integridad del volcado (`pg_restore --list` / `PRAGMA integrity_check`) y elimina el directorio temporal al finalizar. En simulacro semestral, levantar una instancia aislada con el volcado restaurado y ejecutar `verify_audit_log_chain()` + prueba de descarga de documento cifrado.
 
 ---
 

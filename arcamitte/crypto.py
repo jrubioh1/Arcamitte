@@ -31,7 +31,6 @@ from collections.abc import Iterator, Sequence
 from typing import Any, BinaryIO
 
 from cryptography.exceptions import InvalidSignature, InvalidTag
-from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -98,15 +97,47 @@ class SecureSpooledTemporaryFile(tempfile.SpooledTemporaryFile[bytes]):
         super().close()
 
 
-def _derive_aes256_kek(raw_fernet_key: str) -> bytes:
+def generate_master_key() -> str:
+    """Genera una clave maestra simétrica CSPRNG de 256 bits (32 bytes en base64 url-safe)."""
+    return base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii")
+
+
+def validate_master_key(raw_key: str | bytes) -> str:
+    """Valida que una clave maestra codifique exactamente 32 bytes (256 bits) en base64 url-safe."""
+    if isinstance(raw_key, str):
+        raw_str = raw_key.strip()
+        try:
+            raw_bytes = raw_str.encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise ArcamitteCryptoError("La clave maestra contiene caracteres no ASCII.") from exc
+    elif isinstance(raw_key, bytes):
+        raw_bytes = raw_key.strip()
+        try:
+            raw_str = raw_bytes.decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise ArcamitteCryptoError("La clave maestra contiene bytes no ASCII.") from exc
+    else:
+        raise ArcamitteCryptoError("La clave maestra debe ser str o bytes.")
+
+    try:
+        decoded = base64.urlsafe_b64decode(raw_bytes)
+    except Exception as exc:
+        raise ArcamitteCryptoError("La clave maestra no es base64 url-safe válida.") from exc
+
+    if len(decoded) != 32 or base64.urlsafe_b64encode(decoded) != raw_bytes:
+        raise ArcamitteCryptoError(
+            "La clave maestra debe codificar exactamente 32 bytes (256 bits) en base64 url-safe."
+        )
+    return raw_str
+
+
+def _derive_aes256_kek(raw_master_key: str) -> bytes:
     """
     Deriva una clave simétrica AES-256 (32 bytes íntegros) mediante HKDF-SHA256
     a partir de una clave maestra de 32 bytes base64 url-safe (CCN-STIC-807 Nivel ALTO).
-    Evita la degradación de Fernet a AES-128-CBC + HMAC-SHA256.
     """
-    raw_material = base64.urlsafe_b64decode(raw_fernet_key.encode("utf-8"))
-    if len(raw_material) != 32:
-        raise ArcamitteCryptoError("La clave maestra debe decodificar exactamente 32 bytes (256 bits).")
+    clean_key = validate_master_key(raw_master_key)
+    raw_material = base64.urlsafe_b64decode(clean_key.encode("ascii"))
     hkdf = HKDF(
         algorithm=hashes.SHA256(),
         length=32,
@@ -119,22 +150,18 @@ def _derive_aes256_kek(raw_fernet_key: str) -> bytes:
 class ArcamitteKeyring:
     """
     Llavero maestro de envoltura de claves (KEK) conforme a CCN-STIC-807 Nivel ALTO (ENS op.exp.11):
-    - Cifra TODOS los nuevos secretos (DEKs, secretos TOTP, cargas Outbox) con AES-256-GCM
-      autenticado (formato prefijado 'ARCA_KEK_V2:').
-    - Mantiene compatibilidad de descifrado y rotación en caliente con tokens MultiFernet heredados.
+    Cifra, descifra y rota todos los secretos (DEKs, secretos TOTP, cargas Outbox) exclusivamente
+    con AES-256-GCM autenticado (formato prefijado 'ARCA_KEK_V2:').
     """
 
     def __init__(self, key_strings: Sequence[str]) -> None:
         if not key_strings:
             raise ArcamitteCryptoError("El llavero maestro no puede estar vacío.")
         self._aes_keys: list[tuple[bytes, AESGCM]] = []
-        fernet_instances: list[Fernet] = []
         for raw_key in key_strings:
-            fernet_instances.append(Fernet(raw_key.encode("utf-8")))
             derived = _derive_aes256_kek(raw_key)
             key_id = hashlib.sha256(derived).digest()[:4]
             self._aes_keys.append((key_id, AESGCM(derived)))
-        self._legacy_multi_fernet = MultiFernet(fernet_instances)
 
     def encrypt(self, data: bytes, *, context: bytes = b"default") -> bytes:
         """Cifra un secreto en AES-256-GCM usando la clave primaria del llavero."""
@@ -146,34 +173,35 @@ class ArcamitteKeyring:
         return KEK_V2_PREFIX + packed
 
     def decrypt(self, token: bytes, *, context: bytes = b"default") -> bytes:
-        """
-        Descifra un token ARCA_KEK_V2 (AES-256-GCM) probando el llavero completo,
-        o realiza fallback transparente a MultiFernet para tokens heredados.
-        """
-        if token.startswith(KEK_V2_PREFIX):
+        """Descifra un token ARCA_KEK_V2 (AES-256-GCM) probando el llavero completo."""
+        if not token.startswith(KEK_V2_PREFIX):
+            raise ArcamitteCryptoError(
+                "Formato de token KEK no soportado: se requiere prefijo ARCA_KEK_V2: (AES-256-GCM)."
+            )
+        try:
+            raw = base64.urlsafe_b64decode(token[len(KEK_V2_PREFIX) :])
+        except Exception as exc:
+            raise ArcamitteCryptoError("Token ARCA_KEK_V2 malformado.") from exc
+        if len(raw) < 4 + KEK_V2_NONCE_LEN + GCM_TAG_LENGTH:
+            raise ArcamitteCryptoError("Token ARCA_KEK_V2 truncado.")
+        token_key_id = raw[:4]
+        nonce = raw[4 : 4 + KEK_V2_NONCE_LEN]
+        ct = raw[4 + KEK_V2_NONCE_LEN :]
+        # Probar primero las claves cuyo key_id coincide y luego el resto por robustez
+        ordered = [pair for pair in self._aes_keys if pair[0] == token_key_id] + [
+            pair for pair in self._aes_keys if pair[0] != token_key_id
+        ]
+        for key_id, aesgcm in ordered:
             try:
-                raw = base64.urlsafe_b64decode(token[len(KEK_V2_PREFIX) :])
-            except Exception as exc:
-                raise InvalidToken("Token ARCA_KEK_V2 malformado.") from exc
-            if len(raw) < 4 + KEK_V2_NONCE_LEN + GCM_TAG_LENGTH:
-                raise InvalidToken("Token ARCA_KEK_V2 truncado.")
-            token_key_id = raw[:4]
-            nonce = raw[4 : 4 + KEK_V2_NONCE_LEN]
-            ct = raw[4 + KEK_V2_NONCE_LEN :]
-            # Probar primero las claves cuyo key_id coincide y luego el resto por robustez
-            ordered = [pair for pair in self._aes_keys if pair[0] == token_key_id] + [
-                pair for pair in self._aes_keys if pair[0] != token_key_id
-            ]
-            for key_id, aesgcm in ordered:
-                try:
-                    return aesgcm.decrypt(nonce, ct, KEK_V2_PREFIX + key_id + context)
-                except InvalidTag:
-                    continue
-            raise InvalidToken("Ninguna clave del llavero pudo autenticar el token ARCA_KEK_V2.")
-        return self._legacy_multi_fernet.decrypt(token)
+                return aesgcm.decrypt(nonce, ct, KEK_V2_PREFIX + key_id + context)
+            except InvalidTag:
+                continue
+        raise ArcamitteCryptoError(
+            "Ninguna clave del llavero pudo autenticar el token ARCA_KEK_V2."
+        )
 
     def rotate(self, token: bytes, *, context: bytes = b"default") -> bytes:
-        """Descifra (v2 o Fernet heredado) y recifra siempre con la clave primaria en AES-256-GCM."""
+        """Descifra y recifra con la clave primaria activa en AES-256-GCM."""
         plaintext = self.decrypt(token, context=context)
         return self.encrypt(plaintext, context=context)
 

@@ -4,7 +4,7 @@ Demostración interactiva del flujo desatendido de Arcamitte (OWASP Top 10 & Zer
 
 Principios de diseño y reglas de oro validadas:
 1. Cero transporte del binario por el cliente (identificación unívoca por hash SHA-256).
-2. Sin contraseñas humanas (Zero Human-Readable Passwords, DEK simétrica y Fernet).
+2. Sin contraseñas humanas (Zero Human-Readable Passwords, DEK AES-256-GCM y ArcamitteKeyring).
 3. Burn-After-Read con destrucción segura física (Zeroization/Shredding con os.urandom).
 4. Verificación en tiempo real por OTP de 6 dígitos (caducidad 15 min, máx. 3 intentos).
 5. Descarga de auditoría administrativa preservada para personal autorizado.
@@ -21,16 +21,20 @@ os.environ.setdefault("ARCAMITTE_OUTBOX_IMMEDIATE_DELIVERY", "true")
 import django
 django.setup()
 
-from django.conf import settings
-from django.core import mail
-from django.core.files.uploadedfile import SimpleUploadedFile
-from arcamitte.models import AccessVerificationToken, DocumentAccessLog, EncryptedDocument
-from arcamitte.services import (
+from django.conf import settings  # noqa: E402
+from django.core import mail  # noqa: E402
+from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: E402
+from arcamitte.models import (  # noqa: E402
+    AccessVerificationToken,
+    DocumentAccessLog,
+    EncryptedDocument,
+)
+from arcamitte.services import (  # noqa: E402
     consume_document_with_otp,
     request_document_access,
     upload_and_encrypt_document,
 )
-from arcamitte.validators import validate_document_file
+from arcamitte.validators import validate_document_file  # noqa: E402
 
 BASE_URL = os.environ.get("ARCAMITTE_API_URL", "http://127.0.0.1:8000")
 

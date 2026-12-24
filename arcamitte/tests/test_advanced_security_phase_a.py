@@ -333,7 +333,7 @@ class SessionSecurityMiddlewareTests(TestCase):
 
 
 class MasterKeyRotationTests(TestCase):
-    """Pruebas de rotación atómica de claves maestras (MultiFernet Keyring)."""
+    """Pruebas de rotación atómica de claves maestras (ArcamitteKeyring AES-256-GCM)."""
 
     def setUp(self) -> None:
         self.uo = OrganizationalUnit.objects.create(

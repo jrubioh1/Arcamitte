@@ -4,10 +4,10 @@ import getpass
 import logging
 from typing import Any
 
-from cryptography.fernet import Fernet
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
+from arcamitte.crypto import generate_master_key, validate_master_key
 from arcamitte.models import EncryptedDocument, OutboundJob, UserProfile
 from arcamitte.services import rotate_master_keys
 
@@ -16,8 +16,8 @@ logger = logging.getLogger(__name__)
 
 class Command(BaseCommand):
     help = (
-        "Ejecuta la rotación criptográfica de la clave maestra del servidor (MultiFernet Keyring).\n"
-        "Recifra de forma atómica todas las claves de datos (DEK) de documentos y secretos TOTP (NIST SP 800-57)."
+        "Ejecuta la rotación criptográfica de la clave maestra del servidor (ArcamitteKeyring AES-256-GCM).\n"
+        "Recifra de forma atómica todas las claves de datos (DEK), secretos TOTP y trabajos Outbox (NIST SP 800-57)."
     )
 
     def add_arguments(self, parser: Any) -> None:
@@ -32,12 +32,12 @@ class Command(BaseCommand):
         parser.add_argument(
             "--new-key",
             type=str,
-            help="Nueva clave maestra Fernet (32 bytes url-safe base64; preferir --use-current-primary).",
+            help="Nueva clave maestra de 256 bits (32 bytes url-safe base64; preferir --use-current-primary).",
         )
         parser.add_argument(
             "--generate",
             action="store_true",
-            help="Genera automáticamente una nueva clave maestra Fernet (solo desarrollo o con --force-offline).",
+            help="Genera automáticamente una nueva clave maestra de 256 bits (solo desarrollo o con --force-offline).",
         )
         parser.add_argument(
             "--force-offline",
@@ -74,7 +74,7 @@ class Command(BaseCommand):
                     "en su gestor de secretos, despliéguela primero en ARCAMITTE_FERNET_KEYS y "
                     "ejecute '--use-current-primary' (o pase '--force-offline' en ventana de mantenimiento)."
                 )
-            new_key = Fernet.generate_key().decode("utf-8")
+            new_key = generate_master_key()
         elif not new_key:
             raise CommandError(
                 "Debe usar '--use-current-primary' (recomendado), '--new-key <KEY>' o '--generate'."
@@ -82,10 +82,10 @@ class Command(BaseCommand):
 
         new_key = new_key.strip()
         try:
-            Fernet(new_key.encode("utf-8"))
+            new_key = validate_master_key(new_key)
         except Exception as exc:
             raise CommandError(
-                f"La clave maestra proporcionada no es una clave Fernet válida de 32 bytes base64 url-safe: {exc}"
+                f"La clave maestra proporcionada no es una clave válida de 32 bytes base64 url-safe: {exc}"
             ) from None
 
         key_fp = hashlib.sha256(new_key.encode("utf-8")).hexdigest()[:16]

@@ -342,16 +342,16 @@ def _validate_tst_info(
     if not hmac.compare_digest(imprint_parts[1].value, original_hash):
         return False, "La huella digital original no coincide con el MessageImprint del sello.", None
 
-    # Parsear TSTInfo.genTime (fields[4], tag 0x18 GeneralizedTime) — ENS mp.info.4
-    gen_time: Optional[datetime.datetime] = None
-    if fields[4].tag == 0x18:
-        gen_time = _parse_asn1_generalized_time(fields[4].value)
-        if gen_time is None:
-            return False, "Campo genTime malformado en TSTInfo.", None
-        if expected_nonce is not None:
-            now_utc = datetime.datetime.now(datetime.timezone.utc)
-            if abs((now_utc - gen_time).total_seconds()) > 600:
-                return False, "Deriva temporal excesiva (>10 min) en TSTInfo.genTime de la TSA.", None
+    # Parsear TSTInfo.genTime (fields[4], tag 0x18 GeneralizedTime obligatorio RFC 3161) — ENS mp.info.4
+    if fields[4].tag != 0x18:
+        return False, "Campo obligatorio genTime (GeneralizedTime) ausente en TSTInfo.", None
+    gen_time: Optional[datetime.datetime] = _parse_asn1_generalized_time(fields[4].value)
+    if gen_time is None:
+        return False, "Campo genTime malformado en TSTInfo.", None
+    if expected_nonce is not None:
+        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        if abs((now_utc - gen_time).total_seconds()) > 600:
+            return False, "Deriva temporal excesiva (>10 min) en TSTInfo.genTime de la TSA.", None
 
     if expected_nonce is not None:
         nonce_matched = False

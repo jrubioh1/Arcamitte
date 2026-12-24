@@ -15,7 +15,7 @@
 				</h1>
 				<p class="text-muted small mb-0">
 					{% if is_new %}
-						{% trans "Cree una nueva cuenta de acceso. Se remitirá automáticamente una clave temporal por correo." %}
+						{% trans "Cree una nueva cuenta de acceso. Se remitirá automáticamente un enlace seguro de restablecimiento de un solo uso por correo." %}
 					{% else %}
 						{% trans "Actualice los datos personales, estado y privilegios de" %} <strong>{{ target_user.username }}</strong>.
 					{% endif %}
@@ -164,6 +164,32 @@
 						</div>
 					{% endif %}
 
+					{% if form.is_global_auditor %}
+						<div class="mb-4">
+							<div class="card border rounded-3 p-3 {% if form.is_global_auditor.value %}border-warning bg-warning-subtle bg-opacity-10{% endif %}">
+								<div class="form-check mb-1">
+									{{ form.is_global_auditor }}
+									<label class="form-check-label fw-bold text-dark ms-1" for="{{ form.is_global_auditor.id_for_label }}">
+										{{ form.is_global_auditor.label }}
+									</label>
+								</div>
+								<div class="text-muted small ms-4">
+									{{ form.is_global_auditor.help_text }}
+								</div>
+							</div>
+						</div>
+					{% endif %}
+
+					{% if form.account_expires_at %}
+						<div class="mb-4">
+							<label for="{{ form.account_expires_at.id_for_label }}" class="form-label fw-semibold small">
+								{{ form.account_expires_at.label }}
+							</label>
+							{{ form.account_expires_at }}
+							<div class="form-text">{{ form.account_expires_at.help_text }}</div>
+						</div>
+					{% endif %}
+
 					{% if form.is_mfa_enforced %}
 						<div class="mb-4">
 							<h6 class="fw-bold text-dark mb-1 d-flex align-items-center gap-2">
@@ -190,7 +216,7 @@
 						</a>
 						<button type="submit" class="btn btn-primary d-flex align-items-center gap-1">
 							<i data-feather="check" style="width:16px;height:16px;"></i>
-							<span>{% if is_new %}{% trans "Crear Usuario y Enviar Clave" %}{% else %}{% trans "Guardar Cambios" %}{% endif %}</span>
+							<span>{% if is_new %}{% trans "Crear Usuario y Enviar Enlace Seguro" %}{% else %}{% trans "Guardar Cambios" %}{% endif %}</span>
 						</button>
 					</div>
 				</form>

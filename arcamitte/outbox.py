@@ -4,7 +4,7 @@ Cola Transactional Outbox cifrada en PostgreSQL para Arcamitte.
 Garantiza:
 - Atomicidad ACID: los correos OTP y alertas SIEM se encolan en la misma transacción
   que el cambio de estado de la bóveda.
-- Confidencialidad en reposo: la carga útil JSON se cifra con MultiFernet y se purga
+- Confidencialidad en reposo: la carga útil JSON se cifra con ArcamitteKeyring (AES-256-GCM) y se purga
   inmediatamente tras la entrega confirmada.
 - Aislamiento de carriles por prioridad: correos OTP (HIGH=10) nunca quedan bloqueados
   por webhooks SIEM lentos o caídos (LOW=50).

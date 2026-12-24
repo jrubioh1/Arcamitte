@@ -57,9 +57,9 @@ Al generar un token en el Dashboard de Arcamitte, se le asigna de manera estrict
 
 | Ámbito (Scope) | Descripción | Endpoints Autorizados |
 | :--- | :--- | :--- |
-| `documents:create` | Subida e ingesta de documentos confidenciales para cifrado inmediato. | `POST /api/v1/documents/` |
-| `documents:read` | Consulta del estado criptográfico, verificación por hash y plantilla de correo. | `GET /api/v1/documents/`, `GET /api/v1/documents/{file_hash}/`, `GET /api/v1/documents/{file_hash}/status/`, `GET /api/v1/documents/{file_hash}/email-template/`, `POST /api/v1/documents/check-hash/` |
-| `uos:read` | Consulta del catálogo de Unidades Organizativas internas y destinatarios autorizados. | `GET /api/v1/uos/`, `GET /api/v1/uos/{identifier}/`, `GET /api/v1/uos/{identifier}/recipients/` |
+| `documents:create` | Subida e ingesta de documentos confidenciales y comprobación preliminar por hash. | `POST /api/v1/documents/`, `POST /api/v1/documents/check-hash/` |
+| `documents:read` | Consulta del estado criptográfico, listado, detalle y plantilla de correo. | `GET /api/v1/documents/`, `GET /api/v1/documents/{file_hash}/`, `GET /api/v1/documents/{file_hash}/status/`, `GET /api/v1/documents/{file_hash}/email-template/` |
+| `uos:read` | Consulta del catálogo de Unidades Organizativas internas y destinatarios autorizados. | `GET /api/v1/uos/`, `GET /api/v1/uos/{identifier}/recipients/` |
 
 ---
 
@@ -101,7 +101,7 @@ Permite a un sistema autorizado ingerir un archivo confidencial para su custodia
 #### Ejemplo de Petición cURL
 ```bash
 curl -X POST https://arcamitte.empresa.local/api/v1/documents/ \
-  -H "X-API-Key: arca_live_9d8f3a8b4c2e1f0e9d8c7b6a5f4e3d2c1b0a" \
+  -H "X-API-Key: arca_live_SU_TOKEN_AQUI" \
   -F "original_file=@expediente_auditoria.pdf" \
   -F "allowed_emails=director@empresa.com" \
   -F "description=Expediente Confidencial de Auditoría Q3"
@@ -137,7 +137,7 @@ Permite a los sistemas clientes verificar si un documento sigue en custodia acti
 #### Ejemplo de Petición
 ```bash
 curl -X GET https://arcamitte.empresa.local/api/v1/documents/c5f590b2b80041d8e1f5f3e9c68c34fba3f5e5529f7cf7c65d63f47e09961dbf/status/ \
-  -H "X-API-Key: arca_live_9d8f3a8b4c2e1f0e9d8c7b6a5f4e3d2c1b0a"
+  -H "X-API-Key: arca_live_SU_TOKEN_AQUI"
 ```
 
 #### Respuesta Exitosa (200 OK)
@@ -163,7 +163,6 @@ Permite a sistemas externos sincronizar los departamentos u oficinas disponibles
 - **Método:** `GET`
 - **Rutas:**
   - Listado: `GET /api/v1/uos/`
-  - Detalle por ID, código numérico o Alias: `GET /api/v1/uos/{identifier}/`
   - Destinatarios autorizados de la UO: `GET /api/v1/uos/{identifier}/recipients/`
 - **Ámbito Requerido:** `uos:read`
 

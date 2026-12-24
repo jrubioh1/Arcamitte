@@ -6,13 +6,14 @@ from pathlib import Path
 from typing import Any
 
 import pypdf
-from cryptography.fernet import Fernet
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.utils import timezone
+
+from arcamitte.crypto import generate_master_key
 
 from arcamitte.models import (
     DocumentAccessLog,
@@ -43,7 +44,7 @@ def _process_dotenv_line(
     line: str,
     remaining: dict[str, str],
 ) -> tuple[str, bool]:
-    """Actualiza una línea de .env si coincide con claves de staging o placeholder Fernet."""
+    """Actualiza una línea de .env si coincide con claves de staging o placeholder de clave maestra."""
     stripped = line.strip()
     if not stripped or stripped.startswith("#") or "=" not in stripped:
         return line, False
@@ -52,7 +53,7 @@ def _process_dotenv_line(
     if key == "ARCAMITTE_FERNET_KEY":
         remaining.pop(key, None)
         if not val or "cambiame" in val.lower() or "reemplazar" in val.lower():
-            return f"ARCAMITTE_FERNET_KEY={Fernet.generate_key().decode()}", True
+            return f"ARCAMITTE_FERNET_KEY={generate_master_key()}", True
         return line, False
     if key in remaining:
         return f"{key}={remaining.pop(key)}", False
@@ -73,7 +74,7 @@ def _upsert_staging_dotenv(env_file: Path, updates: dict[str, str]) -> bool:
 
     has_fernet = any(ln.strip().startswith("ARCAMITTE_FERNET_KEY=") for ln in new_lines)
     if not has_fernet:
-        new_lines.append(f"ARCAMITTE_FERNET_KEY={Fernet.generate_key().decode()}")
+        new_lines.append(f"ARCAMITTE_FERNET_KEY={generate_master_key()}")
         remaining.pop("ARCAMITTE_FERNET_KEY", None)
         generated_key = True
 

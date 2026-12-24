@@ -2,7 +2,7 @@
 Suite de pruebas de regresión de cumplimiento ENS vigente (RD 311/2022) Categoría ALTA.
 
 Verifica de forma determinista y sin mocks débiles cada control técnico remediado:
-- op.exp.11 / CCN-STIC-807: KEK AES-256-GCM (ARCA_KEK_V2), compatibilidad legacy Fernet, rotación de Outbox.
+- op.exp.11 / CCN-STIC-807: KEK AES-256-GCM (ARCA_KEK_V2) exclusivo, rechazo de tokens heredados, rotación de Outbox.
 - mp.si.5: Sanitización segura de ficheros temporales (SecureSpooledTemporaryFile).
 - op.exp.10: Inmutabilidad ORM (ImmutableAuditQuerySet), bloqueo force_hard_delete en producción y AuditChainHead.
 - mp.info.3: Firma / sello electrónico asimétrico (Ed25519) en recibos de exportación.
@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import datetime
 import io
-import os
 import shutil
 import tempfile
 import time
@@ -46,14 +45,15 @@ from django.utils import timezone
 
 from arcamitte.crypto import (
     KEK_V2_PREFIX,
+    ArcamitteCryptoError,
     ArcamitteKeyring,
     SecureSpooledTemporaryFile,
+    generate_master_key,
     sign_audit_payload,
     verify_audit_signature,
 )
 from arcamitte.models import (
     APIToken,
-    AuditChainHead,
     AuditExportReceipt,
     DocumentAccessLog,
     EncryptedDocument,
@@ -93,8 +93,8 @@ from arcamitte.watermark import apply_pdf_watermark, sanitize_office_document_st
 from config.settings import validate_production_settings
 
 User = get_user_model()
-TEST_KEY_1 = Fernet.generate_key().decode("utf-8")
-TEST_KEY_2 = Fernet.generate_key().decode("utf-8")
+TEST_KEY_1 = generate_master_key()
+TEST_KEY_2 = generate_master_key()
 
 
 @override_settings(
@@ -161,11 +161,19 @@ class ENSHighComplianceRegressionTests(TestCase):
     # ------------------------------------------------------------------
     # 1. Criptografía KEK v2 (AES-256-GCM), rotación Outbox y mp.si.5
     # ------------------------------------------------------------------
-    def test_kek_v2_aes256_gcm_legacy_compat_and_outbox_rotation(self) -> None:
-        """[op.exp.11] ArcamitteKeyring cifra con ARCA_KEK_V2 (AES-256-GCM), descifra Fernet heredado y rota Outbox."""
+    def test_kek_v2_aes256_gcm_strict_and_outbox_rotation(self) -> None:
+        """[op.exp.11] ArcamitteKeyring cifra exclusivamente con ARCA_KEK_V2 (AES-256-GCM), rechaza tokens Fernet heredados y rota Outbox."""
         legacy_token = Fernet(TEST_KEY_1.encode("utf-8")).encrypt(b"secret-payload-legacy")
         keyring = ArcamitteKeyring([TEST_KEY_1])
-        self.assertEqual(keyring.decrypt(legacy_token), b"secret-payload-legacy")
+        with self.assertRaises(ArcamitteCryptoError):
+            keyring.decrypt(legacy_token)
+
+        # Códigos de rescate solo aceptan hash salteado (rechazan SHA-256 sin sal heredado)
+        import hashlib
+        from arcamitte.totp import verify_scratch_code
+
+        unsalted_hash = hashlib.sha256(b"ABCD1234EFGH5678").hexdigest()
+        self.assertFalse(verify_scratch_code("ABCD-1234-EFGH-5678", unsalted_hash))
 
         v2_token = keyring.encrypt(b"secret-payload-v2")
         self.assertTrue(v2_token.startswith(KEK_V2_PREFIX))
@@ -451,6 +459,53 @@ class ENSHighComplianceRegressionTests(TestCase):
         self.client.force_login(self.global_auditor)
         self.assertEqual(self.client.get(reverse("dashboard:uo_list")).status_code, 200)
         self.assertEqual(self.client.get(reverse("dashboard:audit_verify_chain")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("dashboard:analytics")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("dashboard:analytics_data")).status_code, 200)
+        self.assertEqual(
+            self.client.get(reverse("dashboard:analytics_drilldown"), {"type": "docs"}).status_code,
+            200,
+        )
+        # Segregación estricta op.acc.3: el Auditor Global NO puede terminar/destruir documentos
+        from types import SimpleNamespace
+        from arcamitte.services import can_user_or_token_terminate_document
+
+        self.assertFalse(
+            can_user_or_token_terminate_document(
+                SimpleNamespace(user=self.global_auditor, auth=None), doc
+            )
+        )
+        detail_resp = self.client.get(
+            reverse("dashboard:document_detail", kwargs={"file_hash": doc.file_hash})
+        )
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertTrue(detail_resp.context["can_audit_download"])
+        export_resp = self.client.post(
+            reverse("dashboard:audit_export"), {"reason": "Auditoría Global ENS"}
+        )
+        self.assertEqual(export_resp.status_code, 200)
+
+        # API v1 acepta y serializa classification (ENS mp.info.2) y fuerza FIRST_ACCESS en RESTRINGIDO
+        _, raw_api_token = APIToken.generate_token(
+            name="ENS Classification Token",
+            created_by=self.global_admin,
+            uo=self.uo,
+            scopes=["documents:create", "documents:read"],
+        )
+        api_pdf = SimpleUploadedFile("api_restringido.pdf", make_valid_pdf_bytes("api-rest"))
+        api_resp = self.client.post(
+            "/api/v1/documents/",
+            {
+                "original_file": api_pdf,
+                "allowed_emails": '["a@arcamitte.local", "b@arcamitte.local"]',
+                "burn_policy": EncryptedDocument.BurnPolicy.ALL_RECIPIENTS,
+                "classification": EncryptedDocument.Classification.RESTRINGIDO,
+            },
+            HTTP_X_API_KEY=raw_api_token,
+        )
+        self.assertEqual(api_resp.status_code, 201)
+        api_data = api_resp.json()
+        self.assertEqual(api_data["classification"], EncryptedDocument.Classification.RESTRINGIDO)
+        self.assertEqual(api_data["burn_policy"], EncryptedDocument.BurnPolicy.FIRST_ACCESS)
 
         # Idle timeout (mp.eq.2)
         with override_settings(ARCAMITTE_SESSION_IDLE_TIMEOUT=60):

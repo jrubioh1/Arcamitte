@@ -217,13 +217,20 @@ jobs:
           format: cyclonedx
           output: sbom-cyclonedx.json
 
+      - name: Upload CycloneDX SBOM Artifact (ENS op.exp.1 / op.ext.3)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: arcamitte-sbom-cyclonedx
+          path: sbom-cyclonedx.json
+          retention-days: 30
+
       - name: Scan IaC & Docker Compose configuration with Trivy (ENS op.exp.2)
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           scan-type: config
           scan-ref: .
           format: table
-          exit-code: false
+          exit-code: "0"
           severity: MEDIUM,HIGH,CRITICAL
 
       - name: Scan image with Trivy (HIGH/CRITICAL)
@@ -231,7 +238,7 @@ jobs:
         with:
           image-ref: arcamitte:ci
           format: table
-          exit-code: true
+          exit-code: "1"
           ignore-unfixed: false
           vuln-type: os,library
           severity: HIGH,CRITICAL
