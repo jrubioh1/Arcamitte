@@ -1,5 +1,5 @@
 {% extends "arcamitte/base.html" %}
-{% load i18n %}
+{% load i18n arcamitte_audit %}
 
 {% block title %}{% trans "Dashboard" %}{% endblock %}
 
@@ -213,7 +213,7 @@
 										<span class="arca-timeline-tag">
 											{{ log.get_action_display|default:log.action }}
 										</span>
-										<p class="arca-timeline-detail">{{ log.details|truncatechars:45|default:log.email }}</p>
+										<p class="arca-timeline-detail">{{ log.details|audit_details_text|truncatechars:65|default:log.email }}</p>
 									</div>
 									<div class="arca-timeline-meta">
 										<time class="arca-timeline-time" datetime="{{ log.created_at|date:'c' }}">{{ log.created_at|date:"H:i:s" }}</time>

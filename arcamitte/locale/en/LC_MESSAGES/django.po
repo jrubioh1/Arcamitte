@@ -7410,3 +7410,25 @@ msgstr "Create a new access account. A secure single-use password reset link wil
 
 msgid "Carga útil cifrada (AES-256-GCM)"
 msgstr "Encrypted payload (AES-256-GCM)"
+
+
+msgid "Clasificación:"
+msgstr "Classification:"
+
+msgid "Copiar clave"
+msgstr "Copy key"
+
+msgid "Copiar clave secreta TOTP"
+msgstr "Copy TOTP secret key"
+
+msgid "Escanee el código QR con su aplicación autenticadora compatible con TOTP HMAC-SHA256 (Aegis, 2FAS, FreeOTP+, Proton Authenticator, KeePassXC, Bitwarden o 1Password) e introduzca el código de 6 dígitos para vincular su cuenta."
+msgstr "Scan the QR code with your TOTP HMAC-SHA256 compatible authenticator app (Aegis, 2FAS, FreeOTP+, Proton Authenticator, KeePassXC, Bitwarden or 1Password) and enter the 6-digit code to link your account."
+
+msgid "No"
+msgstr "No"
+
+msgid "Si pierde acceso a su dispositivo autenticador, podrá iniciar sesión utilizando cualquiera de estos códigos de rescate únicos. Solo se muestran en esta ocasión y están almacenados en el servidor exclusivamente como hashes criptográficos salteados PBKDF2-SHA256."
+msgstr "If you lose access to your authenticator device, you can sign in using any of these one-time recovery codes. They are shown only once and are stored on the server exclusively as salted PBKDF2-SHA256 cryptographic hashes."
+
+msgid "Sí"
+msgstr "Sí"

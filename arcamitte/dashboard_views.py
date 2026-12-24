@@ -22,6 +22,7 @@ from django.utils.translation import gettext_lazy as _
 from django.views import View
 from django.views.generic import ListView, TemplateView
 
+from arcamitte.audit_formatting import format_audit_details_text
 from arcamitte.forms import (
     BatchImportForm,
     OrganizationalUnitForm,
@@ -3667,7 +3668,7 @@ class DashboardAnalyticsDrilldownView(LoginRequiredMixin, View):
             "created_at": timezone.localtime(log.created_at).strftime(
                 "%d/%m/%Y %H:%M:%S"
             ),
-            "details": log.details or "-",
+            "details": format_audit_details_text(log.details) or "-",
             "origin_uo": log.origin_uo.alias if log.origin_uo else "-",
         }
 

@@ -666,3 +666,40 @@ class ENSHighComplianceRegressionTests(TestCase):
         dlq_job.refresh_from_db()
         self.assertEqual(dlq_job.status, OutboundJob.Status.FAILED)
         self.assertEqual(dlq_job.encrypted_payload, "")
+
+    def test_audit_details_human_formatting_and_mfa_responsive_classes(self) -> None:
+        """Los detalles JSON de auditoría se renderizan en claro (sin JSON crudo) y MFA envuelve claves de 256 bits."""
+        from arcamitte.audit_formatting import format_audit_details_text
+
+        formatted = format_audit_details_text(
+            '{"filename": "acta.pdf", "classification": "CONFIDENCIAL", "burn_policy": "FIRST_ACCESS", "recipients_count": 2}'
+        )
+        self.assertNotIn("{", formatted)
+        self.assertNotIn("burn_policy", formatted)
+        self.assertIn("acta.pdf", formatted)
+        self.assertIn("Confidencial", formatted)
+        self.assertIn("Primer acceso", formatted)
+
+        pdf_file = SimpleUploadedFile("detalle_legible.pdf", make_valid_pdf_bytes("legible"))
+        doc = upload_and_encrypt_document(
+            original_file=pdf_file,
+            allowed_emails=["dest@arcamitte.local"],
+            origin_uo=self.uo,
+            uploaded_by=self.operator,
+            classification=EncryptedDocument.Classification.CONFIDENCIAL,
+        )
+        self.client.force_login(self.global_admin)
+        detail_resp = self.client.get(reverse("dashboard:document_detail", args=[doc.file_hash]))
+        self.assertEqual(detail_resp.status_code, 200)
+        html = detail_resp.content.decode("utf-8")
+        self.assertNotIn('{"burn_policy"', html)
+        self.assertNotIn('"recipients_count"', html)
+        self.assertIn("arca-audit-detail-chip", html)
+        self.assertIn("Primer acceso", html)
+
+        # La pantalla de configuración MFA envuelve claves de 256 bits sin desbordamiento
+        totp_resp = self.client.get(reverse("dashboard:totp_setup"))
+        self.assertEqual(totp_resp.status_code, 200)
+        totp_html = totp_resp.content.decode("utf-8")
+        self.assertIn("arca-qr-box-code", totp_html)
+        self.assertIn("text-break", totp_html)

@@ -238,6 +238,7 @@ body {
   color: #1c1b19;
   border: 1px solid #e5e1da;
   border-radius: var(--arca-radius-md);
+  overflow: hidden;
 }
 
 .arca-qr-box-hint {
@@ -248,6 +249,57 @@ body {
   color: #1c1b19;
   background-color: #f2efea;
   border: 1px solid #e5e1da;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--arca-radius-sm, 0.375rem);
+  font-size: 0.85rem;
+  line-height: 1.55;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  white-space: normal;
+}
+
+.arca-scratch-code {
+  font-size: 0.85rem;
+  letter-spacing: 0.03em;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.arca-audit-details-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  align-items: center;
+}
+
+.arca-audit-detail-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem;
+  max-width: 100%;
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--arca-radius-sm, 0.375rem);
+  background-color: var(--arca-surface-subtle, #f6f4f0);
+  border: 1px solid var(--arca-border-color, #e5e1da);
+  color: var(--arca-text-main, #1c1b19);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.arca-audit-detail-label {
+  font-weight: 600;
+  color: var(--arca-text-muted, #605d57);
+}
+
+.arca-audit-detail-value {
+  color: var(--arca-text-main, #1c1b19);
+  overflow-wrap: anywhere;
 }
 
 .arca-auth-body {

@@ -1,0 +1,14 @@
+{% if is_structured %}
+	<div class="arca-audit-details-list">
+		{% for item in items %}
+			<span class="arca-audit-detail-chip">
+				<span class="arca-audit-detail-label">{{ item.label }}:</span>
+				<span class="arca-audit-detail-value">{{ item.value }}</span>
+			</span>
+		{% endfor %}
+	</div>
+{% elif text %}
+	<span class="text-break">{{ text }}</span>
+{% else %}
+	<span class="text-muted">&mdash;</span>
+{% endif %}

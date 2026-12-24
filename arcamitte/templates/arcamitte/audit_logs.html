@@ -1,5 +1,5 @@
 {% extends "arcamitte/base.html" %}
-{% load i18n %}
+{% load i18n arcamitte_audit %}
 
 {% block title %}{% trans "Trazabilidad Forense" %}{% endblock %}
 
@@ -148,7 +148,7 @@
 							<strong>{% if log.email %}{{ log.email }}{% else %}{% trans "Sistema" %}{% endif %}</strong>
 						</td>
 						<td class="small text-muted">
-							{{ log.details }}
+							{% render_audit_details log.details %}
 						</td>
 						<td class="font-mono small">
 							{% if log.log_hash %}

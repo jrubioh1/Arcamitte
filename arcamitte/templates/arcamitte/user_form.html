@@ -96,8 +96,8 @@
 
 					<!-- Estado Operativo de la Cuenta -->
 					<div class="card border rounded-3 p-3 mb-4 bg-light-subtle">
-						<div class="d-flex align-items-start justify-content-between">
-							<div class="me-3">
+						<div class="d-flex align-items-start justify-content-between flex-wrap gap-2">
+							<div class="me-md-3">
 								<div class="form-check form-switch mb-1">
 									{{ form.is_active }}
 									<label class="form-check-label fw-bold text-dark ms-1" for="{{ form.is_active.id_for_label }}">
@@ -210,7 +210,7 @@
 						</div>
 					{% endif %}
 
-					<div class="d-flex justify-content-end gap-2">
+					<div class="d-flex justify-content-end flex-wrap gap-2">
 						<a href="{% url 'dashboard:user_list' %}" class="btn btn-light border">
 							{% trans "Cancelar" %}
 						</a>

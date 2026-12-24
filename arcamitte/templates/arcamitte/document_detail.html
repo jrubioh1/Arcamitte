@@ -1,5 +1,5 @@
 {% extends "arcamitte/base.html" %}
-{% load i18n %}
+{% load i18n arcamitte_audit %}
 
 {% block title %}{% trans "Detalle del Asiento" %} - {{ doc.original_filename }}{% endblock %}
 
@@ -18,7 +18,7 @@
 				<span class="arca-status-pill is-inactive"><span class="arca-status-dot" aria-hidden="true"></span>{% trans "Inactivo" %}</span>
 			{% endif %}
 		</h1>
-		<div class="text-muted small font-mono">
+		<div class="text-muted small font-mono text-break">
 			{{ doc.file_hash }}
 		</div>
 	</div>
@@ -83,6 +83,20 @@
 									<span class="badge bg-info text-white">{{ doc.target_uo.alias }}</span> - {{ doc.target_uo.name }}
 								{% else %}
 									<span class="text-muted">{% trans "Sin UO específica" %}</span>
+								{% endif %}
+							</td>
+						</tr>
+						<tr>
+							<th scope="row">{% trans "Clasificación:" %}</th>
+							<td>
+								{% if doc.classification == "RESTRINGIDO" %}
+									<span class="badge bg-danger">{{ doc.get_classification_display }}</span>
+								{% elif doc.classification == "CONFIDENCIAL" %}
+									<span class="badge bg-warning text-dark">{{ doc.get_classification_display }}</span>
+								{% elif doc.classification == "USO_INTERNO" %}
+									<span class="badge bg-info text-dark">{{ doc.get_classification_display }}</span>
+								{% else %}
+									<span class="badge bg-secondary">{{ doc.get_classification_display }}</span>
 								{% endif %}
 							</td>
 						</tr>
@@ -256,7 +270,7 @@
 						<td class="small">
 							<strong>{% if log.email %}{{ log.email }}{% else %}{% trans "Sistema" %}{% endif %}</strong>
 						</td>
-						<td class="small text-muted">{{ log.details }}</td>
+						<td class="small text-muted">{% render_audit_details log.details hide_doc_hash=True %}</td>
 					</tr>
 				{% empty %}
 					<tr>

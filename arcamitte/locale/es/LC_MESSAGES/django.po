@@ -7490,3 +7490,25 @@ msgstr "Cree una nueva cuenta de acceso. Se remitirá automáticamente un enlace
 
 msgid "Carga útil cifrada (AES-256-GCM)"
 msgstr "Carga útil cifrada (AES-256-GCM)"
+
+
+msgid "Clasificación:"
+msgstr "Clasificación:"
+
+msgid "Copiar clave"
+msgstr "Copiar clave"
+
+msgid "Copiar clave secreta TOTP"
+msgstr "Copiar clave secreta TOTP"
+
+msgid "Escanee el código QR con su aplicación autenticadora compatible con TOTP HMAC-SHA256 (Aegis, 2FAS, FreeOTP+, Proton Authenticator, KeePassXC, Bitwarden o 1Password) e introduzca el código de 6 dígitos para vincular su cuenta."
+msgstr "Escanee el código QR con su aplicación autenticadora compatible con TOTP HMAC-SHA256 (Aegis, 2FAS, FreeOTP+, Proton Authenticator, KeePassXC, Bitwarden o 1Password) e introduzca el código de 6 dígitos para vincular su cuenta."
+
+msgid "No"
+msgstr "No"
+
+msgid "Si pierde acceso a su dispositivo autenticador, podrá iniciar sesión utilizando cualquiera de estos códigos de rescate únicos. Solo se muestran en esta ocasión y están almacenados en el servidor exclusivamente como hashes criptográficos salteados PBKDF2-SHA256."
+msgstr "Si pierde acceso a su dispositivo autenticador, podrá iniciar sesión utilizando cualquiera de estos códigos de rescate únicos. Solo se muestran en esta ocasión y están almacenados en el servidor exclusivamente como hashes criptográficos salteados PBKDF2-SHA256."
+
+msgid "Sí"
+msgstr "Sí"

@@ -27,7 +27,11 @@ RUN python -m venv /opt/venv \
         "psycopg[binary]==3.3.9" \
         "redis==5.3.1" \
         "django-storages[s3]==1.14.6" \
-        "whitenoise==6.11.0"
+        "whitenoise==6.11.0" \
+    && rm -rf /opt/venv/bin/pip* \
+              /opt/venv/lib/python*/site-packages/pip* \
+              /opt/venv/lib/python*/site-packages/setuptools* \
+              /opt/venv/lib/python*/site-packages/wheel*
 
 # ------------------------------------------------------------------------------
 # Stage 2: Minimal Hardened Runtime (Non-Root, Read-Only RootFS Compatible)
@@ -46,13 +50,20 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     GUNICORN_THREADS="2" \
     GUNICORN_TIMEOUT="120"
 
-# Crear grupo y usuario sin privilegios (CIS 4.1) e instalar runtime libpq5 (sin versión fija por política de actualizaciones de seguridad Debian)
-# hadolint ignore=DL3008
+# Crear grupo y usuario sin privilegios (CIS 4.1), aplicar parches de seguridad Debian e instalar runtime libpq5
+# y retirar pip/setuptools/wheel/ensurepip del runtime final (ENS op.exp.2 — mínima funcionalidad)
+# hadolint ignore=DL3005,DL3008
 RUN groupadd --gid 10001 --system arcamitte \
     && useradd --uid 10001 --gid 10001 --system --no-create-home --shell /usr/sbin/nologin arcamitte \
     && apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends libpq5 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+              /usr/local/bin/pip* \
+              /usr/local/lib/python3.13/ensurepip \
+              /usr/local/lib/python3.13/site-packages/pip* \
+              /usr/local/lib/python3.13/site-packages/setuptools* \
+              /usr/local/lib/python3.13/site-packages/wheel*
 
 WORKDIR /app
 
