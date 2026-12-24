@@ -10,7 +10,11 @@ updates:
       day: "monday"
       time: "05:00"
       timezone: "Europe/Madrid"
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 5
+    groups:
+      python-dependencies:
+        patterns:
+          - "*"
     labels:
       - "security"
       - "dependencies"
@@ -22,7 +26,7 @@ updates:
       day: "monday"
       time: "05:00"
       timezone: "Europe/Madrid"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
     labels:
       - "security"
       - "docker"
@@ -34,7 +38,11 @@ updates:
       day: "monday"
       time: "05:00"
       timezone: "Europe/Madrid"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    groups:
+      github-actions:
+        patterns:
+          - "*"
     labels:
       - "security"
       - "ci"
