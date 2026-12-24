@@ -164,18 +164,22 @@
 							<fieldset class="arca-fieldset">
 								<legend>{% trans "Política de Destrucción (Burn Policy)" %}</legend>
 								<div class="form-check mt-1">
-									<input class="form-check-input" type="radio" name="burn_policy" id="burn_first" value="FIRST_ACCESS" checked>
+									<input class="form-check-input" type="radio" name="burn_policy" id="burn_first" value="FIRST_ACCESS" {% if selected_burn_policy != "ALL_RECIPIENTS" or selected_classification == "RESTRINGIDO" %}checked{% endif %}>
 									<label class="form-check-label" for="burn_first">
 										<strong>{% trans "Primer acceso (Un solo canje)" %}</strong><br>
 										<span class="text-muted small">{% trans "El archivo se destruye inmediatamente tras el primer canje exitoso." %}</span>
 									</label>
 								</div>
-								<div class="form-check mt-2">
-									<input class="form-check-input" type="radio" name="burn_policy" id="burn_all" value="ALL_RECIPIENTS">
+								<div class="form-check mt-2" id="burn_all_wrapper">
+									<input class="form-check-input" type="radio" name="burn_policy" id="burn_all" value="ALL_RECIPIENTS" {% if selected_burn_policy == "ALL_RECIPIENTS" and selected_classification != "RESTRINGIDO" %}checked{% endif %} {% if selected_classification == "RESTRINGIDO" %}disabled{% endif %}>
 									<label class="form-check-label" for="burn_all">
 										<strong>{% trans "Todos los destinatarios autorizados" %}</strong><br>
 										<span class="text-muted small">{% trans "Se destruye únicamente cuando todos los destinatarios hayan completado la descarga." %}</span>
 									</label>
+								</div>
+								<div id="burn_policy_restricted_notice" class="alert alert-warning border-warning-subtle py-2 px-2 mt-2 mb-0 small d-flex align-items-start gap-2" role="status" aria-live="polite" {% if selected_classification != "RESTRINGIDO" %}hidden{% endif %}>
+									<i data-feather="lock" style="width:14px;height:14px;" class="flex-shrink-0 mt-1" aria-hidden="true"></i>
+									<span>{% trans "Bloqueado por calificación Restringido (ENS mp.info.2): se aplica obligatoriamente Primer acceso." %}</span>
 								</div>
 							</fieldset>
 						</div>
@@ -274,6 +278,39 @@ document.addEventListener("DOMContentLoaded", function() {
 	const fileStatus = document.getElementById("uploadFileStatus");
 	const busyBar = document.getElementById("uploadBusyBar");
 	const submitBtn = document.getElementById("btn_submit_upload");
+	const classificationSelect = document.getElementById("id_classification");
+	const burnFirstRadio = document.getElementById("burn_first");
+	const burnAllRadio = document.getElementById("burn_all");
+	const burnAllWrapper = document.getElementById("burn_all_wrapper");
+	const burnRestrictedNotice = document.getElementById("burn_policy_restricted_notice");
+	const expiresAtInput = document.getElementById("id_expires_at");
+
+	function syncClassificationPolicy() {
+		if (!classificationSelect || !burnFirstRadio || !burnAllRadio) return;
+		const isRestricted = classificationSelect.value === "RESTRINGIDO";
+		if (isRestricted) {
+			burnFirstRadio.checked = true;
+			burnAllRadio.checked = false;
+			burnAllRadio.disabled = true;
+			if (burnAllWrapper) burnAllWrapper.classList.add("opacity-50");
+			if (burnRestrictedNotice) burnRestrictedNotice.hidden = false;
+		} else {
+			burnAllRadio.disabled = false;
+			if (burnAllWrapper) burnAllWrapper.classList.remove("opacity-50");
+			if (burnRestrictedNotice) burnRestrictedNotice.hidden = true;
+		}
+	}
+
+	if (classificationSelect) {
+		classificationSelect.addEventListener("change", syncClassificationPolicy);
+		syncClassificationPolicy();
+	}
+
+	if (expiresAtInput) {
+		const now = new Date();
+		const pad = (n) => String(n).padStart(2, "0");
+		expiresAtInput.min = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+	}
 
 	let currentMailboxEmail = "";
 	let currentStaffMembers = [];

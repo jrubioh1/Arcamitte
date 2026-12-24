@@ -82,13 +82,20 @@
 							</div>
 						</div>
 					</div>
-					<div class="d-flex flex-wrap gap-2">
+					<div class="d-flex flex-wrap gap-2 align-items-center">
 						<button class="btn btn-outline-secondary btn-sm" data-arca-toggle="modal" data-arca-target="#regenerateScratchModal">
 							<i data-feather="refresh-cw" style="width:14px;height:14px;" class="me-1"></i> {% trans "Regenerar Códigos de Rescate" %}
 						</button>
-						<button class="btn btn-outline-danger btn-sm" data-arca-toggle="modal" data-arca-target="#disableMfaModal">
-							<i data-feather="slash" style="width:14px;height:14px;" class="me-1"></i> {% trans "Desactivar 2FA" %}
-						</button>
+						{% if is_mfa_mandatory %}
+							<span class="badge bg-danger-subtle text-danger border border-danger-subtle py-2 px-3 d-inline-flex align-items-center gap-1" title="{% trans 'La directiva de seguridad ENS exige 2FA obligatorio para su cuenta y no permite desactivarlo.' %}">
+								<i data-feather="lock" style="width:13px;height:13px;" aria-hidden="true"></i>
+								<span>{% trans "2FA Obligatorio (ENS)" %}</span>
+							</span>
+						{% else %}
+							<button class="btn btn-outline-danger btn-sm" data-arca-toggle="modal" data-arca-target="#disableMfaModal">
+								<i data-feather="slash" style="width:14px;height:14px;" class="me-1"></i> {% trans "Desactivar 2FA" %}
+							</button>
+						{% endif %}
 					</div>
 				</div>
 			</div>
@@ -124,6 +131,7 @@
 			</div>
 		</div>
 
+		{% if not is_mfa_mandatory %}
 		<!-- Modal Desactivar 2FA -->
 		<div class="modal fade" id="disableMfaModal" tabindex="-1" aria-hidden="true">
 			<div class="modal-dialog">
@@ -153,6 +161,7 @@
 				</div>
 			</div>
 		</div>
+		{% endif %}
 
 	{% else %}
 		<div class="row">

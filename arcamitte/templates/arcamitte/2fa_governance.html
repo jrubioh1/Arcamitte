@@ -96,8 +96,17 @@
 	</div>
 	<div class="card-body">
 		<p class="text-muted small mb-3">
-			{% trans "Configure la obligatoriedad institucional del segundo factor (2FA) para los roles de la Malla de UOs. Para los roles de Superusuario Global y Administrador de UO, el segundo factor es estrictamente obligatorio por diseño criptográfico y no puede desactivarse." %}
+			{% trans "Configure la obligatoriedad institucional del segundo factor (2FA) para los roles de la Malla de UOs. Para los roles de Superusuario Global, Auditor Global y Administrador de UO, el segundo factor es estrictamente obligatorio por diseño criptográfico y no puede desactivarse." %}
 		</p>
+		{% if mfa_enforced_for_all_users %}
+			<div class="alert alert-info border-info-subtle py-2 px-3 small mb-3 d-flex align-items-start gap-2" role="status">
+				<i data-feather="shield" style="width:16px;height:16px;" class="flex-shrink-0 mt-1 text-primary" aria-hidden="true"></i>
+				<span>
+					<strong>{% trans "Política global ENS op.acc.6 activa:" %}</strong>
+					{% trans "La configuración del entorno exige 2FA obligatorio para el 100% de las cuentas del panel, con independencia de los interruptores de rol inferiores." %}
+				</span>
+			</div>
+		{% endif %}
 		<form method="post" action="{% url 'dashboard:2fa_governance' %}" class="row g-3 align-items-center">
 			{% csrf_token %}
 			<input type="hidden" name="action" value="update_role_policies">

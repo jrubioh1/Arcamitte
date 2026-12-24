@@ -703,3 +703,67 @@ class ENSHighComplianceRegressionTests(TestCase):
         totp_html = totp_resp.content.decode("utf-8")
         self.assertIn("arca-qr-box-code", totp_html)
         self.assertIn("text-break", totp_html)
+
+    def test_ui_and_form_guardrails_prevent_misconfiguration(self) -> None:
+        """Guardrails de UI/Backend impiden configuraciones contradictorias (mp.info.2, op.acc.3, op.acc.4, op.acc.6)."""
+        from arcamitte.forms import UserManagementForm
+
+        # 1. Segregación de funciones (op.acc.3): no se puede marcar Admin Global + Auditor Global a la vez
+        form_conflict = UserManagementForm(
+            data={
+                "username": "dual_role_user",
+                "email": "dual@arcamitte.local",
+                "first_name": "Dual",
+                "last_name": "Role",
+                "is_active": True,
+                "is_global_admin": True,
+                "is_global_auditor": True,
+            },
+            is_global_admin=True,
+            current_user=self.global_admin,
+        )
+        self.assertFalse(form_conflict.is_valid())
+        self.assertIn("Segregación de funciones", " ".join(form_conflict.non_field_errors()))
+
+        # 2. No se puede crear una cuenta activa con fecha de expiración en el pasado
+        past_dt = (timezone.now() - datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
+        form_past = UserManagementForm(
+            data={
+                "username": "expired_new_user",
+                "email": "expired_new@arcamitte.local",
+                "first_name": "Exp",
+                "last_name": "User",
+                "is_active": True,
+                "account_expires_at": past_dt,
+            },
+            is_global_admin=True,
+            current_user=self.global_admin,
+        )
+        self.assertFalse(form_past.is_valid())
+        self.assertIn("account_expires_at", form_past.errors)
+
+        # 3. Auto-protección al editar la propia cuenta: account_expires_at e is_global_auditor bloqueados
+        self_form = UserManagementForm(
+            instance=self.global_admin,
+            is_global_admin=True,
+            current_user=self.global_admin,
+        )
+        self.assertTrue(self_form.fields["account_expires_at"].disabled)
+        self.assertTrue(self_form.fields["is_global_auditor"].disabled)
+
+        # 4. Pantalla de subida incluye bloqueo interactivo de ALL_RECIPIENTS cuando se elige RESTRINGIDO
+        self.client.force_login(self.global_admin)
+        upload_resp = self.client.get(reverse("dashboard:document_upload"))
+        self.assertEqual(upload_resp.status_code, 200)
+        upload_html = upload_resp.content.decode("utf-8")
+        self.assertIn("syncClassificationPolicy", upload_html)
+        self.assertIn("burn_policy_restricted_notice", upload_html)
+
+        # 5. En TOTP habilitado para usuario con 2FA obligatorio, no se ofrece el botón 'Desactivar 2FA'
+        profile = self.global_admin.arcamitte_profile
+        profile.enable_totp(secret="JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", scratch_hashes=[])
+        totp_enabled_resp = self.client.get(reverse("dashboard:totp_setup"))
+        self.assertEqual(totp_enabled_resp.status_code, 200)
+        totp_enabled_html = totp_enabled_resp.content.decode("utf-8")
+        self.assertIn("2FA Obligatorio (ENS)", totp_enabled_html)
+        self.assertNotIn("disableMfaModal", totp_enabled_html)

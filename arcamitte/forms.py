@@ -5,6 +5,7 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from arcamitte.models import OrganizationalUnit
@@ -298,6 +299,14 @@ class UserManagementForm(forms.ModelForm):
                     self.fields["is_global_admin"].help_text = _(
                         "Protegido por seguridad: No puede revocar sus propios privilegios de administrador global."
                     )
+                    self.fields["is_global_auditor"].disabled = True
+                    self.fields["is_global_auditor"].help_text = _(
+                        "Incompatible con Administrador Global por segregación de funciones (ENS op.acc.3)."
+                    )
+                self.fields["account_expires_at"].disabled = True
+                self.fields["account_expires_at"].help_text = _(
+                    "Protegido por seguridad: No puede programar la caducidad de su propia cuenta."
+                )
 
     def clean_is_active(self) -> bool:
         is_active = self.cleaned_data.get("is_active", True)
@@ -366,6 +375,21 @@ class UserManagementForm(forms.ModelForm):
                 )
         return is_global
 
+    def clean_account_expires_at(self) -> Any:
+        expires_at = self.cleaned_data.get("account_expires_at")
+        if expires_at is None:
+            return None
+        if timezone.is_naive(expires_at):
+            expires_at = timezone.make_aware(expires_at)
+        is_new_user = not (self.instance and getattr(self.instance, "pk", None))
+        if (is_new_user or self.cleaned_data.get("is_active", True)) and expires_at <= timezone.now():
+            raise ValidationError(
+                _(
+                    "La fecha de expiración de una cuenta activa debe ser posterior al instante actual."
+                )
+            )
+        return expires_at
+
     def clean(self) -> dict[str, Any]:
         cleaned_data = super().clean()
         # Restricción jerárquica estricta: Solo un superusuario global puede conceder privilegios
@@ -373,6 +397,8 @@ class UserManagementForm(forms.ModelForm):
             if (
                 self.data.get("is_global_admin")
                 or cleaned_data.get("is_global_admin")
+                or self.data.get("is_global_auditor")
+                or cleaned_data.get("is_global_auditor")
                 or self.data.get("is_superuser")
                 or cleaned_data.get("is_superuser")
                 or self.data.get("is_staff")
@@ -393,6 +419,13 @@ class UserManagementForm(forms.ModelForm):
                 "on",
             ):
                 is_global = True
+            is_auditor = cleaned_data.get("is_global_auditor", False)
+            if is_global and is_auditor:
+                raise ValidationError(
+                    _(
+                        "Segregación de funciones (ENS op.acc.3): una misma cuenta no puede ser simultáneamente Administrador Global y Auditor Global de solo lectura."
+                    )
+                )
             cleaned_data["is_global_admin"] = is_global
             cleaned_data["is_superuser"] = is_global
             cleaned_data["is_staff"] = is_global

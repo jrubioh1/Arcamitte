@@ -157,6 +157,10 @@
 							{% endfor %}
 						</select>
 						<div class="form-text small text-muted">{% trans "Principio de mínimo privilegio: acote el token a una Unidad Organizativa siempre que sea posible." %}</div>
+						<div id="tokenGlobalScopeWarning" class="alert alert-warning border-warning-subtle py-2 px-2 mt-2 mb-0 small d-flex align-items-start gap-2" role="status">
+							<i data-feather="alert-triangle" style="width:14px;height:14px;" class="flex-shrink-0 mt-1" aria-hidden="true"></i>
+							<span>{% trans "Atención: un token Global tiene alcance sobre todas las Unidades Organizativas. Seleccione una UO concreta salvo integración transversal." %}</span>
+						</div>
 					</div>
 
 					<fieldset class="arca-fieldset mb-3">
@@ -183,6 +187,9 @@
 							<i data-feather="shield" style="width:14px;height:14px;" class="text-success flex-shrink-0 mt-1" aria-hidden="true"></i>
 							<span>{% trans "Por directiva Zero Trust, las acciones críticas (borrado físico, descifrado pericial y auditoría forense) quedan restringidas exclusivamente al panel web interactivo." %}</span>
 						</div>
+						<div id="tokenScopesError" class="alert alert-danger py-2 px-2 mt-2 mb-0 small" role="alert" hidden>
+							{% trans "Debe seleccionar al menos un permiso (scope) operativo para emitir el token." %}
+						</div>
 					</fieldset>
 
 					<div class="row">
@@ -202,7 +209,7 @@
 						<div class="form-text small text-muted">{% trans "Separadas por coma. Si se deja vacío, se permite cualquier IP." %}</div>
 					</div>
 
-					<button type="submit" class="btn btn-primary w-100 mt-2">
+					<button type="submit" id="btnSubmitApiToken" class="btn btn-primary w-100 mt-2">
 						<i data-feather="key" style="width:16px;height:16px;" class="me-1"></i> {% trans "Crear y Emitir API Token" %}
 					</button>
 				</form>
@@ -228,4 +235,28 @@
 		</div>
 	</div>
 </div>
+<script nonce="{{ csp_nonce }}">
+document.addEventListener("DOMContentLoaded", function() {
+	const uoSelect = document.getElementById("id_token_uo");
+	const globalWarn = document.getElementById("tokenGlobalScopeWarning");
+	const scopeCbs = Array.from(document.querySelectorAll('input[name="scopes"]'));
+	const scopesErr = document.getElementById("tokenScopesError");
+	const submitBtn = document.getElementById("btnSubmitApiToken");
+
+	function syncTokenGuardrails() {
+		if (uoSelect && globalWarn) {
+			globalWarn.hidden = Boolean(uoSelect.value);
+		}
+		if (scopeCbs.length > 0) {
+			const hasScope = scopeCbs.some((cb) => cb.checked);
+			if (scopesErr) scopesErr.hidden = hasScope;
+			if (submitBtn) submitBtn.disabled = !hasScope;
+		}
+	}
+
+	if (uoSelect) uoSelect.addEventListener("change", syncTokenGuardrails);
+	scopeCbs.forEach((cb) => cb.addEventListener("change", syncTokenGuardrails));
+	syncTokenGuardrails();
+});
+</script>
 {% endblock %}

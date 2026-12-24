@@ -7512,3 +7512,43 @@ msgstr "Si pierde acceso a su dispositivo autenticador, podrá iniciar sesión u
 
 msgid "Sí"
 msgstr "Sí"
+
+
+msgid "2FA Obligatorio (ENS)"
+msgstr "2FA Obligatorio (ENS)"
+
+msgid "Atención: un token Global tiene alcance sobre todas las Unidades Organizativas. Seleccione una UO concreta salvo integración transversal."
+msgstr "Atención: un token Global tiene alcance sobre todas las Unidades Organizativas. Seleccione una UO concreta salvo integración transversal."
+
+msgid "Bloqueado por calificación Restringido (ENS mp.info.2): se aplica obligatoriamente Primer acceso."
+msgstr "Bloqueado por calificación Restringido (ENS mp.info.2): se aplica obligatoriamente Primer acceso."
+
+msgid "Bloqueado por segregación de funciones (ENS op.acc.3): Administrador Global y Auditor Global son mutuamente excluyentes."
+msgstr "Bloqueado por segregación de funciones (ENS op.acc.3): Administrador Global y Auditor Global son mutuamente excluyentes."
+
+msgid "Configure la obligatoriedad institucional del segundo factor (2FA) para los roles de la Malla de UOs. Para los roles de Superusuario Global, Auditor Global y Administrador de UO, el segundo factor es estrictamente obligatorio por diseño criptográfico y no puede desactivarse."
+msgstr "Configure la obligatoriedad institucional del segundo factor (2FA) para los roles de la Malla de UOs. Para los roles de Superusuario Global, Auditor Global y Administrador de UO, el segundo factor es estrictamente obligatorio por diseño criptográfico y no puede desactivarse."
+
+msgid "Debe seleccionar al menos un permiso (scope) operativo para emitir el token."
+msgstr "Debe seleccionar al menos un permiso (scope) operativo para emitir el token."
+
+msgid "Incompatible con Administrador Global por segregación de funciones (ENS op.acc.3)."
+msgstr "Incompatible con Administrador Global por segregación de funciones (ENS op.acc.3)."
+
+msgid "La configuración del entorno exige 2FA obligatorio para el 100% de las cuentas del panel, con independencia de los interruptores de rol inferiores."
+msgstr "La configuración del entorno exige 2FA obligatorio para el 100% de las cuentas del panel, con independencia de los interruptores de rol inferiores."
+
+msgid "La directiva de seguridad ENS exige 2FA obligatorio para su cuenta y no permite desactivarlo."
+msgstr "La directiva de seguridad ENS exige 2FA obligatorio para su cuenta y no permite desactivarlo."
+
+msgid "La fecha de expiración de una cuenta activa debe ser posterior al instante actual."
+msgstr "La fecha de expiración de una cuenta activa debe ser posterior al instante actual."
+
+msgid "Política global ENS op.acc.6 activa:"
+msgstr "Política global ENS op.acc.6 activa:"
+
+msgid "Protegido por seguridad: No puede programar la caducidad de su propia cuenta."
+msgstr "Protegido por seguridad: No puede programar la caducidad de su propia cuenta."
+
+msgid "Segregación de funciones (ENS op.acc.3): una misma cuenta no puede ser simultáneamente Administrador Global y Auditor Global de solo lectura."
+msgstr "Segregación de funciones (ENS op.acc.3): una misma cuenta no puede ser simultáneamente Administrador Global y Auditor Global de solo lectura."

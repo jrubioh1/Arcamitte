@@ -166,7 +166,7 @@
 
 					{% if form.is_global_auditor %}
 						<div class="mb-4">
-							<div class="card border rounded-3 p-3 {% if form.is_global_auditor.value %}border-warning bg-warning-subtle bg-opacity-10{% endif %}">
+							<div class="card border rounded-3 p-3 {% if form.is_global_auditor.value %}border-warning bg-warning-subtle bg-opacity-10{% endif %}" id="globalAuditorRoleCard">
 								<div class="form-check mb-1">
 									{{ form.is_global_auditor }}
 									<label class="form-check-label fw-bold text-dark ms-1" for="{{ form.is_global_auditor.id_for_label }}">
@@ -175,6 +175,10 @@
 								</div>
 								<div class="text-muted small ms-4">
 									{{ form.is_global_auditor.help_text }}
+								</div>
+								<div id="globalRoleConflictNotice" class="alert alert-warning border-warning-subtle py-2 px-2 mt-2 mb-0 small ms-4 d-flex align-items-start gap-2" role="status" aria-live="polite" hidden>
+									<i data-feather="lock" style="width:14px;height:14px;" class="flex-shrink-0 mt-1" aria-hidden="true"></i>
+									<span id="globalRoleConflictText">{% trans "Bloqueado por segregación de funciones (ENS op.acc.3): Administrador Global y Auditor Global son mutuamente excluyentes." %}</span>
 								</div>
 							</div>
 						</div>
@@ -224,4 +228,48 @@
 		</div>
 	</div>
 </div>
+<script nonce="{{ csp_nonce }}">
+document.addEventListener("DOMContentLoaded", function() {
+	const adminCb = document.getElementById("id_is_global_admin");
+	const auditorCb = document.getElementById("id_is_global_auditor");
+	const auditorCard = document.getElementById("globalAuditorRoleCard");
+	const conflictNotice = document.getElementById("globalRoleConflictNotice");
+	const expiresInput = document.getElementById("id_account_expires_at");
+
+	const adminLockedByServer = adminCb ? adminCb.disabled : false;
+	const auditorLockedByServer = auditorCb ? auditorCb.disabled : false;
+
+	function syncGlobalRoles() {
+		if (!adminCb || !auditorCb) return;
+		if (adminCb.checked) {
+			auditorCb.checked = false;
+			auditorCb.disabled = true;
+			if (auditorCard) auditorCard.classList.add("opacity-75");
+			if (conflictNotice) conflictNotice.hidden = false;
+		} else if (auditorCb.checked) {
+			adminCb.checked = false;
+			if (!adminLockedByServer) adminCb.disabled = true;
+			if (auditorCard) auditorCard.classList.remove("opacity-75");
+			if (conflictNotice) conflictNotice.hidden = false;
+		} else {
+			if (!adminLockedByServer) adminCb.disabled = false;
+			if (!auditorLockedByServer) auditorCb.disabled = false;
+			if (auditorCard) auditorCard.classList.remove("opacity-75");
+			if (conflictNotice) conflictNotice.hidden = true;
+		}
+	}
+
+	if (adminCb && auditorCb) {
+		adminCb.addEventListener("change", syncGlobalRoles);
+		auditorCb.addEventListener("change", syncGlobalRoles);
+		syncGlobalRoles();
+	}
+
+	if (expiresInput && !expiresInput.disabled) {
+		const now = new Date();
+		const pad = (n) => String(n).padStart(2, "0");
+		expiresInput.min = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+	}
+});
+</script>
 {% endblock %}

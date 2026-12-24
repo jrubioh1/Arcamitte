@@ -479,6 +479,7 @@ class DashboardDocumentUploadView(LoginRequiredMixin, View):
             "default_expires_at": default_document_expiry().strftime("%Y-%m-%dT%H:%M"),
             "classification_choices": EncryptedDocument.Classification.choices,
             "selected_classification": EncryptedDocument.Classification.CONFIDENCIAL,
+            "selected_burn_policy": EncryptedDocument.BurnPolicy.FIRST_ACCESS,
             "form_errors": [],
             "allowed_emails_list": [""],
             "allowed_emails_json": json.dumps([""]),
@@ -601,6 +602,11 @@ class DashboardDocumentUploadView(LoginRequiredMixin, View):
                 or default_document_expiry().strftime("%Y-%m-%dT%H:%M"),
                 "classification_choices": EncryptedDocument.Classification.choices,
                 "selected_classification": classification,
+                "selected_burn_policy": (
+                    EncryptedDocument.BurnPolicy.FIRST_ACCESS
+                    if classification == EncryptedDocument.Classification.RESTRINGIDO
+                    else burn_policy
+                ),
                 "form_errors": errors,
                 "allowed_emails_list": split_emails or [""],
                 "allowed_emails_json": json.dumps(split_emails or [""]),
@@ -646,6 +652,11 @@ class DashboardDocumentUploadView(LoginRequiredMixin, View):
                 "selected_target_uo": target_uo_id,
                 "classification_choices": EncryptedDocument.Classification.choices,
                 "selected_classification": classification,
+                "selected_burn_policy": (
+                    EncryptedDocument.BurnPolicy.FIRST_ACCESS
+                    if classification == EncryptedDocument.Classification.RESTRINGIDO
+                    else burn_policy
+                ),
             }
             return render(request, self.template_name, context, status=400)
 
@@ -4788,11 +4799,14 @@ class DashboardTOTPSetupView(LoginRequiredMixin, View):
         just_generated = request.session.pop("_just_generated_scratch_codes", None)
 
         if profile.is_totp_enabled:
+            from arcamitte.services import is_totp_mandatory_for_user
+
             response = render(
                 request,
                 self.template_name,
                 {
                     "is_enabled": True,
+                    "is_mfa_mandatory": is_totp_mandatory_for_user(request.user),
                     "scratch_codes_count": len(profile.totp_scratch_codes),
                     "just_generated_scratch_codes": just_generated,
                 },
@@ -4948,11 +4962,14 @@ class DashboardTOTPSetupView(LoginRequiredMixin, View):
                 "¡Autenticación de Doble Factor activada exitosamente! Guarde sus códigos de rescate en un lugar seguro."
             ),
         )
+        from arcamitte.services import is_totp_mandatory_for_user
+
         response = render(
             request,
             self.template_name,
             {
                 "is_enabled": True,
+                "is_mfa_mandatory": is_totp_mandatory_for_user(request.user),
                 "scratch_codes_count": 8,
                 "just_generated_scratch_codes": plain_codes,
             },
