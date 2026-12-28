@@ -6,7 +6,7 @@
 # ------------------------------------------------------------------------------
 # Stage 1: Builder (Locked binary wheels + production runtime stack)
 # ------------------------------------------------------------------------------
-FROM python:3.13-slim AS builder
+FROM python:3.15-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -36,7 +36,7 @@ RUN python -m venv /opt/venv \
 # ------------------------------------------------------------------------------
 # Stage 2: Minimal Hardened Runtime (Non-Root, Read-Only RootFS Compatible)
 # ------------------------------------------------------------------------------
-FROM python:3.13-slim AS runtime
+FROM python:3.15-slim AS runtime
 
 LABEL org.opencontainers.image.title="Arcamitte" \
       org.opencontainers.image.description="Microservicio Autónomo de Custodia Criptográfica (AES-256-GCM ARCA1 + ARCA_KEK_V2)" \
